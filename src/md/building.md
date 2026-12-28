@@ -51,6 +51,9 @@ player's position must never move furniture, reset a desk or throw another perso
 The passenger lift connects occupied department floors and the executive office. Build the stop list on
 the inventory worker. Select a department and floor by identity. A change of directory order cannot redirect a ride.
 Keep the call button and the cabin controls separate from the express links. Both touch and keyboard use the same buttons.
+Repeat the landing's burgundy enamel and raised crown inside the car. This identifies the executive office
+at a glance. Give the crown and the title one full-width target below Go and Open. The landing plaque
+takes the express route. Its twin inside the car requests a physical ride.
 F6 and express doors use the quick travel effect. Physical lift rides never start that effect.
 
 Simulate travel in the cabin frame. The shaft moves past the window as the car accelerates and brakes.

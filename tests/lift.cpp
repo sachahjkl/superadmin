@@ -45,6 +45,29 @@ int main() {
         lift::cabin(level,office);
         Physics physics;
         physics.reset(level);
+        const V eye=at+V{0,1.62f,.9f};
+        auto pick=[&](V target,int code) {
+            const auto hit=physics.pick({eye,Vector3Normalize(target-eye)},3.45f);
+            assert(hit.kind==HitKind::Object);
+            const auto &control=level.objects[hit.index];
+            assert(control.use==Use::Lift && control.value==code);
+        };
+        int buttons=0;
+        for (const auto &control:level.objects) {
+            if (control.use!=Use::Lift || control.value==lift::Call) continue;
+            ++buttons;
+            pick(control.bounds.pose.pos,control.value);
+            if (control.value!=lift::Office) continue;
+            assert(control.bounds.size.x>.75f && control.bounds.size.y>.4f);
+            assert(control.parts.marks.size()==1 && control.parts.marks[0].text=="Executive office");
+            assert(control.parts.marks[0].size.y>.06f);
+            const auto &parts=control.parts.pieces;
+            assert(std::ranges::count(parts,Shape::Cylinder,&Piece::shape)>=8);
+            assert(parts[0].finish==Finish::Brushed && parts[1].finish==Finish::Enamel);
+            for (V point:{V{0,-.045f,-.055f},V{.28f,.137f,.004f},V{-.28f,.137f,.004f}})
+                pick(control.bounds.pose.point(point),lift::Office);
+        }
+        assert(buttons==5);
         Player player;
         player.warp({at+V{0,1.62f,-1},ry(PI)});
         auto walk=[&](float direction) {

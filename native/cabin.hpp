@@ -3,6 +3,34 @@
 
 namespace office::lift {
 
+inline void executivePlaque(Entity &button) {
+    constexpr Color gold=rgb(0xffce56), velvet=rgb(0x421537), ink=rgb(0x282e2d);
+    const Q axis=rx(PI*.5f);
+    const float width=button.bounds.size.x;
+    const bool wide=width>.5f;
+    Parts &p=button.parts;
+    p.box({0,0,.038f},{width,.44f,.044f},gold,Finish::Brushed,.016f);
+    p.box({0,0,.013f},{width-.027f,.413f,.012f},velvet,Finish::Enamel,.005f);
+    p.mark({{0,.137f,.004f},ry(PI)},{width-.06f,wide ? .069f : .044f},"Executive office",gold);
+    p.cylinder({0,-.045f,0},.133f,.018f,gold,Finish::Brushed,axis,40);
+    p.cylinder({0,-.045f,-.012f},.116f,.009f,ink,Finish::Rubber,axis,40);
+    p.cylinder({0,-.045f,-.029f},.106f,.03f,gold,Finish::Metal,axis,40);
+    p.cylinder({0,-.045f,-.045f},.087f,.006f,velvet,Finish::Enamel,axis,40);
+    p.box({0,-.082f,-.051f},{.096f,.012f,.008f},gold,Finish::Brushed,.003f);
+    for (float side:{-1.f,1.f}) {
+        const V tip{side*.057f,-.019f,-.051f};
+        const V foot{side*.041f,-.068f,-.051f};
+        p.rod(tip,foot,.007f,gold,Finish::Brushed);
+        p.rod(foot,{0,.006f,-.051f},.007f,gold,Finish::Brushed);
+        p.ball(tip,{.019f,.019f,.015f},gold,Finish::Metal);
+        if (wide) {
+            p.box({side*.235f,-.045f,.004f},{.137f,.006f,.006f},gold,Finish::Brushed);
+            p.box({side*.319f,-.045f,.002f},{.023f,.023f,.009f},gold,Finish::Brushed,.002f,rz(PI*.25f));
+        }
+    }
+    p.ball({0,.006f,-.051f},{.021f,.021f,.016f},gold,Finish::Metal);
+}
+
 inline void cabin(Level &level,bool executive) {
     constexpr Color brass=rgb(0xd5a659), dark=rgb(0x19282b), lamp=rgb(0xffedbf), wood=rgb(0x85482d);
     const Pose base{sill(executive)};
@@ -58,8 +86,8 @@ inline void cabin(Level &level,bool executive) {
     p.box({.46f,1.35f,2.30f},{1.10f,1.66f,.075f},brass,Finish::Brushed);
     p.box({.46f,1.35f,2.25f},{1.02f,1.58f,.04f},rgb(0x091315),Finish::Rubber);
     for (float x:{.045f,.875f}) p.box({x,1.35f,2.208f},{.028f,1.56f,.03f},brass,Finish::Chrome);
-    p.box({-.62f,1.37f,2.29f},{.92f,1.54f,.10f},brass,Finish::Metal,.026f);
-    p.box({-.62f,1.38f,2.228f},{.855f,1.47f,.04f},dark,Finish::Enamel,.02f);
+    p.box({-.62f,1.325f,2.29f},{.92f,1.63f,.10f},brass,Finish::Metal,.026f);
+    p.box({-.62f,1.335f,2.228f},{.855f,1.56f,.04f},dark,Finish::Enamel,.02f);
     p.box({-.62f,1.85f,2.195f},{.81f,.42f,.032f},rgb(0x081919),Finish::Rubber);
     p.box({0,2.373f,.18f},{1.28f,.16f,.04f},dark,Finish::Enamel);
     auto control=[&](Button code,string key,string text,string mark,float x,float y,float width) {
@@ -70,9 +98,10 @@ inline void cabin(Level &level,bool executive) {
     };
     control(Previous,"previous","Previous floor","-",-.417f,1.47f,.37f);
     control(Next,"next","Next floor","+",-.823f,1.47f,.37f);
-    control(Go,"go","Ride to selected floor","GO",-.62f,1.21f,.78f);
-    control(Office,"office","Ride to CEO office","CEO",-.417f,.95f,.37f);
-    control(Open,"open","Open doors","OPEN",-.823f,.95f,.37f);
+    control(Go,"go","Ride to selected floor","GO",-.417f,1.21f,.37f);
+    control(Open,"open","Open doors","OPEN",-.823f,1.21f,.37f);
+    auto &royal=button(Office,"office","Ride to executive office",{-.62f,.838f,2.148f},{.78f,.44f,.12f});
+    executivePlaque(royal);
     auto &call=button(Call,"call","Call lift",{1.14f,1.22f,-.214f},{.19f,.38f,.085f});
     call.parts.box({},{.19f,.38f,.08f},brass,Finish::Brushed,.016f);
     call.parts.cylinder({0,-.041f,-.046f},.066f,.024f,lamp,Finish::Light,rx(PI*.5f),24);

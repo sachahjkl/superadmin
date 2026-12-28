@@ -349,32 +349,13 @@ void passengerLift(Level &level) {
     constexpr float z = 14.51f;
     office::lift::cabin(level,false);
 
-    constexpr Color gold = rgb(0xffce56);
-    constexpr Color velvet = rgb(0x421537);
-    const Q axis = rx(PI*.5f);
     Entity royal;
     royal.key = "lift.executive";
     royal.label = "Executive office";
     royal.use = Use::Executive;
     royal.value = 1;
     royal.bounds = {{{x-1.14f,1.45f,z-.39f}}, {.42f,.44f,.12f}};
-    Parts &p = royal.parts;
-    p.box({0,0,.038f},{.42f,.44f,.044f},gold,Finish::Brushed,.016f);
-    p.box({0,0,.013f},{.393f,.413f,.012f},velvet,Finish::Enamel,.005f);
-    p.mark({{0,.137f,.004f},ry(PI)},{.36f,.044f},royal.label,gold);
-    p.cylinder({0,-.045f,0},.133f,.018f,gold,Finish::Brushed,axis,40);
-    p.cylinder({0,-.045f,-.012f},.116f,.009f,ink,Finish::Rubber,axis,40);
-    p.cylinder({0,-.045f,-.029f},.106f,.03f,gold,Finish::Metal,axis,40);
-    p.cylinder({0,-.045f,-.045f},.087f,.006f,velvet,Finish::Enamel,axis,40);
-    p.box({0,-.082f,-.051f},{.096f,.012f,.008f},gold,Finish::Brushed,.003f);
-    for (float side : {-1.f,1.f}) {
-        const V tip{side*.057f,-.019f,-.051f};
-        const V foot{side*.041f,-.068f,-.051f};
-        p.rod(tip,foot,.007f,gold,Finish::Brushed);
-        p.rod(foot,{0,.006f,-.051f},.007f,gold,Finish::Brushed);
-        p.ball(tip,{.019f,.019f,.015f},gold,Finish::Metal);
-    }
-    p.ball({0,.006f,-.051f},{.021f,.021f,.016f},gold,Finish::Metal);
+    office::lift::executivePlaque(royal);
     level.add(std::move(royal));
 
     level.fixed.box({x, 2.53f, z - .37f}, {.82f, .285f, .08f}, ink, Finish::Metal, .019f);
