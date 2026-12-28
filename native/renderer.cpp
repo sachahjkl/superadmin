@@ -368,7 +368,7 @@ struct Renderer::Impl {
     Character grumbo;
     std::array<Model,4> burdens;
     std::unordered_map<string,Model> props;
-    Model door;
+    Model door, pendulum;
     HandPhotos hands;
     std::unordered_map<const Floor*,std::unique_ptr<Gallery>> worlds;
     const Floor *screenFloor=nullptr;
@@ -404,6 +404,7 @@ struct Renderer::Impl {
         for (size_t j=0;j<burdens.size();++j) burdens[j].load(equipment.burdens[j]);
         for (auto &[key,mesh]:equipment.props) props[key].load(mesh);
         door.load(equipment.door);
+        pendulum.load(equipment.pendulum);
         rlSetClipPlanes(nearPlane,farPlane);
     }
     ~Impl() {
@@ -494,6 +495,10 @@ struct Renderer::Impl {
             else if (auto it=props.find(o.prop);it!=props.end()) model=&it->second;
             if (!model) return;
             const Pose pose=floor.physics.object(i);
+            if (e.use==Use::Clock) {
+                const Pose pivot=pendulumPose(pose,frame.time);
+                queue(pendulum,pivot,pivot.point({0,-.87f,0}),1.05f,objectRange,1,0);
+            }
             const float size=Vector3Length(e.bounds.size);
             float glow=(o.switched && (e.use==Use::Lamp || e.use==Use::Lights)) ? 0.f : 1.f;
             queue(*model,pose,pose.pos,size*.68f,std::clamp(size*42.f,10.f,objectRange),glow,
@@ -582,7 +587,8 @@ struct Renderer::Impl {
         const V focus=view.eye.pos+view.forward*3.f;
         const float spacing=19.f/interior;
         const V centre{std::round(focus.x/spacing)*spacing,0,std::round(focus.z/spacing)*spacing};
-        const float cutoff=inExecutiveOffice(view.eye.pos) ? 6.32f : 3.045f;
+        const float cutoff=!inExecutiveOffice(view.eye.pos) ? 3.045f :
+                           view.eye.pos.x>=10 ? 3.12f : view.eye.pos.x<=-10 ? 4.25f : 6.32f;
         localView=shadowPass(local,{centre+V{2.1f,18.f,-1.47f},centre,{0,0,-1},19,CAMERA_ORTHOGRAPHIC},cutoff);
     }
 
@@ -876,17 +882,21 @@ struct Renderer::Impl {
         rlDisableDepthMask();
         rlSetTexture(rlGetTextureIdDefault());
         rlBegin(RL_QUADS);
-        floor.visibility.clocks.query([&](V p,float r) { return view.sees(p,r,28); },[&](int i) {
-            const auto &clock=level.clocks[i];
+        auto hands=[&](Pose clock) {
             if (!view.reads(clock,{.48f,.48f},28.f)) return;
             auto hand=[&](int period,float width,float length,Color color) {
-                auto dial=clock.at({},rz(-2.f*PI*(frame.local.seconds%period)/period));
+                auto dial=clock.at({},clockHand(frame.local.seconds,period));
                 quad(dial,-width,width,-.03f,length,0,1,1,0,color);
             };
             hand(43200,.011f,.121f,rgb(0x1a232a));
             hand(3600,.006f,.169f,rgb(0x1a232a));
             hand(60,.002f,.185f,rgb(0xbd3d21));
+        };
+        floor.visibility.clocks.query([&](V p,float r) { return view.sees(p,r,28); },[&](int i) {
+            hands(level.clocks[i]);
         });
+        if (level.clockCase>=0 && floor.physics.present(level.clockCase))
+            hands(clockDial(floor.physics.object(level.clockCase)));
         rlEnd();
         for (const auto &d:opaque) for (const auto &mark:d.model->marks) {
             if (mark.face==Imprint::Face::Halo && !floor.lights) continue;

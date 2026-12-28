@@ -23,6 +23,11 @@ static void executiveLighting() {
     assert(sample(lighting,0,26.2f,3)>170);
     assert(sample(lighting,0,46,3)>170);
     assert(sample(lighting,0,36,3)==0);
+    for (float side : {-1.f,1.f}) {
+        for (float x : {11.f,14.f,16.f}) assert(sample(lighting,side*x,wingCentre,2)>80);
+        assert(sample(lighting,side*18.2f,wingCentre,3)>170);
+        assert(sample(lighting,side*14,wingCentre+4,3)>170);
+    }
     for (int channel : {0,1}) assert(sample(lighting,0,37,channel)==128);
     for (float z : {35.5f,37.f}) assert(sample(lighting,0,z,2)>120);
     const V arrival=room.landmarks.front().eye.pos;

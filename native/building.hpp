@@ -121,7 +121,7 @@ struct Equipment {
     std::array<Geometry,4> burdens;
     std::array<V,BoneCount> grumboSizes;
     std::unordered_map<string,Geometry> props;
-    Geometry door;
+    Geometry door, pendulum;
 };
 
 struct Typeface {

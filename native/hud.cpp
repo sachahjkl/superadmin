@@ -167,7 +167,8 @@ string action(const Entity &e,const PropState &prop) {
         case Use::HR: return "Open Equipment";
         case Use::Screen: return "Inspect";
         case Use::Coffee: return "Get coffee";
-        case Use::None: case Use::Clock: case Use::Log: return e.mass>0 ? "Pick up "+e.label : "";
+        case Use::Clock: return prop.switched ? "Close passage" : "Turn clock key";
+        case Use::None: case Use::Log: return e.mass>0 ? "Pick up "+e.label : "";
         case Use::Glass: return "";
         default: return e.label;
     }

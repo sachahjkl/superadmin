@@ -156,7 +156,12 @@ void Game::tickObjects(float dt) {
         auto &s=floor->objects[i];
         const Entity &e=level.objects[i];
         if (!physics.present(int(i))) continue;
-        if (e.use==Use::Door) {
+        if (e.use==Use::Clock) {
+            if (s.time==(s.switched ? 1.f : 0.f)) continue;
+            if (clockBlocked(s.home,eye)) continue;
+            s.time=std::clamp(s.time+(s.switched ? dt : -dt)*.85f,0.f,1.f);
+            physics.moveObject(i,slideClock(s.home,s.time));
+        } else if (e.use==Use::Door) {
             float goal=s.switched ? 1.f : 0.f;
             if (s.time==goal) continue;
             s.time=std::clamp(s.time+(s.switched ? 1.f : -1.f)*dt*2.7f,0.f,1.f);

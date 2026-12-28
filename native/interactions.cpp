@@ -95,7 +95,7 @@ TouchTarget Game::interaction() const {
                 result.use=dest && !dest->archived;
                 break;
             }
-            case Use::Screen: case Use::Glass: case Use::Log: case Use::Clock: case Use::None: break;
+            case Use::Screen: case Use::Glass: case Use::Log: case Use::None: break;
             default: result.use=true; break;
         }
     }
@@ -547,6 +547,7 @@ void Game::use() {
     }
     if (hit.kind!=HitKind::Object || hit.distance>3.45f || !floor->physics.present(hit.index)) return;
     int i=hit.index;
+    if (floor->level.objects[i].use==Use::ClockRelease) i=floor->level.clockCase;
     auto &s=floor->objects[i];
     const auto &e=floor->level.objects[i];
     Pose at=floor->physics.object(i);
@@ -587,6 +588,7 @@ void Game::use() {
         case Use::Lamp: case Use::Lights: case Use::Fan: case Use::Radio: case Use::Switch:
             toggle();
             break;
+        case Use::Clock:
         case Use::Door:
             toggle();
             audio.at(Sound::Door,at.pos);

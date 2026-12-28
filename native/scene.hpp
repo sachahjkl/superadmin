@@ -165,7 +165,7 @@ inline const char *toolName(Tool tool) {
 enum class Use {
     None, Screen, Directory, Lift, HR, Equipment, Lamp, Lights, Coffee, Vending, Radio, Copier,
     Tray, Toilet, Sink, Dryer, Switch, Bell, Bin, Fan, Seat, Glass, Shortcut, Door, Fountain,
-    Clock, Intercom, Plant, FireAlarm, Paper, Log, Board, Executive, Throne, Command, Page
+    Clock, ClockRelease, Intercom, Plant, FireAlarm, Paper, Log, Board, Executive, Throne, Command, Page
 };
 struct Entity {
     string key;
@@ -221,9 +221,22 @@ struct Destination {
     Pose eye;
 };
 
+constexpr float wingCentre = 38.275f;
 inline bool inExecutiveOffice(V position) {
-    return std::abs(position.x)<10 && position.z>26 && position.z<46;
+    return (std::abs(position.x)<10 && position.z>26 && position.z<46) ||
+           (std::abs(position.x)<18.2f && std::abs(position.z-wingCentre)<4);
 }
+
+constexpr float clockTravel=1.19f;
+constexpr V clockCentre{0,2.65f,.29f};
+inline Pose clockDial(Pose body) { return body.at(V{0,4.36f,.52f}-clockCentre); }
+inline Pose pendulumPose(Pose body,double time) {
+    return body.at(V{0,3.72f,.38f}-clockCentre,rz(.073f*std::sin(PI*time/1.25)));
+}
+inline Q clockHand(int seconds,int period) { return rz(-2.f*PI*(seconds%period)/period); }
+Parts pendulum();
+Pose slideClock(Pose home,float fraction);
+bool clockBlocked(Pose home,V eye);
 struct Level {
     string key, project, projectID;
     int floor = 0;
@@ -234,6 +247,7 @@ struct Level {
     vector<Label> signs;
     vector<Panel> screens;
     vector<Pose> clocks;
+    int clockCase = -1;
     vector<Light> lights;
     vector<Station> stations;
     vector<Suite> suites;

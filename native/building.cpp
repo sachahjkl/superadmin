@@ -66,7 +66,7 @@ void Floor::track(int index) {
     }
     if (e.use==Use::Shortcut && physics.present(index)) shortcuts.push_back(index);
     switch (e.use) {
-        case Use::Door: case Use::Shortcut: case Use::Radio: case Use::Fan:
+        case Use::Clock: case Use::Door: case Use::Shortcut: case Use::Radio: case Use::Fan:
         case Use::Toilet: case Use::Sink: case Use::Fountain: case Use::Dryer:
             activeObjects.push_back(index);
             break;
@@ -82,7 +82,7 @@ SavedFloor Floor::save() const {
         bool removed=!physics.present(int(i));
         if (removed && (!s.prop.empty() || !s.target.empty())) continue;
         if (e.key.empty() || (!removed && !s.changed && !s.switched && s.prop.empty() && s.target.empty())) continue;
-        Pose p=(removed || e.use==Use::Door) ? s.home : physics.object(int(i));
+        Pose p=(removed || e.use==Use::Door || e.use==Use::Clock) ? s.home : physics.object(int(i));
         out.changes.push_back({e.key,s.prop,s.target,p,removed,s.switched});
     }
     return out;
@@ -229,7 +229,7 @@ std::unique_ptr<Prepared> prepareLevel(const Job &job, Store &store, uint64_t si
         auto &e=level.objects[i];
         floor.track(int(i));
         if (e.mass<=0 && e.use!=Use::Shortcut && floor.physics.present(int(i))) {
-            const float swing=e.use==Use::Door ? e.bounds.size.x : 0;
+            const float swing=e.use==Use::Clock ? clockTravel : e.use==Use::Door ? e.bounds.size.x : 0;
             index.objects.add(e.bounds.pose.pos,objectRadius(e)+swing,int(i));
         }
         p->objects.push_back(tessellate(e.parts));
@@ -360,6 +360,7 @@ std::unique_ptr<Resources> loadResources(Store &store) {
         result->catalog.emplace(name,std::move(e));
     }
     equipment.door=tessellate(shortcut({},"","").parts);
+    equipment.pendulum=tessellate(pendulum());
     return result;
 }
 

@@ -199,12 +199,23 @@ void bookcase(Parts &p,int seed) {
 }
 
 void longcase(Parts &p) {
+    p.box({0,1.92f,.11f},{1.17f,3.84f,.22f},walnut,Finish::Wood);
+    p.box({0,.74f,.24f},{1.12f,1.44f,.38f},mahogany,Finish::Wood,.02f);
+    border(p,{0,.77f,.435f},.84f,1.02f,.034f,.038f,gold);
+    p.box({0,.77f,.449f},{.44f,.44f,.03f},walnut,Finish::Wood,0,rz(PI*.25f));
+    p.cylinder({0,.77f,.475f},.17f,.036f,bronze,Finish::Metal,rx(.5f*PI),16);
+    p.cylinder({0,.77f,.52f},.048f,.09f,gilt,Finish::Metal,rx(.5f*PI));
+    p.box({0,.77f,.562f},{.23f,.065f,.036f},gold,Finish::Metal,.01f,rz(.4f));
+    p.box({0,.104f,.26f},{1.2f,.208f,.52f},walnut,Finish::Wood,.018f);
+    p.box({0,.2f,.263f},{1.2f,.036f,.526f},gold,Finish::Metal);
+    for (float side : {-1.f,1.f}) {
+        p.cylinder({side*.483f,2.65f,.31f},.071f,2.38f,mahogany,Finish::Wood);
+        for (float y : {1.56f,3.78f})
+            p.cylinder({side*.483f,y,.31f},.088f,.1f,gilt,Finish::Metal);
+    }
     p.box({0,2.98f,.152f},{.96f,3.12f,.294f},walnut,Finish::Wood,.028f);
     p.box({0,2.68f,.311f},{.72f,2.18f,.061f},ebony,Finish::Wood);
     border(p,{0,2.68f,.353f},.74f,2.18f,.032f,.037f,gold);
-    p.box({0,2.94f,.367f},{.035f,1.57f,.033f},gilt,Finish::Metal);
-    p.cylinder({0,2.174f,.385f},.254f,.06f,gold,Finish::Metal,rx(.5f*PI),28,.91f);
-    p.cylinder({0,2.174f,.434f},.183f,.04f,gilt,Finish::Brushed,rx(.5f*PI),24,.68f);
     for (float y:{1.45f,3.882f,4.848f})
         p.box({0,y,.22f},{1.20f,.105f,.436f},gold,Finish::Metal,.019f);
     p.box({0,4.357f,.208f},{1.06f,.89f,.416f},mahogany,Finish::Wood);
@@ -221,21 +232,68 @@ void longcase(Parts &p) {
     }
 }
 
-enum class Bay { Library, Founder, Clock, Archives, Landscape, Standard };
+enum class Bay { Library, Founder, Clock, Trophies, Archives, Landscape, Standard };
 
 void gallery(Level &level, Pose wall, std::array<Bay,4> bays) {
-    level.wall(wall,{0,3.4f,-.1f},{20,6.8f,.2f},walnut,Finish::Wood);
-    Parts trim;
-    trim.box({0,3.61f,.029f},{20,4.96f,.058f},midnight,Finish::Cloth);
-    for (float y : {.16f,1.15f,6.07f,6.48f}) {
-        trim.box({0,y,.087f},{20,.2f,.174f},mahogany,Finish::Wood,.025f);
-        trim.box({0,y+.04f,.18f},{20,.031f,.033f},gold,Finish::Metal);
+    const bool secret=bays[2]==Bay::Clock;
+    const float centre=secret ? 2.275f : -2.275f;
+    const float half=secret ? .53f : 1.28f, height=secret ? 2.67f : 3.65f;
+    for (float side : {-1.f,1.f}) {
+        const float width=10-side*centre-half;
+        const Pose span=wall.at({side*(10-width*.5f),0,0});
+        level.wall(span,{0,3.4f,-.1f},{width,6.8f,.2f},walnut,Finish::Wood);
+        Parts trim;
+        trim.box({0,3.61f,.029f},{width,4.96f,.058f},midnight,Finish::Cloth);
+        const float skip=secret ? (side>0 ? 1.29f : .08f) : 0;
+        for (float y : {.16f,1.15f,6.07f,6.48f}) {
+            const float gap=y<2 ? skip : 0;
+            trim.box({side*gap*.5f,y,.087f},{width-gap,.2f,.174f},mahogany,Finish::Wood);
+            trim.box({side*gap*.5f,y+.04f,.18f},{width-gap,.031f,.033f},gold,Finish::Metal);
+        }
+        level.fixed.add(trim,span);
+        level.solids.push_back({span.at({side*skip*.5f,.625f,.09f}),{width-skip,1.25f,.18f}});
+        if (secret) {
+            // Close the sightline behind the skirting when the case covers the opening.
+            level.fixed.box(wall.point({centre+side*.56f,.565f,.029f}),{.06f,1.13f,.058f},
+                            walnut,Finish::Wood,0,wall.rot);
+        }
     }
-    level.fixed.add(trim,wall);
-    level.solids.push_back({wall.at({0,.625f,.09f}),{20,1.25f,.18f}});
+    level.wall(wall,{centre,(6.8f+height)*.5f,-.1f},{2*half,6.8f-height,.2f},walnut,Finish::Wood);
+    Parts lintel;
+    lintel.box({0,(6.09f+height)*.5f,.029f},{2*half,6.09f-height,.058f},midnight,Finish::Cloth);
+    for (float y : {6.07f,6.48f}) {
+        lintel.box({0,y,.087f},{2*half,.2f,.174f},mahogany,Finish::Wood);
+        lintel.box({0,y+.04f,.18f},{2*half,.031f,.033f},gold,Finish::Metal);
+    }
+    level.fixed.add(lintel,wall.at({centre,0,0}));
     for (int i=-2;i<=2;++i) pilaster(level,wall.at({4.55f*i,0,0}));
     for (int i=0;i<4;++i) {
         const Pose bay = wall.at({(i-1.5f)*4.55f,0,.06f});
+        if (bays[i]==Bay::Clock) {
+            Entity clock;
+            clock.key="executive.clock";
+            clock.label="Grandfather clock";
+            clock.use=Use::Clock;
+            clock.bounds={bay.at(clockCentre),{1.2f,5.3f,.58f}};
+            Parts casework;
+            longcase(casework);
+            clock.parts.add(casework,{clockCentre*(-1.f)});
+            level.clockCase=level.add(std::move(clock));
+            continue;
+        }
+        if (bays[i]==Bay::Trophies) {
+            Parts portal;
+            for (float side : {-1.f,1.f}) {
+                portal.box({side*1.41f,1.86f,.046f},{.26f,3.72f,.2f},mahogany,Finish::Wood);
+                portal.box({side*1.34f,1.86f,.156f},{.05f,3.72f,.04f},gold,Finish::Metal);
+                level.solids.push_back({bay.at({side*1.41f,1.86f,.06f}),{.26f,3.72f,.24f}});
+            }
+            portal.box({0,4,.05f},{3.35f,.7f,.23f},walnut,Finish::Wood);
+            border(portal,{0,4,.17f},3.12f,.54f,.045f,.05f,gold);
+            portal.mark({{0,4,.18f}},{2.85f,.28f},"TROPHY ROOM",gilt);
+            level.fixed.add(portal,bay);
+            continue;
+        }
         Parts p;
         for (float side : {-1.f,1.f}) {
             border(p,{side*.91f,.615f,.02f},1.53f,.58f,.065f,.077f,mahogany,Finish::Wood);
@@ -257,11 +315,7 @@ void gallery(Level &level, Pose wall, std::array<Bay,4> bays) {
             bookcase(art,i);
             level.fixed.add(art,bay);
             break;
-        case Bay::Clock:
-            longcase(art);
-            level.fixed.add(art,bay);
-            level.clocks.push_back(bay.at({0,4.36f,.52f}));
-            break;
+        case Bay::Clock: case Bay::Trophies: break;
         case Bay::Archives:
             archive(art);
             level.fixed.add(art,bay);
@@ -277,6 +331,231 @@ void gallery(Level &level, Pose wall, std::array<Bay,4> bays) {
             break;
         }
         level.solids.push_back({bay.at({0,3.48f,.19f}),{3.48f,4.36f,.38f}});
+    }
+}
+
+// Local +Z leads away from the office. The first 20 cm complete the floor under the jambs.
+Pose wing(Level &level, bool bunker) {
+    const float side=bunker ? 1.f : -1.f;
+    const Pose room{{10.2f*side,0,wingCentre},ry(side*PI*.5f)};
+    const float h=bunker ? 3.35f : 4.55f;
+    const Color wall=bunker ? rgb(0x69716c) : midnight;
+    const Finish surface=bunker ? Finish::Concrete : Finish::Cloth;
+    level.wall(room,{0,-.12f,3.9f},{8,.24f,8.2f},bunker ? rgb(0x40474a) : walnut,
+               bunker ? Finish::Concrete : Finish::Wood);
+    level.wall(room,{0,h+.1f,4},{8,.2f,8},wall,Finish::Ceiling);
+    level.wall(room,{0,h*.5f,8.1f},{8,h,.2f},wall,surface);
+    Parts trim;
+    for (float s : {-1.f,1.f}) {
+        level.wall(room,{4.1f*s,h*.5f,4},{.2f,h,8},wall,surface);
+        trim.box({3.96f*s,.17f,4},{.08f,.34f,8},bunker ? ebony : mahogany,Finish::Metal);
+        trim.box({3.94f*s,h-.16f,4},{.12f,.1f,8},bunker ? bronze : gold,Finish::Metal);
+        trim.box({s*1.35f,.004f,4},{.04f,.008f,7.99f},bunker ? rgb(0xffad29) : gilt,Finish::Metal);
+    }
+    if (!bunker) trim.box({0,.005f,3.87f},{2.63f,.01f,7.9f},wine,Finish::Carpet);
+    for (float z : {1.5f,4.f,6.5f}) {
+        trim.box({0,h-.065f,z},{7.98f,.13f,.23f},bunker ? ebony : mahogany,Finish::Metal);
+        trim.box({0,h-.16f,z},{2.86f,.08f,.42f},bunker ? rgb(0x272e33) : gold,Finish::Metal);
+        trim.box({0,h-.206f,z},{2.69f,.02f,.32f},bunker ? rgb(0xbde9ff) : flame,Finish::Light);
+        level.lights.push_back({room.point({0,h-.33f,z}),bunker ? rgb(0xc9f2ff) : flame,5,.86f});
+    }
+    level.fixed.add(trim,room);
+    return room;
+}
+
+void trophy(Parts &p,int index) {
+    constexpr Color silver=rgb(0xd5e9f4), jade=rgb(0x40b398);
+    switch (index) {
+    case 0:
+        p.loft({},{{0,.31f,.31f},{.08f,.29f,.29f},{.17f,.08f,.08f},{.45f,.075f,.075f},
+                    {.55f,.29f,.29f},{.78f,.39f,.39f},{1.13f,.43f,.43f},{1.16f,.46f,.46f},
+                    {1.2f,.46f,.46f}},gold,Finish::Metal,20,1);
+        p.cylinder({0,1.202f,0},.402f,.008f,bronze,Finish::Metal,identity,20);
+        for (float s : {-1.f,1.f}) {
+            p.rod({s*.39f,1.04f,0},{s*.67f,1.15f,0},.048f,gilt,Finish::Metal);
+            p.rod({s*.67f,1.15f,0},{s*.61f,.85f,0},.044f,gilt,Finish::Metal);
+            p.rod({s*.61f,.85f,0},{s*.32f,.63f,0},.04f,gilt,Finish::Metal);
+        }
+        p.cylinder({0,.88f,.407f},.155f,.06f,bronze,Finish::Metal,rx(.5f*PI),16);
+        p.mark({{0,.88f,.44f}},{.15f,.2f},"1",gilt);
+        break;
+    case 1:
+        p.cylinder({0,.31f,0},.29f,.62f,silver,Finish::Chrome,identity,20,1.12f);
+        p.cylinder({0,.62f,0},.29f,.01f,walnut,Finish::Enamel,identity,20);
+        for (float y : {.15f,.51f}) p.rod({.26f,y,0},{.53f,y,0},.05f,silver,Finish::Chrome);
+        p.rod({.53f,.15f,0},{.53f,.51f,0},.05f,silver,Finish::Chrome);
+        for (float x : {-.13f,.05f}) {
+            p.rod({x,.62f,0},{x+.08f,.84f,0},.021f,gilt,Finish::Metal);
+            p.rod({x+.08f,.84f,0},{x,1.04f,0},.021f,gilt,Finish::Metal);
+        }
+        break;
+    case 2:
+        p.loft({},{{0,.27f,.27f},{.14f,.22f,.22f},{.29f,.08f,.08f},{.52f,.37f,.37f},
+                   {.81f,.32f,.32f},{1.23f,.001f,.001f}},jade,Finish::Chrome,6,1);
+        p.cylinder({0,.52f,0},.38f,.06f,gilt,Finish::Metal,identity,6);
+        break;
+    case 3:
+        p.cylinder({0,.09f,0},.18f,.18f,bronze,Finish::Metal);
+        p.ball({0,.47f,0},{.89f,.68f,.65f},gold,Finish::Metal,identity,12);
+        p.ball({.21f,.85f,0},{.5f,.5f,.5f},gilt,Finish::Metal);
+        p.ball({.46f,.79f,0},{.35f,.14f,.36f},rgb(0xda6526),Finish::Enamel);
+        for (float s : {-1.f,1.f}) {
+            p.ball({.29f,.91f,s*.226f},{.07f,.07f,.07f},ebony,Finish::Ink,identity,8);
+            p.ball({-.11f,.48f,s*.29f},{.53f,.3f,.14f},gilt,Finish::Metal,rz(-.28f),8);
+        }
+        break;
+    case 4:
+        p.rod({0,0,0},{0,.67f,0},.075f,bronze,Finish::Metal);
+        p.ball({0,.62f,0},{.46f,.46f,.46f},silver,Finish::Chrome);
+        for (int i=0;i<12;++i) {
+            const Q q=rz(i*PI/6);
+            p.rod(V{0,.62f,0}+rotate(q,{0,.2f,0}),V{0,.62f,0}+rotate(q,{0,i%2 ? .4f : .59f,0}),
+                  .069f,gold,Finish::Metal,6,.05f);
+        }
+        break;
+    case 5:
+        p.loft({},{{0,.3f,.3f},{.14f,.28f,.28f},{.26f,.13f,.13f},{.73f,.11f,.11f},
+                   {.77f,.29f,.29f},{.86f,.3f,.3f}},silver,Finish::Brushed,12,1);
+        for (int i=0;i<8;++i) {
+            const Q q=ry(i*PI/4);
+            p.box(rotate(q,{0,.94f,.228f}),{.13f,.16f,.13f},silver,Finish::Brushed,0,q);
+        }
+        break;
+    case 6:
+        p.box({0,.054f,0},{.78f,.108f,.45f},bronze,Finish::Metal);
+        p.cylinder({0,.28f,0},.097f,.37f,gold,Finish::Metal);
+        p.box({0,.72f,0},{1,.67f,.18f},gold,Finish::Metal,.05f);
+        p.box({0,.72f,.093f},{.91f,.58f,.03f},midnight,Finish::Enamel);
+        p.mark({{0,.72f,.112f}},{.68f,.26f},"404",gilt,true);
+        break;
+    }
+}
+
+void trophyRoom(Level &level) {
+    const Pose room=wing(level,false);
+    constexpr const char *names[]{"Grand Prix","Lifetime Refill","Emerald of Excellence","Debugging Champion",
+                                  "Order of the Sun","Master Strategist","Attendance Award"};
+    for (int i=0;i<7;++i) {
+        const float side=i%2 ? 1.f : -1.f;
+        const Pose at=i<3 ? room.at({i==0 ? 0.f : side*2.35f,0,7.14f},ry(PI)) :
+                            room.at({side*3.18f,0,i<5 ? 2.03f : 4.77f},ry(-side*PI*.5f));
+        Parts p,award;
+        p.box({0,1.94f,-.741f},{1.98f,3.82f,.12f},wine,Finish::Cloth);
+        border(p,{0,1.94f,-.666f},1.86f,3.7f,.047f,.05f,gold);
+        p.box({0,.59f,0},{1.19f,1.18f,.93f},ebony,Finish::Stone);
+        for (float y : {.09f,1.16f}) {
+            p.box({0,y,0},{1.38f,.17f,1.13f},marble,Finish::Stone);
+            p.box({0,y+.085f,0},{1.41f,.033f,1.16f},gold,Finish::Metal);
+        }
+        p.box({0,.83f,.473f},{1.11f,.27f,.037f},gold,Finish::Brushed);
+        p.mark({{0,.83f,.496f}},{1.01f,.116f},names[i],ebony);
+        p.cylinder({0,1.314f,0},.44f,.11f,mahogany,Finish::Wood,identity,12);
+        trophy(award,i);
+        p.add(award,{{0,1.37f,0}});
+        p.box({0,3.62f,-.22f},{1.63f,.13f,1.04f},walnut,Finish::Wood);
+        p.cylinder({0,3.54f,0},.24f,.06f,flame,Finish::Light,identity,8);
+        level.lights.push_back({at.point({0,3.42f,.29f}),flame,3.5f,.83f});
+        level.fixed.add(p,at);
+        level.solids.push_back({at.at({0,1.31f,-.11f}),{1.43f,2.62f,1.4f}});
+    }
+}
+
+void bunker(Level &level) {
+    const Pose room=wing(level,true);
+    constexpr Color steel=rgb(0x37484e), green=rgb(0x516047), amber=rgb(0xff9f28), mint=rgb(0x7affcf);
+    Parts shell;
+    for (float side : {-1.f,1.f}) {
+        for (float z : {1.5f,4.f,6.5f})
+            shell.box({side*3.93f,1.63f,z},{.14f,3.26f,.22f},steel,Finish::Gunmetal);
+        for (float x : {2.7f,3.06f}) {
+            shell.rod({side*x,3,0},{side*x,3,8},.108f,x>3 ? steel : bronze,Finish::Brushed);
+            for (float z : {1.5f,4.f,6.5f})
+                shell.cylinder({side*x,3,z},.14f,.075f,ebony,Finish::Rubber,rx(PI*.5f),8);
+        }
+        shell.box({side*.64f,1.37f,.041f},{.21f,2.74f,.082f},steel,Finish::Metal);
+        for (int i=0;i<11;++i)
+            shell.box({side*.64f,.14f+i*.239f,.09f},{.19f,.103f,.02f},amber,Finish::Enamel,0,rz(side*.54f));
+    }
+    shell.box({0,2.75f,.07f},{1.5f,.16f,.14f},steel,Finish::Metal);
+    shell.box({0,2.75f,.155f},{.91f,.079f,.044f},mint,Finish::Light);
+    level.fixed.add(shell,room);
+
+    Entity release;
+    release.key="executive.release";
+    release.use=Use::ClockRelease;
+    release.label="Toggle bunker door";
+    release.bounds={room.at({1.21f,1.47f,.08f}),{.72f,.51f,.16f}};
+    release.parts.box({0,0,-.04f},{.72f,.51f,.08f},steel,Finish::Enamel);
+    release.parts.mark({{0,.121f,.006f}},{.56f,.127f},"EXIT",mint);
+    release.parts.box({0,-.081f,.04f},{.57f,.111f,.08f},amber,Finish::Brushed);
+    level.add(std::move(release));
+
+    const Pose end=room.at({0,0,8},ry(PI));
+    Parts console;
+    console.box({0,1.81f,.08f},{4.28f,2.02f,.16f},steel,Finish::Metal);
+    console.box({0,1.81f,.17f},{4.03f,1.8f,.04f},rgb(0x0d3032),Finish::Enamel);
+    console.mark({{0,2.49f,.2f}},{3.6f,.197f},"BUNKER   /   OPERATIONS",mint,true);
+    for (int i=-8;i<=8;++i)
+        console.box({i*.22f,1.74f,.195f},{.009f,1.21f,.01f},green,Finish::Ink);
+    for (int i=-3;i<=3;++i)
+        console.box({0,1.74f+i*.19f,.195f},{3.67f,.009f,.01f},green,Finish::Ink);
+    V previous{-1.57f,1.45f,.221f};
+    for (V node : {V{-.96f,2.16f,.221f},V{-.4f,1.8f,.221f},V{.36f,1.8f,.221f},
+                   V{.91f,1.34f,.221f},V{1.6f,2.06f,.221f}}) {
+        console.rod(previous,node,.014f,mint,Finish::Light,6);
+        console.cylinder(node,.061f,.037f,amber,Finish::Light,rx(PI*.5f),8);
+        previous=node;
+    }
+    console.box({0,.833f,.69f},{4.57f,.121f,1.34f},steel,Finish::Brushed);
+    console.box({0,.84f,1.364f},{4.5f,.047f,.02f},amber,Finish::Enamel);
+    for (float side : {-1.f,1.f}) {
+        console.box({side*1.65f,.4f,.63f},{.89f,.8f,1.08f},steel,Finish::Gunmetal);
+        console.box({side*1.62f,1.18f,.76f},{.98f,.58f,.64f},green,Finish::Metal);
+        console.box({side*1.62f,1.28f,1.09f},{.79f,.18f,.03f},ebony,Finish::Enamel);
+        for (int i=-4;i<=4;++i)
+            console.box({side*1.62f+i*.08f,1.28f,1.11f},{.023f,i%2 ? .07f : .127f,.015f},mint,Finish::Light);
+        for (int i=-1;i<=1;++i)
+            console.cylinder({side*1.62f+i*.27f,1.042f,1.115f},.081f,.094f,ebony,Finish::Rubber,rx(.5f*PI));
+        console.rod({side*1.99f,1.43f,.55f},{side*2.15f,2.22f,.55f},.018f,marble,Finish::Metal);
+        for (int i=0;i<6;++i)
+            console.box({side*(.21f+i*.13f),.929f,1.09f},{.096f,.072f,.14f},i==4 ? amber : marble,Finish::Plastic);
+    }
+    level.fixed.add(console,end);
+    level.solids.push_back({end.at({0,.75f,.69f}),{4.57f,1.5f,1.38f}});
+    level.lights.push_back({end.point({0,1.89f,.6f}),mint,3,.6f});
+
+    for (int i=0;i<2;++i) {
+        const Pose bunk=room.at({3.31f,0,2.7f+2.55f*i},ry(-PI*.5f));
+        Parts bed;
+        for (float x : {-1.06f,1.06f}) for (float z : {-.48f,.48f})
+            bed.cylinder({x,1.09f,z},.037f,2.18f,steel,Finish::Metal,identity,6);
+        for (float y : {.42f,1.53f}) {
+            bed.box({0,y,0},{2.18f,.12f,1.03f},steel,Finish::Metal);
+            bed.box({0,y+.14f,0},{2.03f,.17f,.94f},marble,Finish::Cloth);
+            bed.box({-.29f,y+.179f,0},{1.49f,.19f,.97f},green,Finish::Cloth,.035f);
+            bed.box({-.8f,y+.277f,0},{.105f,.023f,.94f},marble,Finish::Cloth);
+            bed.box({.764f,y+.295f,0},{.424f,.15f,.78f},marble,Finish::Cloth,.06f);
+        }
+        bed.rod({-1.06f,2.12f,.48f},{1.06f,2.12f,.48f},.031f,steel,Finish::Metal);
+        level.fixed.add(bed,bunk);
+        level.solids.push_back({bunk.at({0,1.09f,0}),{2.2f,2.18f,1.06f}});
+
+        const Pose rack=room.at({-3.39f,0,2.7f+2.55f*i},ry(PI*.5f));
+        Parts supplies;
+        for (float side : {-1.f,1.f}) supplies.box({side*1.04f,1.23f,0},{.08f,2.46f,.91f},steel,Finish::Metal);
+        for (int row=0;row<3;++row) {
+            const float y=.18f+.71f*row;
+            supplies.box({0,y,0},{2.1f,.075f,.89f},steel,Finish::Metal);
+            for (float x : {-.49f,.49f}) {
+                supplies.box({x,y+.32f,0},{.91f,.56f,.76f},i ? green : mahogany,Finish::Wood);
+                for (float side : {-1.f,1.f})
+                    supplies.box({x+side*.336f,y+.32f,0},{.055f,.57f,.78f},ebony,Finish::Metal);
+                supplies.mark({{x,y+.32f,.387f}},{.51f,.11f},i ? "RATIONS" : "COFFEE",marble,true);
+            }
+        }
+        supplies.box({0,2.33f,0},{2.08f,.1f,.91f},amber,Finish::Enamel);
+        level.fixed.add(supplies,rack);
+        level.solids.push_back({rack.at({0,1.23f,0}),{2.16f,2.46f,.92f}});
     }
 }
 
@@ -360,12 +639,33 @@ void chandelier(Level &level) {
 
 } // namespace
 
+Parts pendulum() {
+    Parts p;
+    p.box({0,-.775f,0},{.035f,1.55f,.033f},gilt,Finish::Metal);
+    p.cylinder({0,-1.546f,.01f},.24f,.06f,gold,Finish::Metal,rx(.5f*PI),28,.91f);
+    p.cylinder({0,-1.546f,.059f},.183f,.04f,gilt,Finish::Brushed,rx(.5f*PI),24,.68f);
+    p.cylinder({0,-1.546f,.09f},.057f,.031f,bronze,Finish::Metal,rx(.5f*PI));
+    return p;
+}
+
+Pose slideClock(Pose home,float fraction) {
+    return home.at({clockTravel*fraction*fraction*(3-2*fraction),0,0});
+}
+
+bool clockBlocked(Pose home,V eye) {
+    // Include the player capsule along the entire rail, on both sides of the threshold.
+    const V local=home.local(eye);
+    return local.x>-.9f && local.x<clockTravel+.9f && std::abs(local.z)<.58f;
+}
+
 void addExecutive(Level &level) {
     floorAndCeiling(level);
-    gallery(level,{{-10,0,36},ry(PI*.5f)},{Bay::Archives,Bay::Landscape,Bay::Library,Bay::Standard});
+    gallery(level,{{-10,0,36},ry(PI*.5f)},{Bay::Archives,Bay::Trophies,Bay::Landscape,Bay::Standard});
     gallery(level,{{10,0,36},ry(-PI*.5f)},{Bay::Library,Bay::Founder,Bay::Clock,Bay::Library});
     level.wall({}, {0,3.4f,25.9f},{20,6.8f,.2f},walnut,Finish::Wood);
     commandWall(level);
+    trophyRoom(level);
+    bunker(level);
     royalLift(level);
     chandelier(level);
     addThrone(level);

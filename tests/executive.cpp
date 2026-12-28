@@ -126,6 +126,91 @@ void screens(const Level &level) {
     expect(Vector3Lerp(beside,behind,.2f),behind,*tiles[12]);
 }
 
+void passages(const Level &level) {
+    Physics physics;
+    physics.reset(level);
+    const int id=level.clockCase;
+    const Entity &clock=level.objects.at(id);
+    assert(clock.use==Use::Clock && clock.solid && clock.mass==0);
+    assert(std::count_if(level.objects.begin(),level.objects.end(),[](const Entity &e){
+        return e.use==Use::Clock;
+    })==1);
+    const Pose home=clock.bounds.pose;
+    const Pose open=slideClock(home,1);
+    assert(near(clockDial(home).pos.y,4.36f));
+    assert(near(clockDial(open).pos.z-clockDial(home).pos.z,clockTravel));
+    assert(near(rotate(clockHand(15,60),up).x,1));
+    assert(near(rotate(clockHand(1800,3600),up).y,-1));
+    assert(near(rotate(clockHand(15*3600,43200),up).x,1));
+    assert(near(rotate(clockHand(3*3600+1800,43200),up).y,-std::sin(PI/12)));
+    const auto bob=[&](double t){return home.local(pendulumPose(home,t).point({0,-1.546f,0}));};
+    assert(near(bob(0).x,0) && bob(.625).x>.1f && bob(1.875).x<-.1f);
+    assert(bob(.625).y>bob(0).y && near(bob(2.5).x,0));
+    auto clear=[&](float x,float end,float z=wingCentre) {
+        return physics.passage(-1,{x,0,z},{end,0,z},1.77f,.29f);
+    };
+    auto pick=[&](float x,float z) {
+        const auto hit=physics.pick({{x,1.62f,z},{x<10 ? 1.f : -1.f,0,0}},3.45f);
+        assert(hit.kind==HitKind::Object && hit.index==id);
+    };
+    pick(7.5f,wingCentre);
+    pick(12,wingCentre);
+    const auto release=std::ranges::find(level.objects,Use::ClockRelease,&Entity::use);
+    assert(release!=level.objects.end());
+    const auto releaseHit=physics.pick({{12,1.47f,release->bounds.pose.pos.z},{-1,0,0}},3.45f);
+    assert(releaseHit.kind==HitKind::Object && &level.objects.at(releaseHit.index)==&*release);
+    assert(!clear(7,14) && !clear(14,7));
+    assert(clockBlocked(home,{10,1.62f,wingCentre}));
+    assert(clockBlocked(home,open.pos) && !clockBlocked(home,{8,1.62f,wingCentre}));
+    for (int step=0;step<=20;++step) {
+        const Pose body=slideClock(home,step*.05f);
+        for (const Bounds &wall : level.solids) {
+            // The cabinet travels along world Z, parallel to the office wall.
+            const V axis=rotate(wall.pose.rot,{1,0,0});
+            const V padding=std::abs(axis.z)>.99f ? V{.599f,2.649f,.289f} : V{.289f,2.649f,.599f};
+            assert(!inside(wall,body.pos,padding));
+        }
+    }
+    physics.moveObject(id,open);
+    pick(7.5f,open.pos.z);
+    for (float side : {-1.f,1.f}) {
+        assert(clear(side*5,side*16) && clear(side*16,side*5));
+        assert(!clear(side*16,side*19));
+        assert(!clear(side*7,side*12,wingCentre+1.6f));
+        for (int i=0;i<30;++i) {
+            const V feet{side*(8+.25f*i),0,wingCentre};
+            assert(inExecutiveOffice(feet));
+            assert(physics.standing(feet,1.77f,.29f));
+            for (const Piece &piece : level.fixed.pieces)
+                for (float y : {.33f,.89f,1.45f})
+                    assert(!inside({piece.pose,piece.size},feet+up*y,{.29f,.29f,.29f}));
+        }
+        bool grounded=true;
+        V feet{side*7,0,wingCentre};
+        for (int step=0;step<220;++step) {
+            feet=physics.move(feet,{side*.04f,-.001f,0},1.77f,.29f,grounded);
+            assert(feet.y>-.01f && feet.y<.03f);
+        }
+        assert(side*feet.x>15.5f);
+    }
+    physics.moveObject(id,home);
+    assert(!clear(14,7));
+    pick(12,wingCentre);
+    std::set<string> awards;
+    for (const auto &mark:level.fixed.marks)
+        if (mark.pose.pos.x<-10 && near(mark.pose.pos.y,.83f)) awards.insert(mark.text);
+    assert(awards.size()==7);
+    int sculptures=0;
+    for (const Loft &loft : level.fixed.lofts) {
+        if (loft.pose.pos.x>=-10) continue;
+        Parts sculpture;
+        sculpture.lofts.push_back(loft);
+        assert(tessellate(sculpture).opaque.triangles()>0);
+        ++sculptures;
+    }
+    assert(sculptures==3);
+}
+
 void artwork(const Level &level) {
     int rugs=0, founders=0, landscapes=0, kings=0, plates=0, archives=0;
     V king{}, plate{};
@@ -141,7 +226,7 @@ void artwork(const Level &level) {
         else ++pearl;
     }
     assert(pearl==41 && onyx==40);
-    assert(level.clocks.size()==1);
+    assert(level.clocks.empty()); // The movable dial follows the clock body.
     for (const Imprint &mark : level.fixed.marks) {
         if (mark.text=="ARCHIVES") ++archives;
         if (mark.text=="Le Roi en jaune") {
@@ -182,6 +267,7 @@ int main() {
     Level level;
     addExecutive(level);
     layout(level);
+    passages(level);
     screens(level);
     artwork(level);
     const auto mesh = tessellate(level.fixed);

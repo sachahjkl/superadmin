@@ -109,6 +109,9 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"65-archives",lookAt({-5.86f,2.62f,42.825f},{-9.76f,3.35f,42.825f}),58,Tool::Hands,false},
         {"66-onyx",lookAt({7.16f,1.37f,41.49f},{6.95f,.02f,40.5f}),65,Tool::Hands,false},
         {"67-gallery",lookAt({2.25f,1.55f,43.32f},{8.66f,2.28f,34.4f}),67,Tool::Hands,false},
+        {"68-clock",lookAt({4.97f,2.34f,37.46f},{9.62f,2.61f,wingCentre}),64,Tool::Hands,false},
+        {"69-bunker",lookAt({10.71f,1.65f,38.52f},{17,1.46f,wingCentre}),64,Tool::Hands,false},
+        {"70-trophies",lookAt({-11.79f,1.61f,38.43f},{-17.4f,1.74f,wingCentre}),58,Tool::Hands,false},
     };
     for (int i=0;i<int(Tool::Count);++i)
         shots.push_back({"equipment-"+std::to_string(i+1),gaze(room,{-.02f,1.62f,-3.04f},{.46f,1.21f,-8.6f}),65,Tool(i)});

@@ -30,6 +30,19 @@ archives. In the archives, hang one small portrait of Grumbo above a brass plate
 Keep the inscription unexplained. Every lift reaches the same executive suite. Never repeat a canvas
 within it. Books and mouldings must leave the path from the lift to the throne clear.
 
+## Clock passage and trophy room
+
+The clock is a real door. Move the walnut case, dial, pendulum and solid together along the wall.
+Give it a winding key on the office side and a release on the bunker wall. Both use the same latch.
+Keep the passage open until someone uses the clock again. Stop the slide before it reaches a player.
+The clock reads the same local time as the wristwatch. Its pendulum swings on simulation time.
+
+The bunker and trophy room sit outside opposite side walls. Both share the office floor height.
+Cut the wall, trim and collision at each opening. Keep the bunker concealed when the clock is shut.
+Use low industrial light, reserve supplies and a manual operations desk to distinguish it from the office.
+Give the trophy room an open gilt entrance and a clear aisle. Each award needs a distinct profile
+and a readable dedication. Leave the portraits and landscape in the office.
+
 ## Command wall
 
 From the throne, the player can read a wall of fifteen large displays. One tile represents one
