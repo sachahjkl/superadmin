@@ -345,16 +345,18 @@ void Game::placeDoor() {
     notify("New door  /  "+p->address);
 }
 
+V Game::weaponPoint(V point) const {
+    const auto eye=player.eye(prefs.bob);
+    if (frame.tool!=tool) return equipment::project(eye,prefs.fov,point);
+    if (frame.avatar) return frame.avatar->tool.point(point);
+    return equipment::project(eye,frame.fov,frame.weapon.point(point));
+}
+
 void Game::shoot() {
     const auto eye=player.eye(prefs.bob);
     const auto d=direction(eye);
     const auto port=equipment::viewFrame(Tool::Pistol).point({.017f,.032f,.001f});
-    const auto hand=[&](V point) {
-        if (frame.tool!=tool) return equipment::project(eye,prefs.fov,point);
-        if (frame.avatar) return frame.avatar->tool.point(point);
-        return equipment::project(eye,frame.fov,frame.weapon.point(point));
-    };
-    const auto path=shotPath(floor->physics,eye,hand(toolTip(Tool::Pistol)),hit);
+    const auto path=shotPath(floor->physics,eye,weaponPoint(toolTip(tool)),hit);
     const auto &contact=path.contact;
     attack=.235f;
     cooldown=.285f;
@@ -365,7 +367,7 @@ void Game::shoot() {
         effects.emit(Effect::Shot,path.origin,Vector3Normalize(path.end-path.origin),.85f);
         effects.trace({path.origin,path.end,rgb(0xffdf98,157),.0021f,true},.046f);
     }
-    effects.emit(Effect::Casing,hand(port),rotate(eye.rot,{.79f,.6f,.13f}));
+    effects.emit(Effect::Casing,weaponPoint(port),rotate(eye.rot,{.79f,.6f,.13f}));
     audio.sound(Sound::Gun);
     if (contact.kind==HitKind::Miss) return;
     if (contact.kind==HitKind::Person) {
@@ -469,6 +471,16 @@ void Game::primary() {
     switch (tool) {
         case Tool::Hands: case Tool::Baton: strike(); break;
         case Tool::Pistol: shoot(); break;
+        case Tool::Shotgun:
+            attack=.68f;
+            cooldown=.74f;
+            fireSandbox();
+            break;
+        case Tool::Cannon:
+            attack=.73f;
+            cooldown=1.09f;
+            audio.sound(Sound::Charge);
+            break;
         case Tool::Door: placeDoor(); break;
         case Tool::Grab: {
             if (floor->physics.holding()) { release(false); break; }

@@ -1,9 +1,103 @@
 #include "equipment.hpp"
 
 namespace office {
+namespace equipment {
+namespace {
+constexpr Color iron=rgb(0x29303a), blue=rgb(0x414f60), black=rgb(0x151b21), steel=rgb(0x9caab1);
+constexpr Color walnut=rgb(0x9f4b24), ochre=rgb(0xf39b23), ice=rgb(0x58faff);
+
+void receiver(Parts &p,bool pump) {
+    p.box({0,-.055f,.044f},{.038f,.12f,.054f},black,Finish::Rubber,.009f,rx(-.23f));
+    for (int i=0;i<6;++i)
+        p.box({0,-.039f-.012f*i,.041f+.0028f*i},{.04f,.005f,.056f},pump ? walnut : blue,Finish::Matte,.002f,rx(-.23f));
+    p.box({0,-.034f,-.012f},{.017f,.006f,.065f},iron,Finish::Metal,.002f);
+    p.box({0,-.014f,-.043f},{.017f,.043f,.007f},iron,Finish::Metal,.002f,rx(-.17f));
+    p.box({0,-.012f,-.005f},{.009f,.026f,.008f},ochre,Finish::Enamel,.002f,rx(.28f));
+    p.box({0,.021f,-.032f},{.047f,.057f,.188f},iron,Finish::Gunmetal,.008f);
+}
+
+void pumpBarrel(Parts &p) {
+    p.rod({0,.032f,-.105f},shotgunTip,.014f,blue,Finish::Gunmetal,24);
+    p.rod(shotgunTip,shotgunTip+V{0,0,.013f},.016f,iron,Finish::Brushed,24);
+    p.rod(shotgunTip+front*.0003f,shotgunTip+V{0,0,.004f},.011f,black,Finish::Matte,24);
+    p.rod({0,0,-.103f},{0,0,-.422f},.013f,steel,Finish::Brushed,18);
+    p.rod({0,0,-.388f},{0,0,-.429f},.016f,iron,Finish::Gunmetal,18);
+    p.box({0,.016f,-.402f},{.034f,.064f,.012f},iron,Finish::Metal,.005f);
+    p.box({0,.051f,-.296f},{.008f,.004f,.36f},iron,Finish::Brushed,.001f);
+    for (int i=0;i<10;++i)
+        p.box({0,.047f,-.133f-.037f*i},{.006f,.008f,.012f},blue,Finish::Metal);
+    p.rod({0,.056f,-.472f},{0,.056f,-.45f},.003f,rgb(0xff5726),Finish::Light);
+    p.box({0,.018f,.081f},{.041f,.052f,.055f},walnut,Finish::Wood,.009f,rx(.16f));
+    p.box({0,.013f,.11f},{.043f,.054f,.012f},black,Finish::Rubber,.004f,rx(.16f));
+    for (float side:{-1.f,1.f}) {
+        p.box({side*.01f,.053f,.009f},{.007f,.012f,.02f},iron,Finish::Metal,.002f);
+        p.ball({side*.01f,.055f,.019f},{.003f,.003f,.002f},ochre,Finish::Light);
+        p.box({side*.0235f,.024f,-.062f},{.002f,.025f,.086f},black,Finish::Metal,.001f);
+        p.box({side*.024f,.025f,-.057f},{.002f,.018f,.062f},steel,Finish::Brushed,.001f);
+        for (float z:{.024f,-.006f,-.113f})
+            p.cylinder({side*.0235f,.015f,z},.004f,.003f,blue,Finish::Chrome,rz(PI/2));
+    }
+}
+
+void compressor(Parts &p) {
+    p.rod({0,.034f,-.032f},cannonTip,.047f,iron,Finish::Gunmetal,24);
+    p.rod(cannonTip,cannonTip+V{0,0,.032f},.058f,blue,Finish::Brushed,24);
+    p.rod(cannonTip+front*.0005f,cannonTip+V{0,0,.01f},.042f,ice,Finish::Light,24);
+    p.rod(cannonTip+front*.001f,cannonTip+V{0,0,.01f},.035f,black,Finish::Matte,24);
+    p.box({0,.034f,-.016f},{.116f,.116f,.167f},ochre,Finish::Enamel,.019f);
+    p.box({0,.036f,.065f},{.105f,.099f,.028f},iron,Finish::Rubber,.011f);
+    p.box({0,.053f,.079f},{.079f,.034f,.006f},black,Finish::Metal,.002f);
+    for (int i=-3;i<=3;++i)
+        p.box({i*.01f,.053f,.083f},{.006f,.017f,.002f},ice,Finish::Light);
+    p.box({0,-.024f,-.155f},{.064f,.046f,.13f},blue,Finish::Rubber,.009f);
+    for (int i=0;i<6;++i) {
+        const float z=-.114f-.026f*i;
+        p.cylinder({0,.034f,z},.054f,.014f,steel,Finish::Brushed,rx(PI/2),24);
+        p.cylinder({0,.034f,z-.012f},.049f,.006f,ice,Finish::Light,rx(PI/2),24);
+    }
+    for (float s:{-1.f,1.f}) {
+        p.rod({s*.054f,.034f,-.071f},{s*.054f,.034f,-.287f},.009f,ochre,Finish::Enamel,12);
+        p.box({s*.057f,.034f,-.019f},{.009f,.064f,.108f},blue,Finish::Metal,.004f);
+        for (int i=0;i<5;++i)
+            p.box({s*.062f,.034f,-.056f+i*.018f},{.005f,.044f,.009f},black,Finish::Matte,.002f,rx(.31f));
+        for (float y:{.003f,.068f})
+            p.cylinder({s*.039f,y,.079f},.005f,.004f,steel,Finish::Brushed,rx(PI/2),6);
+    }
+}
+} // namespace
+
+Parts sandboxBody(Tool tool) {
+    Parts p;
+    receiver(p,tool==Tool::Shotgun);
+    if (tool==Tool::Shotgun) pumpBarrel(p);
+    else compressor(p);
+    return p;
+}
+
+Parts sandboxSlide(Tool tool) {
+    Parts p;
+    if (tool==Tool::Shotgun) {
+        p.box({0,-.008f,-.279f},{.047f,.044f,.142f},walnut,Finish::Wood,.009f);
+        for (int i=0;i<12;++i)
+            p.box({0,-.009f,-.343f+.0115f*i},{.05f,.046f,.006f},rgb(0x743516),Finish::Wood,.0025f);
+        for (float z:{-.35f,-.208f})
+            p.box({0,-.008f,z},{.049f,.045f,.009f},iron,Finish::Brushed,.004f);
+    } else {
+        for (int i=0;i<12;++i) {
+            const float a=i*PI/6;
+            p.box({-.061f*std::sin(a),.034f+.061f*std::cos(a),-.25f},
+                  {.031f,.009f,.021f},ice,Finish::Light,.003f,rz(a));
+        }
+    }
+    return p;
+}
+} // namespace equipment
+
 Pose equipment::viewFrame(Tool tool) {
     switch (tool) {
         case Tool::Pistol: return {{.237f,-.174f,-.462f},compose(ry(.407f),rx(.084f))};
+        case Tool::Shotgun: return {{.221f,-.17f,-.522f},compose(ry(.38f),rx(.105f))};
+        case Tool::Cannon: return {{.238f,-.19f,-.546f},compose(ry(.407f),rx(.124f))};
         case Tool::Grab: return {{.297f,-.251f,-.619f},compose(ry(.428f),rx(.122f))};
         case Tool::Door: return {{.248f,-.211f,-.541f},compose(ry(.404f),rx(.115f))};
         case Tool::Clipboard: return {{.288f,-.191f,-.585f},compose(ry(-.29f),compose(rx(-.40f),rz(-.12f)))};
@@ -69,6 +163,8 @@ V toolTip(Tool tool) {
     V point;
     switch (tool) {
         case Tool::Pistol: point={0,.030f,-.100f}; break;
+        case Tool::Shotgun: point=equipment::shotgunTip; break;
+        case Tool::Cannon: point=equipment::cannonTip; break;
         case Tool::Grab: point={0,.048f,-.310f}; break;
         case Tool::Door: point={0,.048f,-.200f}; break;
         case Tool::Coffee: point={0,.052f,0}; break;
@@ -101,6 +197,10 @@ Parts makeTool(Tool tool, bool held) {
             break;
         case Tool::Baton:
             item=stamp();
+            break;
+        case Tool::Shotgun: case Tool::Cannon:
+            item=sandboxBody(tool);
+            item.add(sandboxSlide(tool),{});
             break;
         case Tool::Count: return {};
     }

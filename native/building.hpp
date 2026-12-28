@@ -140,6 +140,7 @@ struct Equipment {
     std::array<Geometry,avatar::Count> avatar;
     std::array<Geometry,2> paddles;
     Geometry approved, liquid;
+    std::array<Geometry,2> slides;
     std::array<Geometry,2> staffProps;
     SkinMesh grumbo;
     std::array<Geometry,4> burdens;

@@ -190,6 +190,13 @@ void playerSounds() {
     const auto play = [](Sound sound, unsigned blocks) {
         return capture([sound](Audio &audio) { audio.sound(sound); }, blocks);
     };
+    const auto pump = play(Sound::Pump, 63);
+    const auto charge = play(Sound::Charge, 35);
+    const auto impulse = play(Sound::Impulse, 58);
+    check("pump", pump, .12f, .98f, 530, 790);
+    check("charge", charge, .06f, .98f, 260, 390);
+    check("impulse", impulse, .12f, .98f, 340, 700);
+    assert(energy(pump, 540*ms, 570*ms, 0) > energy(pump, 390*ms, 415*ms, 0));
     const auto slosh = play(Sound::Slosh, 22);
     const auto spill = play(Sound::Spill, 31);
     const auto gulp = play(Sound::Gulp, 29);

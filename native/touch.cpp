@@ -18,7 +18,7 @@ unsigned index(A action) { return static_cast<unsigned>(action); }
 
 bool hold(A action, Tool tool) {
     return action==A::Jump || action==A::Crouch || action==A::Watch || action==A::Rotate ||
-        (action==A::Primary && tool==Tool::Grab) || (action==A::Secondary && tool==Tool::Pistol);
+        (action==A::Primary && tool==Tool::Grab) || (action==A::Secondary && hasSights(tool));
 }
 
 bool inside(const TouchButton &button, Vector2 position) {
@@ -37,7 +37,7 @@ bool targeted(A action,Tool tool) {
 }
 
 bool trigger(A action, Tool tool) {
-    return action==A::Primary && tool==Tool::Pistol;
+    return action==A::Primary && hasSights(tool);
 }
 
 Icon icon(A action, const TouchContext &context, const TouchTarget &target) {
@@ -64,7 +64,7 @@ Icon icon(A action, const TouchContext &context, const TouchTarget &target) {
         case A::ReachFar: return Icon::Far;
         case A::Primary:
             switch (context.tool) {
-                case Tool::Pistol: return Icon::Shot;
+                case Tool::Shotgun: case Tool::Cannon: case Tool::Pistol: return Icon::Shot;
                 case Tool::Grab: return Icon::Hook;
                 case Tool::Door: return Icon::Door;
                 case Tool::Coffee: return Icon::Mug;
@@ -73,7 +73,7 @@ Icon icon(A action, const TouchContext &context, const TouchTarget &target) {
             }
         case A::Secondary:
             switch (context.tool) {
-                case Tool::Pistol: return Icon::Aim;
+                case Tool::Shotgun: case Tool::Cannon: case Tool::Pistol: return Icon::Aim;
                 case Tool::Grab: return context.lifting ? Icon::Throw : Icon::Push;
                 case Tool::Door: return Icon::Remove;
                 case Tool::Baton: return Icon::Rotate;
@@ -173,7 +173,7 @@ TouchLayout touchLayout(Vector2 screen, const TouchContext &context, const Touch
     }
     if (context.tool!=Tool::Clipboard) {
         place(A::Primary,-49,-48,38);
-        if (context.tool==Tool::Pistol) place(A::Secondary,77,-184,30);
+        if (hasSights(context.tool)) place(A::Secondary,77,-184,30);
         else if (context.tool==Tool::Door) {
             if (target.recall) place(A::Secondary,-164,-192,27);
         } else place(A::Secondary,-126,-48,31);
@@ -280,7 +280,7 @@ void TouchControls::drag(Finger &finger, const TouchPoint &point) {
         frame.sprint=distance>=sprintDistance;
         stickOffset=Vector2Scale(direction,std::min(distance,stickTravel)*s);
     }
-    const bool steer=trigger(finger.action,context.tool) || (finger.action==A::Secondary && context.tool==Tool::Pistol) ||
+    const bool steer=trigger(finger.action,context.tool) || (finger.action==A::Secondary && hasSights(context.tool)) ||
                      (finger.action==A::Primary && context.tool==Tool::Grab);
     if (finger.role==Role::Look || finger.action==A::Rotate || steer) {
         Vector2 delta=Vector2Subtract(position,finger.last);

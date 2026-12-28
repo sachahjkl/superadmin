@@ -28,7 +28,7 @@ struct Hands {
 };
 
 // Pivots and finger contours use pixels in the cropped photographs. The handles are in model metres.
-inline Hands placeHands(Vector2 screen,Tool tool,Pose pose,float strike,Photo photo=Photo::Fist) {
+inline Hands placeHands(Vector2 screen,Tool tool,Pose pose,float strike,Photo photo=Photo::Fist,float travel=0) {
     const auto [width,height]=screen;
     const auto centre=screen*.5f;
     if (tool==Tool::Hands) {
@@ -71,6 +71,13 @@ inline Hands placeHands(Vector2 screen,Tool tool,Pose pose,float strike,Photo ph
     };
     Hands hands;
     switch (tool) {
+        case Tool::Shotgun: case Tool::Cannon:
+            hands.left=grip(Photo::LeftGrip,{894,147},equipment::supportGrip(tool,travel),.00046f,-.73f);
+            // Keep the cut edge of the photographed sleeve below the frame during recoil.
+            hands.left.scale=std::max(hands.left.scale,(height-hands.left.position.y)/
+                std::max(1.f,Vector2Rotate({-875,184},hands.left.angle).y));
+            hands.right=grip(Photo::RightGrip,{132,152},{0,-.054f,.045f},.00045f,.095f);
+            break;
         case Tool::Pistol:
             hands.right=grip(Photo::Pinch,{114,90},{.002f,-.044f,.058f},.00044f,.16f);
             break;

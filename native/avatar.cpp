@@ -146,6 +146,7 @@ void legs(Frame &frame, Pose hip, float gait, float move, float crouch, bool sea
 Pose handle(Tool tool) {
     switch (tool) {
         case Tool::Pistol: return {{0,-.055f,.061f},rx(-.22f)};
+        case Tool::Shotgun: case Tool::Cannon: return {{0,-.058f,.044f},rx(-.22f)};
         case Tool::Grab: return {{0,-.078f,.042f},rx(-.21f)};
         case Tool::Door: return {{0,-.047f,.052f},rx(-.19f)};
         case Tool::Clipboard: return {{.112f,-.044f,0},ry(PI/2)};
@@ -182,6 +183,8 @@ void hold(Frame &frame, Pose base, const Motion &m, float swing, float pitch) {
                      .at({0,-.058f+.024f*swing+.082f*use,-.301f+.066f*use},rx(.16f*use));
             break;
     }
+    if (sandboxWeapon(m.tool))
+        frame.poses[LeftHand]=item.at(equipment::supportGrip(m.tool,m.travel),compose(ry(.45f),rx(-.74f)));
     frame.right=RightGrip;
     frame.poses[RightGrip]=item*handle(m.tool);
     frame.tool=item*inverse(equipment::viewFrame(m.tool));

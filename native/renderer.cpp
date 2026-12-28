@@ -12,6 +12,44 @@
 namespace office {
 namespace {
 
+void drawPressure(const Frame &frame) {
+    const float d=frame.pressureDistance;
+    if (d<=0) return;
+    const float opacity=std::min(1.f,(12.f-d)*.5f);
+    const V centre=frame.pressure.point(front*d);
+    const auto vertex=[&](V at,float brightness) {
+        rlColor4ub(97,229,255,static_cast<unsigned char>(opacity*brightness));
+        rlVertex3f(at.x,at.y,at.z);
+    };
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    rlBegin(RL_QUADS);
+    for (int ring=0;ring<3;++ring) {
+        const float radius=(.078f+.164f*d)*(1-.18f*ring);
+        const V at=centre+rotate(frame.pressure.rot,{0,0,ring*std::min(.23f,d*.074f)});
+        const float peak=218.f/(1+ring);
+        V previous=rotate(frame.pressure.rot,{radius,0,0});
+        for (int i=1;i<=40;++i) {
+            const float a=i*PI/20;
+            const V next=rotate(frame.pressure.rot,{radius*std::cos(a),radius*std::sin(a),0});
+            vertex(at+previous*.78f,0);
+            vertex(at+previous,peak);
+            vertex(at+next,peak);
+            vertex(at+next*.78f,0);
+            vertex(at+previous,peak);
+            vertex(at+previous*1.04f,0);
+            vertex(at+next*1.04f,0);
+            vertex(at+next,peak);
+            previous=next;
+        }
+    }
+    rlEnd();
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    rlEnableDepthMask();
+}
+
 constexpr float nearPlane=.045f;
 constexpr int maxLights=16;
 const V sunlight=Vector3Normalize({-.48f,.94f,.31f});
@@ -421,6 +459,7 @@ struct Renderer::Impl {
     std::array<Model,avatar::Count> body;
     std::array<Model,2> paddles;
     Model approved, drink;
+    std::array<Model,2> slides;
     std::array<int,CommandWall::size> painted{};
     const std::array<Texture,pictureFiles.size()> &pictures;
     std::array<Model,2> staffProps;
@@ -459,6 +498,7 @@ struct Renderer::Impl {
         for (size_t i=0;i<body.size();++i) body[i].load(equipment.avatar[i]);
         for (size_t i=0;i<paddles.size();++i) paddles[i].load(equipment.paddles[i]);
         approved.load(equipment.approved);
+        for (size_t i=0;i<slides.size();++i) slides[i].load(equipment.slides[i]);
         drink.load(equipment.liquid);
         for (size_t i=0;i<staffProps.size();++i) staffProps[i].load(equipment.staffProps[i]);
         grumbo.load(equipment.grumbo);
@@ -636,6 +676,9 @@ struct Renderer::Impl {
             drawPart(actor.right);
             if (frame.tool!=Tool::Hands)
                 queue(heldModel(frame),actor.tool,actor.poses[actor.right].pos,.86f,12,1,0);
+            if (sandboxWeapon(frame.tool))
+                queue(slides[int(frame.tool)-int(Tool::Shotgun)],frame.slidePose(actor.tool),
+                      actor.poses[actor.right].pos,.86f,12,1,0);
         }
     }
 
@@ -693,7 +736,8 @@ struct Renderer::Impl {
             directions[count]={axis.x,axis.y,axis.z,cone};
             power[count++]={color.r/255.f,color.g/255.f,color.b/255.f,energy};
         };
-        if (frame.muzzle>.01f) add(frame.heldPoint(toolTip(frame.tool)),3.6f,rgb(0xffa354),frame.muzzle*2.15f);
+        if (frame.muzzle>.01f) add(frame.muzzlePoint(),3.6f,
+            frame.tool==Tool::Cannon ? rgb(0x74edff) : rgb(0xffa354),frame.muzzle*2.15f);
         for (int i:floor.shortcuts) {
             const auto &entry=floor.objects[i];
             if (!entry.time || !view.sees(entry.home.pos,2,6)) continue;
@@ -957,18 +1001,22 @@ struct Renderer::Impl {
         if (frame.wrist<.58f) {
             Pose pose=frame.weapon;
             pose.pos.y-=frame.wrist*.88f;
-            const auto arms=placeHands(screen,frame.tool,pose,frame.strike,frame.strikePhoto);
+            const auto arms=placeHands(screen,frame.tool,pose,frame.strike,frame.strikePhoto,frame.travel);
             hands.draw(arms.left,tint);
             hands.draw(arms.right,tint);
             if (frame.tool!=Tool::Hands) {
                 BeginMode3D(view.camera);
                 carried(frame,heldModel(frame),pose,frame.subject.empty() ? nullptr : state.find(frame.subject));
+                if (sandboxWeapon(frame.tool))
+                    carried(frame,slides[int(frame.tool)-int(Tool::Shotgun)],frame.slidePose(pose),nullptr);
                 if (frame.tool==Tool::Coffee) {
                     const auto proj=MatrixPerspective(equipment::field*DEG2RAD,screen.x/screen.y,nearPlane,farPlane);
                     coffee(frame,settings,frame.eye*pose,MatrixMultiply(rlGetMatrixModelview(),proj));
                 }
                 EndMode3D();
-                hands.draw(arms.left,tint,true);
+                // Down the sights, the receiver hides the thumb on the forward grip.
+                if (!sandboxWeapon(frame.tool) || rotate((pose*equipment::viewFrame(frame.tool)).rot,front).x<-.17f)
+                    hands.draw(arms.left,tint,true);
                 hands.draw(arms.right,tint,true);
             }
         }
@@ -1267,12 +1315,13 @@ struct Renderer::Impl {
                 effects.discharge(frame.eye,hole,employee->bones[hole.bone]);
         }
         effects.draw(frame.eye,float(frame.time),settings.effects);
-        if (settings.effects && frame.muzzle>.01f && (frame.avatar || frame.showWeapon)) {
+        if (settings.effects && frame.tool!=Tool::Cannon && frame.muzzle>.01f && (frame.avatar || frame.showWeapon)) {
             const V tip=toolTip(frame.tool);
             const V axis=rotate(equipment::viewFrame(frame.tool).rot,front);
             const V barrel=frame.heldPoint(tip);
             effects.flash(frame.eye,barrel,frame.heldPoint(tip+axis*.1f)-barrel,frame.muzzle);
         }
+        drawPressure(frame);
         rlDrawRenderBatchActive();
         EndMode3D();
         EndTextureMode();

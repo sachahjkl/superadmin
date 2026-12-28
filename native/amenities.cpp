@@ -256,10 +256,10 @@ void resources(Level &level) {
     level.fixed.box({-8.8f, 1.37f, 21.46f}, {5.32f, .025f, .24f}, steel, Finish::Brushed, .01f);
     for (int index = 0; index < int(Tool::Count); ++index) {
         const Tool tool = Tool(index);
-        const float x = -11.10f + .77f * float(index);
+        const float x = -11.12f + .58f * float(index);
         constexpr float mountZ = 21.36f;
         const bool sideView = tool == Tool::Pistol || tool == Tool::Grab || tool == Tool::Door ||
-                              tool == Tool::Baton;
+                              tool == Tool::Baton || sandboxWeapon(tool);
         const Pose display{{}, ry(sideView ? PI * .5f : PI)};
         Parts model = makeTool(tool, false);
         V extent{};
@@ -290,13 +290,13 @@ void resources(Level &level) {
                 }
             }
         }
-        level.fixed.box({x, 1.96f, 21.505f}, {.72f, .78f, .09f}, rgb(0xd5e6e5), Finish::Enamel, .013f);
-        level.fixed.box({x, 1.783f, mountZ}, {.68f, .025f, .30f}, steel, Finish::Brushed, .009f);
+        level.fixed.box({x, 1.96f, 21.505f}, {.55f, .78f, .09f}, rgb(0xd5e6e5), Finish::Enamel, .013f);
+        level.fixed.box({x, 1.783f, mountZ}, {.54f, .025f, .30f}, steel, Finish::Brushed, .009f);
 
         auto item = fixture("resources.tool." + std::to_string(index), toolName(tool), Use::Equipment,
-                            {{x, 1.96f, mountZ}}, {.70f, .78f, .35f});
+                            {{x, 1.96f, mountZ}}, {.56f, .78f, .35f});
         item.value = index;
-        const float scale = 1.0f / std::max({1.0f, extent.x / .32f, (extent.y - bottom) / .48f, extent.z / .145f});
+        const float scale = 1.0f / std::max({1.0f, extent.x / .26f, (extent.y - bottom) / .48f, extent.z / .145f});
         const V offset{0, -.164f - bottom * scale, 0};
         for (Piece &part : model.pieces) {
             part.pose.pos = part.pose.pos * scale + offset;
@@ -325,8 +325,8 @@ void resources(Level &level) {
             item.parts.rod({-.09f, -.04f, -.034f}, {.09f, -.04f, -.034f}, .018f, trim, Finish::Metal);
         }
         // Keep the readable button and its hit volume in the same entity.
-        item.parts.box({0, -.30f, -.025f}, {.64f, .17f, .047f}, paper, Finish::Plastic, .015f);
-        sign(level, {x, 1.66f, mountZ - .051f}, {.58f, .075f}, toolName(tool), ink);
+        item.parts.box({0, -.30f, -.025f}, {.53f, .17f, .047f}, paper, Finish::Plastic, .015f);
+        sign(level, {x, 1.66f, mountZ - .051f}, {.51f, .075f}, toolName(tool), ink);
         level.add(std::move(item));
     }
 

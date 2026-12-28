@@ -80,6 +80,7 @@ struct Line { size_t begin, end; };
 
 struct EquipmentGrid {
     static constexpr int columns = 4, capacity = columns * 2;
+    static constexpr int toolColumns = 5;
     int selected = 0;
 
     int first() const { return selected / capacity * capacity; }

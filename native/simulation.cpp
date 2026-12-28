@@ -107,13 +107,13 @@ void Game::input(float dt) {
     }
     const bool reading=((down(KEY_C) || fingers.held(A::Watch)) && !lifting) || wrist>0;
     const bool aimHeld=mouse.right || fingers.held(A::Secondary);
-    const bool aiming=!reading && tool==Tool::Pistol && !blockClick && aimHeld;
+    const bool aiming=!reading && hasSights(tool) && !blockClick && aimHeld;
     player.turn(delta,.00248f*prefs.sensitivity*(aiming ? .61f : 1.f),prefs.invert);
     mouseX=smooth(mouseX,std::clamp(delta.x*.0018f,-.047f,.047f),17,dt);
     mouseY=smooth(mouseY,std::clamp(delta.y*.0018f,-.047f,.047f),17,dt);
     look();
     if (!aimHeld) aim={};
-    if (aiming && hit.kind==HitKind::Person) aim.track(*state,target());
+    if (aiming && hit.kind==HitKind::Person) aim.track(tool,*state,target());
     aligning=aiming;
     if (reading) {
         blockClick=mouse.left || mouse.right;
@@ -145,7 +145,7 @@ void Game::input(float dt) {
     const bool alternate=mouse.alternate || fingers.pressed(A::Secondary);
     const bool fire=mouse.pressed || fingers.pressed(A::Primary);
     const bool drop=mouse.released || fingers.released(A::Primary);
-    if (!blockClick && alternate && tool!=Tool::Pistol) secondary();
+    if (!blockClick && alternate && !hasSights(tool)) secondary();
     else if (!blockClick && fire) {
         // The release frame can include a turn or movement since the last HUD sample.
         if (fingers.pressed(A::Primary) && tool==Tool::Hands && !loadedNote.empty() &&
@@ -155,7 +155,7 @@ void Game::input(float dt) {
     }
     if (floor->physics.holding() && drop) release(false);
     if (!blockClick && mouse.middle) inspectCurrent();
-    inspectNearby();
+    if (!sandboxWeapon(tool)) inspectNearby();
 }
 
 void Game::tickObjects(float dt) {
@@ -340,6 +340,7 @@ void Game::simulate(float dt) {
     reduce(equipTime,dt);
     const auto previousAttack=attack;
     reduce(attack,dt);
+    advanceSandbox(dt,previousAttack);
     if (tool==Tool::Coffee && previousAttack>sipDuration-sipSwallow && attack<=sipDuration-sipSwallow) {
         cup.drink();
         coffee=12;
@@ -403,16 +404,25 @@ void Game::prepareFrame(float dt) {
     V offset{std::sin(gait)*bob*.013f-mouseX*.44f,cycle-std::abs(std::cos(gait))*bob*.018f+mouseY*.46f-lower*.23f,
              lower*.095f};
     Q rotation=compose(ry(mouseX*.49f),rx(mouseY*.46f-lower*.65f));
-    if (tool==Tool::Pistol) {
+    const float pump=tool==Tool::Shotgun ? std::clamp(1-std::abs(attack-.338f)/.151f,0.f,1.f) : 0;
+    const float charge=tool==Tool::Cannon && attack>.4f ? (.73f-attack)/.33f : 0;
+    const float kick=tool==Tool::Shotgun ? std::max(0.f,(attack-.47f)/.21f) :
+                     tool==Tool::Cannon && attack<=.4f ? std::max(0.f,(attack-.17f)/.23f) : 0;
+    frame.travel=.062f*pump+.113f*charge;
+    frame.pressure=pressureWave.origin;
+    frame.pressureDistance=pressureWave.active ? pressureWave.distance : 0;
+    if (hasSights(tool)) {
         const auto sight=equipment::viewFrame(tool);
         rotation=compose(rotation,QuaternionSlerp(identity,QuaternionInvert(sight.rot),zoom));
         const auto centre=rotate(rotation,sight.pos);
-        offset=offset+(V{0,-.052f,-.453f}-centre)*zoom;
-        // Pivot at the grip. Rotating around the camera lifts the entire forearm.
-        const float phase=1.f-std::clamp(attack/.235f,0.f,1.f);
+        const float height=tool==Tool::Cannon ? .113f : tool==Tool::Shotgun ? .061f : .052f;
+        offset=offset+(V{0,-height,-.453f}-centre)*zoom;
+        // The grip stays at the wrist while the tip rises.
+        const float phase=1.f-std::clamp(tool==Tool::Pistol ? attack/.235f : kick,0.f,1.f);
         const float impulse=std::min(1.f,phase*8.f)*(1-phase)*(1-phase);
-        rotation=compose(rx(.17f*impulse),rotation);
+        rotation=compose(compose(rx(.17f*impulse-.05f*pump),rz(-.115f*pump)),rotation);
         offset+=centre-rotate(rotation,sight.pos)+V{0,.011f,.039f}*impulse;
+        offset.z+=.016f*charge;
     } else if (tool==Tool::Baton) {
         float extension=std::sin(std::min(1.f,attack/.33f)*PI);
         offset=offset+V{-.15f,.088f,-.268f}*extension;
@@ -454,9 +464,9 @@ void Game::prepareFrame(float dt) {
         if (auto outside=chase.view(floor->physics,frame.eye,hit,dt)) {
             const float sip=tool==Tool::Coffee && attack>0 ? std::sin(PI*attack/sipDuration) : 0;
             const float use=tool==Tool::Baton ? std::sin(PI*std::min(1.f,attack/.33f)) :
-                            tool==Tool::Pistol ? attack/.235f : 0;
+                            tool==Tool::Pistol ? attack/.235f : kick;
             frame.avatar=avatar::animate({player.eye(),gait,swing,float(player.crouched()),float(time),seated,
-                                          tool,frame.strike,sip,use,strikePhoto==Photo::Slap});
+                                          tool,frame.strike,sip,use,strikePhoto==Photo::Slap,frame.travel});
             frame.eye=*outside;
             frame.showWeapon=false;
         }

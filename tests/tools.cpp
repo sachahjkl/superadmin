@@ -186,7 +186,12 @@ void checkHands() {
             Tool tool=Tool(i);
             auto hands=placeHands(screen,tool,{},0);
             check(hands.right.photo!=Photo::None && inside(hands.right.position),tool,"missing grip");
-            check((hands.left.photo==Photo::LeftGrip)==(tool==Tool::Grab),tool,"missing winch support");
+            check((hands.left.photo==Photo::LeftGrip)==(tool==Tool::Grab || sandboxWeapon(tool)),tool,"missing support hand");
+            if (tool==Tool::Shotgun) {
+                auto pump=placeHands(screen,tool,{},0,Photo::Fist,.065f);
+                check(Vector2Distance(hands.left.position,pump.left.position)>1 &&
+                      Vector2Distance(hands.right.position,pump.right.position)==0,tool,"incorrect pump grip");
+            }
             check(Vector2Distance(hands.right.point(hands.right.pivot),hands.right.position)<.001f,
                   tool,"the photo pivot must stay on the handle");
             auto recoil=placeHands(screen,tool,{{0,.02f,.02f}},0);
@@ -199,9 +204,9 @@ void checkHands() {
 
 int main() {
     for (int i=0;i<int(Tool::Count);++i) checkPlacement(Tool(i));
-    for (auto tool:{Tool::Pistol,Tool::Grab,Tool::Door}) checkMuzzle(tool);
+    for (auto tool:{Tool::Pistol,Tool::Grab,Tool::Door,Tool::Shotgun,Tool::Cannon}) checkMuzzle(tool);
     checkPrints();
     checkHands();
     check(makeTool(Tool::Count,true).pieces.empty(),Tool::Count,"invalid tool has geometry");
-    std::cout << "Geometry checks passed for all seven tools.\n";
+    std::cout << "Geometry checks passed for all tools.\n";
 }

@@ -156,10 +156,12 @@ struct Parts {
     }
 };
 
-enum class Tool { Hands, Pistol, Grab, Door, Clipboard, Coffee, Baton, Count };
+enum class Tool { Hands, Pistol, Grab, Door, Clipboard, Coffee, Baton, Shotgun, Cannon, Count };
+constexpr bool sandboxWeapon(Tool tool) { return tool==Tool::Shotgun || tool==Tool::Cannon; }
+constexpr bool hasSights(Tool tool) { return tool==Tool::Pistol || sandboxWeapon(tool); }
 inline const char *toolName(Tool tool) {
-    constexpr const char *names[] = {"Hands","Service pistol","Winch","Label maker","Clipboard","Coffee","Rubber stamp"};
-    return names[std::clamp(int(tool),0,6)];
+    constexpr const char *names[] = {"Hands","Service pistol","Winch","Label maker","Clipboard","Coffee","Rubber stamp","Pump shotgun","Impulse cannon"};
+    return names[std::clamp(int(tool),0,int(Tool::Count)-1)];
 }
 
 enum class Use {

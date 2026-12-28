@@ -1,11 +1,11 @@
 #pragma once
 #include "building.hpp"
+#include "equipment.hpp"
 #include "effects.hpp"
 #include "command_wall.hpp"
 #include "avatar.hpp"
 #include "coffee.hpp"
 #include "defibrillator.hpp"
-#include "equipment.hpp"
 #include "lift.hpp"
 
 namespace office {
@@ -43,6 +43,13 @@ struct Frame {
     Photo strikePhoto = Photo::None;
     float repair = -1;
     bool approved = false;
+    float travel=0;
+    Pose pressure;
+    float pressureDistance=0;
+    V muzzlePoint() const { return heldPoint(toolTip(tool)); }
+    Pose slidePose(Pose base) const {
+        return base.at(rotate(equipment::viewFrame(tool).rot,{0,0,travel}));
+    }
     CommandWall wall;
     lift::Car car;
     std::optional<avatar::Frame> avatar;

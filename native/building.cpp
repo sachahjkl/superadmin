@@ -364,6 +364,15 @@ std::unique_ptr<Resources> loadResources(Store &store) {
     for (size_t i=0;i<actor.size();++i) equipment.avatar[i]=tessellate(actor[i]);
     for (int i=0;i<2;++i) equipment.paddles[i]=tessellate(makePaddle(i==1));
     for (int i=0;i<int(Tool::Count);++i) {
+        if (sandboxWeapon(Tool(i))) {
+            Parts body,slide;
+            const auto pose=equipment::viewFrame(Tool(i));
+            body.add(equipment::sandboxBody(Tool(i)),pose);
+            slide.add(equipment::sandboxSlide(Tool(i)),pose);
+            equipment.tools[i]=tessellate(body);
+            equipment.slides[i-int(Tool::Shotgun)]=tessellate(slide);
+            continue;
+        }
         if (Tool(i)!=Tool::Coffee) equipment.tools[i]=tessellate(makeTool(Tool(i),true));
     }
     Parts cup, stamp;

@@ -45,6 +45,17 @@ panels or leaves it floating above thin rugs. Project through a shallow box arou
 Use the nearest opaque depth at each pixel. This clips the mark at silhouettes and lets a sleeve
 or a raised panel receive it. A nearby surface inside the box can also receive ink because depth
 does not identify the object.
-
 Draw the box after opaque details and before glass, particles and hands. Detach the scene depth
 texture while sampling it. Restore it for later draws. Keep this pass active when effects are off.
+
+## Sandbox weapons
+
+Only the service pistol can acquire an execution lock. The pump shotgun and impulse cannon
+share sight controls. Their triggers work entirely on the current floor, even with a prepared note.
+Check the space between the eye and the barrel. If it is clear, aim the barrel at the selected point.
+Cast a fixed fan from the barrel. Keep marks for separate pellets. Apply one impulse per employee or prop.
+For the cannon, advance the front before applying force. Stop each ray at its first obstruction.
+Cancel a pending charge on a tool change. Discard all pending contacts on travel.
+
+Use one model frame for the rack, preview and both cameras. The barrel end owns the muzzle.
+Move the support hand with the pump. Keep the cannon's charge visible from behind.

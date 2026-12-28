@@ -137,7 +137,7 @@ Clip makeEffect(Sound sound) {
         .33f, .23f, .32f, .19f, .86f, .54f, .13f, .59f, .39f, .76f, 1.08f,
         .35f, 1.42f, 2.92f, 1.18f, 1.71f, .16f, 1.35f, .76f, .49f, 1.40f,
         .25f, .57f, .13f, 1.57f, 1.30f, .18f, .35f, .32f, .45f, .23f, .19f,
-        .258f, .80f, .20f, .31f, .16f, .28f
+        .258f, .80f, .20f, .31f, .16f, .28f, .74f, .34f, .65f
     };
     static_assert(lengths.size() == soundCount);
     const auto index = static_cast<unsigned>(sound);
@@ -188,6 +188,26 @@ Clip makeEffect(Sound sound) {
         }
         e.texture(.012f, .14f, .56f, .055f, .43f, .002f, .028f);
         room = .26f;
+        break;
+    case Sound::Pump:
+        e.texture(0,.35f,1.3f,.032f,.87f,.001f,.076f);
+        e.tone(0,.29f,1.f,143,39,.047f,.001f,.056f);
+        e.texture(.028f,.42f,.64f,.02f,.35f,.004f,.13f,37);
+        for (float start:{.23f,.44f}) {
+            e.texture(start,.12f,.47f,.18f,.76f,.015f,.05f);
+            e.knock(start+.104f,.4f,483,2160,.095f);
+        }
+        room=.34f;
+        break;
+    case Sound::Charge:
+        e.tone(0,.33f,.34f,119,927,.57f,.105f,.18f);
+        e.tone(.03f,.30f,.19f,208,1840,.45f,.142f,.17f);
+        break;
+    case Sound::Impulse:
+        e.tone(0,.48f,.94f,310,32,.09f,.002f,.105f);
+        e.tone(.012f,.42f,.39f,1170,77,.031f,.001f,.086f);
+        e.texture(0,.58f,.78f,.012f,.31f,.012f,.19f);
+        room=.46f;
         break;
     case Sound::Gun:
         e.texture(0, .10f, 1.33f, .078f, .99f, .001f, .018f);

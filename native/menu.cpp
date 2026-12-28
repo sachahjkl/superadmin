@@ -9,14 +9,16 @@ using namespace menus;
 
 constexpr std::array<const char *, 5> filterNames{"All", "Needs you", "Running", "Standby", "History"};
 constexpr std::array<const char *, 5> inspectorTabs{"Conversation", "Changes", "Requests", "Inbox", "Session"};
-constexpr std::array<const char *, 7> toolDescriptions{
+constexpr std::array<const char *, int(Tool::Count)> toolDescriptions{
     "Use switches, doors and office equipment.",
     "Aim, then fire to interrupt the targeted execution.",
     "Pick up chairs. Choose Sit down to take a seat.",
     "Choose a destination and place a service door.",
     "Prepare a note for the session you target.",
     "Drink to sprint or offer coffee to an employee.",
-    "Leave an ACCEPTÉ or REFUSÉ stamp on a surface."
+    "Leave an ACCEPTÉ or REFUSÉ stamp on a surface.",
+    "Fire a spread of pellets. Aim to narrow the spread. Sessions keep running.",
+    "Fire a pressure wave after a short charge. Push props and staff. Sessions keep running."
 };
 
 enum class Pane { Replies, Diff, Requests, Inbox, Session };
@@ -1645,7 +1647,7 @@ bool Menu::Impl::equipment(UI &ui, bool showProps, const string &worldFocus) {
     auto &items = showProps ? propGrid : toolGrid;
     const int count = showProps ? int(props.size()) : int(Tool::Count);
     const int capacity = EquipmentGrid::capacity;
-    const int columns = EquipmentGrid::columns;
+    const int columns = showProps ? EquipmentGrid::columns : EquipmentGrid::toolColumns;
     const int delta = int(UI::pressed(KEY_RIGHT)) - int(UI::pressed(KEY_LEFT)) +
                       columns * (int(UI::pressed(KEY_DOWN)) - int(UI::pressed(KEY_UP)));
     if (delta) items.move(delta, count);
@@ -1676,11 +1678,12 @@ bool Menu::Impl::equipment(UI &ui, bool showProps, const string &worldFocus) {
         else ui.type.icons.tool(Tool(index), ui.screen(area));
     };
     ui.panel(grid);
-    const int first = items.first();
+    const int first = showProps ? items.first() : 0;
     const int end = showProps ? std::min(count, first + capacity) : count + 1;
     for (int i = first; i < end; ++i) {
         const int cell = i - first;
-        const Rect card{grid.x + 10 + (cell % columns) * 197.f, grid.y + 10 + (cell / columns) * 200.f, 189, 192};
+        const float stride = showProps ? 197.f : 157.f;
+        const Rect card{grid.x + 10 + (cell % columns) * stride, grid.y + 10 + (cell / columns) * 200.f, stride - 8, 192};
         const bool hire = !showProps && i == count;
         const string id = hire ? "tools.hire" : EquipmentGrid{i}.id(showProps);
         const bool clicked = ui.target(card, id, true, hire);
@@ -1798,7 +1801,7 @@ void Menu::Impl::help(UI &ui) {
         Row{"Work", ""},
         Row{"Tab", "Open or close Dispatch"}, Row{"T", "Inspect the focused session"}, Row{"F", "Go to the next request"},
         Row{"Q", "Open Equipment"}, Row{"N", "Hire a session"}, Row{"R", "Prepare a note"},
-        Row{"Del", "Discard the prepared note"}, Row{"1–7", "Equip a tool"},
+        Row{"Del", "Discard the prepared note"}, Row{"1–9", "Equip a tool"},
         Row{"Alt + 1–9", "Visit a pinned session"}, Row{"Hold C", "Check the watch"},
         Row{"Dispatch", ""},
         Row{"/", "Search sessions"}, Row{"Up / Down", "Select a session"}, Row{"Left / Right", "Change the duty filter"},
@@ -1817,6 +1820,8 @@ void Menu::Impl::help(UI &ui) {
         Row{"Ctrl + A / C / X / V", "Select all / copy / cut / paste"},
         Row{"Tools", ""},
         Row{"Service pistol", "Hold the right mouse button to aim. Click the left mouse button to interrupt."},
+        Row{"Pump shotgun", "Click to fire. Hold the right mouse button to narrow the spread."},
+        Row{"Impulse cannon", "Click to charge and fire a pressure wave."},
         Row{"Winch", "Hold the left mouse button to lift. Right-click to push or throw."},
         Row{"Winch with load", "Hold E and move the mouse to rotate the load."},
         Row{"Rubber stamp", "Right-click to change the ink. Click to stamp. Press X to remove a placed prop."},
@@ -1843,7 +1848,7 @@ void Menu::Impl::help(UI &ui) {
         Row{"Steer", "Send the draft before the next model call."},
         Row{"Tools", ""},
         Row{"Sights", "Hold the sights on the left to aim.", Icon::Aim},
-        Row{"Fire", "While aiming, tap Fire on the right to interrupt the session.", Icon::Shot},
+        Row{"Fire", "Tap Fire on the right. Only the aimed service pistol interrupts a session.", Icon::Shot},
         Row{"Winch", "Tap Push or Throw to move an object.", Icon::Push},
         Row{"Winch with load", "Hold Rotate and drag to turn the load."},
         Row{"Rubber stamp", "Tap Mode to change the ink. Tap the stamp to leave an impression."},

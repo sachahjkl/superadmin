@@ -285,6 +285,8 @@ void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
     slotHeld=-1;
     inspected.clear();
     effects.reset();
+    pressureWave={};
+    if (sandboxWeapon(tool)) attack=0;
     aim={};
     blockClick=true;
     if (car.busy()) return;
@@ -347,6 +349,8 @@ void Game::remember() {
 void Game::jump(Pose pose,bool flying,Arrival mode) {
     cancelLift();
     closePassage();
+    pressureWave={};
+    if (sandboxWeapon(tool)) attack=muzzle=0;
     repairTarget=-1;
     chase={};
     cup.stop();

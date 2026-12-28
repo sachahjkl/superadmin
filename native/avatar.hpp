@@ -15,6 +15,7 @@ struct Motion {
     Tool tool=Tool::Hands;
     float punch=0, sip=0, use=0; // Each action peaks at 1 on contact.
     bool slap=false;
+    float travel=0;
 };
 
 struct Frame {

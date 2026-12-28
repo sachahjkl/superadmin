@@ -57,12 +57,12 @@ static bool outlined(const office::Image &atlas,int cell) {
 }
 
 int main() {
-    static_assert(int(office::Tool::Count)==7);
+    static_assert(int(office::Tool::Baton)==6 && int(office::Tool::Count)==9);
     static_assert(int(office::Icon::Camera)==36 && int(office::Icon::Count)==40);
     if (office::propNames().size()!=22) return 1;
     const auto actions=office::actionAtlas({});
     const int count=int(office::Icon::Count);
-    if (!check(office::previewAtlas({}),"model",5,28) || !check(actions,"action",7,count)) return 1;
+    if (!check(office::previewAtlas({}),"model",5,30) || !check(actions,"action",7,count)) return 1;
     for (int i=0;i<count;++i) if (!outlined(actions,i)) return 1;
     return 0;
 }

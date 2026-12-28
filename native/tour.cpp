@@ -130,6 +130,11 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"70-trophies",lookAt({-11.79f,1.61f,38.43f},{-17.4f,1.74f,wingCentre}),58,Tool::Hands,false},
         {"lift-cabin",gaze({lift::sill(false)},{0,1.47f,-1.34f},{0,1.22f,1.5f}),82,Tool::Hands,false,false,Page::Closed,{},Moment::Cabin},
         {"lift-travel",gaze({lift::sill(false)},{.06f,1.6f,.46f},{0,1.36f,2.18f}),65,Tool::Hands,false,false,Page::Closed,{},Moment::Ride},
+        {"shotgun-pump",office,65,Tool::Shotgun,true,false,Page::Closed,{},Moment::Pump},
+        {"shotgun-sights",office,48,Tool::Shotgun,true,false,Page::Closed,{},Moment::Aim},
+        {"cannon-third",lookAt({-1.6f,1.62f,4.63f},{.53f,1.04f,-4.68f}),69,Tool::Cannon,true,false,Page::Closed,{},Moment::Chase},
+        {"cannon-charge",atrium,65,Tool::Cannon,true,false,Page::Closed,{},Moment::Charging},
+        {"cannon-wave",atrium,65,Tool::Cannon,true,false,Page::Closed,{},Moment::Wave},
     };
     for (int i=0;i<int(Tool::Count);++i)
         shots.push_back({"equipment-"+std::to_string(i+1),gaze(room,{-.02f,1.62f,-3.04f},{.46f,1.21f,-8.6f}),65,Tool(i)});
@@ -178,6 +183,9 @@ void Game::capture() {
     zoom=s.moment==Moment::Aim || s.moment==Moment::Recoil ? 1.f : 0.f;
     strikePhoto=s.moment==Moment::Overhand ? Photo::Overhand : s.moment==Moment::Slap ? Photo::Slap : Photo::Fist;
     attack=s.moment==Moment::Recoil ? .22f : 0.f;
+    if (s.moment==Moment::Pump) attack=.338f;
+    if (s.moment==Moment::Charging) attack=.425f;
+    if (s.moment==Moment::Wave) attack=.22f;
     if (s.moment>=Moment::Jab && s.moment<=Moment::Slap)
         attack=strikeDuration(strikePhoto)*(strikePhoto==Photo::Slap ? .51f : .62f);
     if (s.moment>=Moment::Raise && s.moment<=Moment::Lower) {
@@ -248,6 +256,10 @@ void Game::capture() {
     if (thirdPerson && !frame.avatar) throw std::runtime_error("No room for the chase camera.");
     if (!frame.avatar) frame.eye=s.eye;
     frame.fov=s.fov;
+    if (s.moment==Moment::Wave) {
+        frame.pressure={frame.muzzlePoint(),s.eye.rot};
+        frame.pressureDistance=3.42f;
+    }
     frame.time=1.46;
     if (s.moment==Moment::TeleportFirst) frame.teleport={.24f};
     if (s.moment==Moment::TeleportThird) frame.teleport={.745f};
@@ -431,6 +443,21 @@ void Game::scenario() {
             player.warp(lookAt(level.spawn.pos,level.objects.back().bounds.pose.pos));
             look();
             expect(hit.kind==HitKind::Object && size_t(hit.index)==count,"prop is not under the crosshair");
+            equip(Tool::Cannon);
+            cooldown=0;
+            prepareFrame(0);
+            primary();
+            const auto before=attack;
+            attack=.26f;
+            advanceSandbox(.47f,before);
+            const auto box=floor->physics.object(count);
+            floor->physics.step(1.f/120);
+            const float movement=Vector3Distance(box.pos,floor->physics.object(count).pos);
+            expect(movement>.06f && movement<.16f,"pressure wave missed the box or stacked impulses");
+            pressureWave={};
+            floor->physics.moveObject(count,box);
+            player.warp(lookAt(level.spawn.pos,box.pos));
+            look();
             equip(Tool::Grab);
             cooldown=0;
             primary();
@@ -449,6 +476,31 @@ void Game::scenario() {
             auto p=state->find("ses_training01");
             if (!p || p->transcript.find("east wing")==string::npos) return;
             expect(leader!=level.stations.end() && aimAt(int(leader-level.stations.begin())),"employee left before the shot");
+            loadedNote="Keep the sandbox local.";
+            const int worker=hit.index;
+            for (Tool weapon:{Tool::Shotgun,Tool::Cannon}) {
+                equip(weapon);
+                cooldown=0;
+                aligning=true;
+                aim={p->id,state->epoch,p->run};
+                prepareFrame(0);
+                primary();
+                if (weapon==Tool::Cannon) {
+                    expect(!pressureWave.active && !floor->physics.fallen(worker),"cannon skipped its charge");
+                    const float before=attack;
+                    attack=.3f;
+                    advanceSandbox(.43f,before);
+                }
+                expect(floor->physics.fallen(worker) && floor->staff[worker].damage.active(),"missing sandbox impact");
+                expect(!aim.interrupted && p->running && loadedNote=="Keep the sandbox local.",
+                       "sandbox trigger used a session action");
+                floor->physics.recover(worker);
+                floor->staff[worker].damage.clear();
+                floor->staff[worker].down=0;
+                pressureWave={};
+                expect(aimAt(worker),"lost the employee after a sandbox hit");
+            }
+            loadedNote.clear();
             equip(Tool::Pistol);
             shoot();
             expect(floor->physics.fallen(hit.index),"cosmetic shot did not topple employee");

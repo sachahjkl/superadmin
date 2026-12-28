@@ -7,6 +7,7 @@
 #include "menus/core.hpp"
 #include "chase.hpp"
 #include "coffee.hpp"
+#include "sandbox.hpp"
 #include <deque>
 
 namespace office {
@@ -49,8 +50,8 @@ struct Lock {
     string id;
     int64_t epoch = 0, run = 0;
     bool interrupted = false;
-    void track(const Snapshot &snapshot,const Person *person) {
-        if (id.empty() && snapshot.online && person && person->running && !person->archived)
+    void track(Tool tool,const Snapshot &snapshot,const Person *person) {
+        if (tool==Tool::Pistol && id.empty() && snapshot.online && person && person->running && !person->archived)
             *this={person->id,snapshot.epoch,person->run};
     }
     bool matches(const Snapshot &snapshot,const Person &p) const {
@@ -63,7 +64,7 @@ enum class Moment {
     Profile, Turn, Carry, Laugh, Bending, Reach, Touch, Chair, Chase, CommandPage,
     Stamp, Damage, Repair, Shock, HipFire, OutsideFire, Spall, LcdOff, LcdColour, LcdMotion, LcdSettings, LcdTouch,
     TeleportFirst, TeleportThird, Cabin, Ride, ExpressClosed, ExpressOpening, ExpressOpen,
-    Lean, PushOff, Present
+    Lean, PushOff, Present, Pump, Charging, Wave
 };
 struct Shot {
     string name;
@@ -106,6 +107,7 @@ private:
     TouchFrame fingers;
     Player player;
     Chase chase;
+    SandboxShot pressureWave;
     Coffee cup;
     std::unique_ptr<Signs> signs;
     std::unique_ptr<Renderer> renderer;
@@ -205,7 +207,11 @@ private:
     void primary();
     void secondary();
     void release(bool launch);
+    V weaponPoint(V point) const;
     void shoot();
+    void fireSandbox();
+    void advanceSandbox(float dt,float previousAttack);
+    void sandboxImpact(const Hit &contact,V direction,bool pressure);
     void strike();
     void placeDoor();
     void remove(int i);

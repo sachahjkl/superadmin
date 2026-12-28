@@ -362,12 +362,16 @@ void Game::hud() {
     }
     const Type &type=renderer->type();
     float w=GetScreenWidth(),h=GetScreenHeight(),s=scale(),x=w*.5f,y=h*.5f;
+    if (tool==Tool::Cannon && frame.travel>0) {
+        const float charge=frame.travel/.113f;
+        DrawRing({x,y},14*s,17*s,-90,-90+360*charge,40,rgb(0x58faff));
+    }
     if (!mobile && !prefs.hints && !state->training && state->online && loadedNote.empty() && !aligning) {
         DrawCircle(int(x),int(y),2*s,paper);
         return;
     }
     auto p=target();
-    bool lock=aligning && p && hit.kind==HitKind::Person && aim.matches(*state,*p);
+    bool lock=tool==Tool::Pistol && aligning && p && hit.kind==HitKind::Person && aim.matches(*state,*p);
     Color cross=lock ? red : (p && hit.distance<3.35f ? mint : paper);
     if (tool==Tool::Grab) cross=rgb(0x72d9f0);
     if (tool==Tool::Door) cross=amber;
@@ -394,8 +398,8 @@ void Game::hud() {
         const auto target=touchTarget();
         touch.setTarget(target);
         touch.drawPrompts(type);
-        if (!target.count && (aligning || !loadedNote.empty())) {
-            const string status=aligning ? (lock ? "Locked   /   "+p->name : aim.id.empty() ?
+        if (!target.count && ((tool==Tool::Pistol && aligning) || !loadedNote.empty())) {
+            const string status=tool==Tool::Pistol && aligning ? (lock ? "Locked   /   "+p->name : aim.id.empty() ?
                 "No execution selected" : "Target changed") : "Note   /   "+loadedNote;
             const auto text=fit(type.bold,status,12*u,244*u);
             centre(type.bold,text,x+u,y+27*u,12*u,BLACK);
@@ -467,6 +471,8 @@ void Game::hud() {
     } else if (tool==Tool::Pistol && aligning) {
         extra=aim.id.empty() ? "Aim at a running employee" : (lock ? "LOCKED   /   "+p->address : "Release aim to change target");
     } else if (tool==Tool::Grab && !floor->physics.holding() && !p) extra="Hold LMB   Pick up      RMB   Push";
+    else if (tool==Tool::Shotgun) extra="LMB   Spread shot      RMB   Aim";
+    else if (tool==Tool::Cannon) extra="LMB   Charge and fire      RMB   Aim";
     else if (tool==Tool::Baton) {
         extra=approved ? "ACCEPTÉ" : "REFUSÉ";
         extra+="      LMB   Stamp      RMB   Change ink";

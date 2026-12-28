@@ -8,7 +8,7 @@ enum class Sound {
     Equip, Grab, Drop, WinchRelease, Portal, Page, Click, Success, Error, Request, Lift,
     Mug, Coffee, Flush, Water, Dryer, Switch, Vending, Bell, Bin, Copier, Stamp,
     Door, Key, Printer, Alarm, WinchPush, DoorFit, DoorUnfit, Chuckle, Mop, Cups,
-    ShortCircuit, Defibrillator, Slosh, Spill, Slap, Gulp, Count
+    ShortCircuit, Defibrillator, Slosh, Spill, Slap, Gulp, Pump, Charge, Impulse, Count
 };
 struct Ambience {
     float office = 0, outside = 0, washroom = 0, busy = 0;

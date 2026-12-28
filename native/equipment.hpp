@@ -5,6 +5,12 @@ namespace office::equipment {
 
 // Model frames are metres. The reader sees +Z and the muzzle points down -Z.
 Parts sidearm();
+Parts sandboxBody(Tool tool);
+Parts sandboxSlide(Tool tool);
+inline constexpr V shotgunTip{0,.032f,-.488f}, cannonTip{0,.034f,-.299f};
+inline V supportGrip(Tool tool,float travel) {
+    return {-.022f,-.035f,(tool==Tool::Shotgun ? -.279f+travel : -.152f)};
+}
 Parts magnet();
 Parts locksmith();
 Parts clipboard();

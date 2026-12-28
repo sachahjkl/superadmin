@@ -157,12 +157,14 @@ void equipmentSelection() {
     focus.start(true, false);
     assert(focus.id == "tool.0");
     focus.start(true, true);
-    assert(focus.id == "tool.6");
+    assert(focus.id == "tool.8");
     grid.move(-1, tools);
     assert(grid.selected == 0);
-    grid.move(EquipmentGrid::columns, tools);
-    assert(grid.selected == int(Tool::Clipboard));
-    grid.move(EquipmentGrid::columns, tools);
+    static_assert(EquipmentGrid::toolColumns * 2 == int(Tool::Count) + 1);
+    grid.move(EquipmentGrid::toolColumns, tools);
+    assert(grid.selected == int(Tool::Coffee));
+    grid.move(EquipmentGrid::toolColumns, tools);
+    assert(grid.selected == int(Tool::Cannon));
     assert(focus.activate(grid.id(false), false, true));
 
     // A mouse click selects the card. Only the matching control can accept Enter.
@@ -173,6 +175,7 @@ void equipmentSelection() {
     assert(!focus.activate("", false, true));
 
     constexpr int count = 22;
+    grid = {};
     grid.page(1, count);
     assert(grid.first() == 8 && grid.id(true) == "prop.8");
     Touch touch;

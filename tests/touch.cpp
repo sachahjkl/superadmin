@@ -85,8 +85,9 @@ void layout(Vector2 screen) {
     assert(test.layout().button(A::Use).radius==0);
 }
 
-void multitouch(Vector2 screen) {
+void multitouch(Vector2 screen,Tool tool) {
     TestControls test{screen};
+    test.context.tool=tool;
     const float s=test.layout().scale;
     const Vector2 stick{75*s,screen.y-73*s};
     const Vector2 view{screen.x*.55f,screen.y*.48f};
@@ -535,17 +536,21 @@ void executionLock() {
     Person first{.id="one",.running=true,.run=12};
     Person second{.id="two",.running=true,.run=12};
     Lock aim;
-    aim.track(state,&first);
-    aim.track(state,&second);
+    for (Tool tool:{Tool::Shotgun,Tool::Cannon}) {
+        aim.track(tool,state,&first);
+        assert(aim.id.empty() && !aim.matches(state,first));
+    }
+    aim.track(Tool::Pistol,state,&first);
+    aim.track(Tool::Pistol,state,&second);
     assert(aim.matches(state,first) && !aim.matches(state,second));
     ++first.run;
-    aim.track(state,&first);
+    aim.track(Tool::Pistol,state,&first);
     assert(!aim.matches(state,first));
     aim={};
-    aim.track(state,&first);
+    aim.track(Tool::Pistol,state,&first);
     assert(aim.matches(state,first));
     aim.interrupted=true;
-    aim.track(state,&second);
+    aim.track(Tool::Pistol,state,&second);
     assert(!aim.matches(state,first) && !aim.matches(state,second));
 }
 
@@ -599,7 +604,7 @@ int main() {
         layout(screen);
         prompts(screen);
         promptBinding(screen);
-        multitouch(screen);
+        for (auto tool:{Tool::Pistol,Tool::Shotgun,Tool::Cannon}) multitouch(screen,tool);
         dragAndTap(screen);
         cancel(screen);
         toolControls(screen);
