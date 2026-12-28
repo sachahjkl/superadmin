@@ -153,11 +153,11 @@ struct Monitor {
     double painted=-10;
     uint64_t revision=0;
     int64_t epoch=0;
-    int incidents=-1, assignment=-1;
+    int safeDays=-1, assignment=-1;
     bool valid=false, online=false;
 
     void update(const Frame &frame,const Type &fonts,Texture logo,const Panel &panel,
-                const Floor &floor,const Snapshot &state,bool detailed) {
+                const Snapshot &state,bool detailed) {
         const int scale=detailed ? 1 : 4;
         const int w=panel.content==Display::Directory ? 1024 : 768;
         const int h=std::clamp(int(w*panel.size.y/std::max(.01f,panel.size.x)),128,904);
@@ -175,14 +175,14 @@ struct Monitor {
         }
         target.begin();
         const double seconds=panel.content==Display::Clock ? frame.local.seconds : frame.time;
-        paintScreen({w/scale,h/scale,floor.incidents,seconds,fonts,state,panel,work.image,logo});
+        paintScreen({w/scale,h/scale,frame.safeDays,seconds,fonts,state,panel,work.image,logo});
         EndTextureMode();
         GenTextureMipmaps(&target.rt.texture);
         SetTextureFilter(target.rt.texture,TEXTURE_FILTER_TRILINEAR);
         revision=state.revision;
         epoch=state.epoch;
         online=state.online;
-        incidents=floor.incidents;
+        safeDays=frame.safeDays;
         painted=frame.time;
         valid=true;
     }
@@ -432,9 +432,9 @@ struct Renderer::Impl {
                 Panel assigned=panel;
                 const auto &slot=frame.wall[panel.slot];
                 assigned.person=slot.id;
-                m.update(frame,fonts,neon,assigned,floor,state,i<ScreenSlots::detailed);
+                m.update(frame,fonts,neon,assigned,state,i<ScreenSlots::detailed);
                 m.assignment=slot.assignment;
-            } else m.update(frame,fonts,neon,panel,floor,state,i<ScreenSlots::detailed);
+            } else m.update(frame,fonts,neon,panel,state,i<ScreenSlots::detailed);
         };
         // Fill empty targets first. Refresh the oldest stale panel to avoid starving distant desks.
         int budget=frame.instant ? slots.visible : 2;
@@ -456,7 +456,7 @@ struct Renderer::Impl {
                 const auto &m=monitors[i];
                 const auto content=screens[slots.panels[i]].content;
                 const bool clock=content==Display::Clock || content==Display::News;
-                if (!clock && m.revision==state.revision && m.incidents==floor.incidents) continue;
+                if (content==Display::Incident ? m.safeDays==frame.safeDays : !clock && m.revision==state.revision) continue;
                 if (frame.time-m.painted>.27 && (oldest<0 || m.painted<monitors[oldest].painted)) oldest=i;
             }
             if (oldest<0) break;

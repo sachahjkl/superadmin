@@ -20,6 +20,7 @@ struct Frame {
     int highlight = -1;
     bool instant = false;
     WallTime local;
+    int safeDays = 0;
     float wrist = 0;
     string subject;
     float strike = 0;

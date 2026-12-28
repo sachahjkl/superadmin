@@ -198,6 +198,50 @@ void reception(Level &level) {
     level.lights.push_back({{-8.8f,2.54f,20.98f},rgb(0xffefd7),3.7f,1.1f});
 }
 
+void safetyBoard(Level &level) {
+    auto &p=level.fixed;
+    constexpr Color green=rgb(0x007549), yellow=rgb(0xffc312), black=rgb(0x101c21);
+    const Pose face{{-11.65f,2.08f,16.61f},ry(PI*.5f)};
+    auto plate=[&](float x,float y,float depth,float width,float height,float thickness,
+                   Color color,Finish finish,float bevel) {
+        p.box(face.point({x,y,depth}),{width,height,thickness},color,finish,bevel,face.rot);
+    };
+    plate(0,0,-.076f,2.82f,1.63f,.15f,black,Finish::Gunmetal,.07f);
+    plate(0,0,-.006f,2.79f,1.60f,.078f,steel,Finish::Brushed,.038f);
+    plate(0,0,.026f,2.73f,1.54f,.056f,paper,Finish::Enamel,.027f);
+    plate(0,.535f,.054f,2.67f,.405f,.026f,green,Finish::Enamel,.012f);
+    for (float x : {-1.09f,1.09f}) {
+        plate(x,.535f,.070f,.28f,.096f,.012f,ceramic,Finish::Enamel,.004f);
+        plate(x,.535f,.071f,.096f,.28f,.012f,ceramic,Finish::Enamel,.004f);
+    }
+    sign(level,face.point({0,.535f,.072f}),{1.83f,.22f},"DAYS WITHOUT INCIDENT",ceramic,true,face.rot);
+
+    plate(0,-.076f,.068f,1.94f,.758f,.06f,trim,Finish::Brushed,.028f);
+    plate(0,-.076f,.096f,1.87f,.703f,.038f,black,Finish::Rubber,.018f);
+    for (float x : {-.912f,.912f})
+        plate(x,-.076f,.134f,.055f,.70f,.085f,black,Finish::Gunmetal,.012f);
+    for (float y : {-.40f,.248f})
+        plate(0,y,.134f,1.84f,.055f,.085f,black,Finish::Gunmetal,.012f);
+    level.screens.push_back({face.at({0,-.076f,.117f}),{1.78f,.60f},Display::Incident,{}});
+    plate(0,.279f,.14f,1.99f,.036f,.23f,green,Finish::Enamel,.012f);
+    plate(0,.257f,.216f,1.81f,.009f,.042f,ceramic,Finish::Light,.003f);
+    level.lights.push_back({face.point({0,.32f,.38f}),rgb(0xfff5dc),1.45f,.68f});
+
+    plate(0,-.602f,.054f,2.67f,.238f,.026f,yellow,Finish::Enamel,.012f);
+    sign(level,face.point({0,-.602f,.071f}),{1.92f,.124f},"THE RESET BUTTON IS YOU.",black,true,face.rot);
+    for (float side : {-1.f,1.f}) {
+        for (int i=0;i<3;++i)
+            p.box(face.point({side*(1.025f+i*.092f),-.602f,.069f}),{.048f,.226f,.006f},black,
+                  Finish::Ink,0,compose(face.rot,rz(side*.45f)));
+        for (float y : {-.385f,.237f}) {
+            const float x=side*1.234f;
+            p.rod(face.point({x,y,.054f}),face.point({x,y,.067f}),.045f,trim,Finish::Metal,20);
+            p.rod(face.point({x,y,.067f}),face.point({x,y,.087f}),.033f,steel,Finish::Brushed,6);
+            p.box(face.point({x,y,.087f}),{.046f,.008f,.003f},black,Finish::Metal,0,compose(face.rot,rz(side*.6f)));
+        }
+    }
+}
+
 void resources(Level &level) {
     reception(level);
     wallTrim(level, -11.9f, -5.9f);
@@ -286,14 +330,7 @@ void resources(Level &level) {
         level.add(std::move(item));
     }
 
-    constexpr float boardX = -11.72f;
-    level.fixed.box({boardX, 2.12f, 16.61f}, {.15f, 1.28f, 2.74f}, ink, Finish::Metal, .06f);
-    sign(level, {boardX + .078f, 2.57f, 16.61f}, {2.47f, .17f},
-         "DAYS WITHOUT INCIDENT", amber, true, ry(PI * .5f));
-    level.screens.push_back({{{boardX + .080f, 2.13f, 16.61f}, ry(PI * .5f)}, {1.29f, .55f},
-                             Display::Incident, {}});
-    sign(level, {boardX + .078f, 1.62f, 16.61f}, {2.38f, .084f},
-         "NEAR MISSES COUNT AS PRACTICE", paper, false, ry(PI * .5f));
+    safetyBoard(level);
 
     block(level, {-6.39f, .54f, 16.78f}, {.84f, 1.08f, 2.12f}, paper, Finish::Enamel, .012f);
     level.fixed.box({-6.39f, 1.10f, 16.78f}, {.91f, .055f, 2.19f}, oak, Finish::Wood, .025f);

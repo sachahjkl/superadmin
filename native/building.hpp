@@ -25,6 +25,16 @@ struct SavedFloor {
     bool lights = true;
 };
 
+struct Safety {
+    static constexpr int64_t day = 86400;
+    string building;
+    int64_t since = 0;
+    int days(int64_t now) const {
+        return since > 0 && now > since ? int(std::min<int64_t>((now - since) / day, 999999999)) : 0;
+    }
+    void incident(int64_t now) { since = now; }
+};
+
 // Only the building worker uses this class. The store contains no messages or credentials.
 class Store {
 public:
@@ -34,6 +44,8 @@ public:
     void saveSettings(const Settings &settings);
     SavedFloor read(const string &key) const;
     void save(const SavedFloor &floor);
+    Safety safety(const string &building, int64_t now, bool training) const;
+    void saveSafety(const Safety &record);
     string lastError() const;
 private:
     struct Impl;
@@ -95,6 +107,7 @@ struct Floor {
     bool staffOnline = false;
     void indexDesks();
     Grumbo grumbo;
+    std::shared_ptr<Safety> safety;
     int incidents = 0;
     bool lights = true;
     Physics physics;
@@ -174,6 +187,8 @@ public:
     explicit Builder(bool ephemeral);
     ~Builder();
     WallTime wallTime() const;
+    int64_t unixSeconds() const;
+    void incident(Floor &floor);
     std::unique_ptr<Artwork> artwork();
     std::unique_ptr<Resources> resources();
     void prepare(Job job);

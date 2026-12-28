@@ -69,6 +69,13 @@ public:
     void bind(int index, int value) {
         check(db, sqlite3_bind_int(statement.get(), index, value));
     }
+    void bind(int index, int64_t value) {
+        check(db, sqlite3_bind_int64(statement.get(), index, value));
+    }
+    int64_t timestamp(int column) const {
+        require(sqlite3_column_type(statement.get(), column) == SQLITE_INTEGER, "Invalid safety timestamp");
+        return sqlite3_column_int64(statement.get(), column);
+    }
     bool row() {
         int code = sqlite3_step(statement.get());
         if (code == SQLITE_ROW) return true;
@@ -149,6 +156,9 @@ constexpr char schema[] = R"sql(
         shadows INTEGER NOT NULL, invert INTEGER NOT NULL, fullscreen INTEGER NOT NULL,
         occlusion INTEGER NOT NULL, quality INTEGER NOT NULL, resolution INTEGER NOT NULL, frame_limit INTEGER NOT NULL,
         layout INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS safety (
+        building TEXT PRIMARY KEY NOT NULL, since INTEGER NOT NULL CHECK (since > 0)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS floors (
         key TEXT PRIMARY KEY NOT NULL, incidents INTEGER NOT NULL, lights INTEGER NOT NULL
@@ -422,6 +432,40 @@ void Store::save(const SavedFloor &floor) {
             insert.reset();
         }
         transaction.commit();
+#ifdef __EMSCRIPTEN__
+        if (impl->persistent) web::publish(db, web::Furnishings);
+#endif
+    });
+}
+
+Safety Store::safety(const string &building, int64_t now, bool training) const {
+    Safety record{building, training ? now - 127 * Safety::day : now};
+    impl->run("Read safety board", [&](sqlite3 *db) {
+        require(validText(building, maxKey), "Invalid building key");
+        Statement query(db, "SELECT since FROM safety WHERE building = ?");
+        query.bind(1, building);
+        if (query.row()) {
+            record.since = query.timestamp(0);
+            return;
+        }
+        Statement insert(db, "INSERT INTO safety VALUES (?, ?)");
+        insert.bind(1, building);
+        insert.bind(2, record.since);
+        insert.run();
+#ifdef __EMSCRIPTEN__
+        if (impl->persistent) web::publish(db, web::Furnishings);
+#endif
+    });
+    return record;
+}
+
+void Store::saveSafety(const Safety &record) {
+    impl->run("Save safety board", [&](sqlite3 *db) {
+        require(validText(record.building, maxKey), "Invalid building key");
+        Statement update(db, "INSERT OR REPLACE INTO safety VALUES (?, ?)");
+        update.bind(1, record.building);
+        update.bind(2, record.since);
+        update.run();
 #ifdef __EMSCRIPTEN__
         if (impl->persistent) web::publish(db, web::Furnishings);
 #endif

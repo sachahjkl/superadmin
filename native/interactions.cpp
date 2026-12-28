@@ -238,7 +238,7 @@ void Game::breakGlass(int i,V point,V normal) {
     if (pane.use!=Use::Glass) return;
     auto pose=floor->physics.object(i);
     remove(i);
-    ++floor->incidents;
+    builder.incident(*floor);
     effects.emit(Effect::Glass,point,normal,1.3f);
     effects.emit(Effect::Glass,pose.pos,normal*(-1.f),.86f);
     audio.at(Sound::Shatter,point,.92f);
@@ -350,7 +350,7 @@ void Game::shoot() {
         }
         staff.down=caretaker ? 2.8f : 6.f;
         audio.at(Sound::Thud,contact.point,.63f);
-        ++floor->incidents;
+        builder.incident(*floor);
         changed=true;
         if (caretaker) {
             effects.emit(Effect::Confetti,contact.point,up,.52f);
@@ -413,11 +413,9 @@ void Game::strike() {
             const bool grumbo=targetingGrumbo();
             floor->physics.topple(hit.index,hit.bone,impulse*(grumbo ? .79f : 1.f));
             staff.down=grumbo ? 2.7f : 4.4f;
-            if (stamp) {
-                effects.emit(Effect::Confetti,hit.point,up,.68f,approved ? rgb(0x54b784) : rgb(0xfe623f));
-                ++floor->incidents;
-                changed=true;
-            }
+            builder.incident(*floor);
+            changed=true;
+            if (stamp) effects.emit(Effect::Confetti,hit.point,up,.68f,approved ? rgb(0x54b784) : rgb(0xfe623f));
             if (grumbo) notify(stamp ? "Grumbo: Employee of the minute!" : "Grumbo: My turn next!");
         }
         audio.at(slap ? Sound::Slap : Sound::Hit,hit.point,slap ? .88f : .61f);
@@ -497,6 +495,8 @@ void Game::secondary() {
             if (hit.kind==HitKind::Person) {
                 floor->physics.topple(hit.index,hit.bone,impulse*86);
                 floor->staff[hit.index].down=5;
+                builder.incident(*floor);
+                changed=true;
             } else {
                 auto &e=floor->level.objects[hit.index];
                 if (e.use==Use::Glass) { breakGlass(hit.index,hit.point,hit.normal); return; }

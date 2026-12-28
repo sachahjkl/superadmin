@@ -6,6 +6,13 @@ Use light timber, white ceilings, glass, acoustic fabric, dark window frames, pl
 Give every room a reason to exist. Include a working staff washroom, break area and an equipment counter labelled
 Human Resources. Keep walkways readable even when the player throws the furnishings around.
 
+The HR safety board has one number. Enamel carries the fixed wording and a safety cross.
+Only the recessed digits need a display. Count complete 24-hour periods from the first visit or latest local incident.
+The worker supplies Unix time so midnight and daylight saving changes never award a day.
+If the clock moves behind the start, show zero until it catches up.
+All departments and cached floors of a server share the same start. Store it separately from furniture
+so a room reset cannot erase an incident. Training opens with an illustrative 127 days.
+
 A monitor is a lit surface with actual session information. Resolve the subpixel mask only up close to avoid
 shimmer. In focus, show the text at screen resolution. The spatial display and the focused one share data.
 Spend light, movement and sound on the status of real work. A lost connection affects the entire building.

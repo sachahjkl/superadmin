@@ -52,6 +52,7 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"06-entrance",gaze(room,{1.54f,1.68f,5.25f},{-.82f,1.56f,-1.38f}),67,Tool::Door},
         {"07-directory",lookAt({-2.85f,1.59f,7.01f},{-3.63f,1.31f,5.58f}),62,Tool::Hands,false},
         {"08-workshop",lookAt({-8.51f,1.62f,13.43f},{-9.14f,1.27f,19.f}),74,Tool::Pistol},
+        {"08-safety",lookAt({-8.89f,1.85f,15.87f},{-11.58f,2.08f,16.49f}),41,Tool::Hands,false},
         {"09-break",lookAt({2.95f,1.65f,13.76f},{.08f,1.14f,18.16f}),68,Tool::Coffee},
         {"10-washroom",lookAt({9.82f,1.64f,13.64f},{6.8f,1.28f,19.51f}),72,Tool::Hands},
         {"11-stall",lookAt({8.55f,1.39f,19.62f},{8.27f,.47f,21.25f}),63,Tool::Hands,false},
@@ -321,7 +322,9 @@ void Game::scenario() {
             use();
             expect(g.pranks==1 && menu.page()==Page::Closed,"Grumbo did not answer back");
             loadedNote="Keep this note.";
+            expect(floor->safety->days(builder.unixSeconds())==127,"missing training safety record");
             strike();
+            expect(floor->safety->days(builder.unixSeconds())==0,"strike did not reset the safety board");
             expect(floor->physics.fallen(g.index) && loadedNote=="Keep this note.","Grumbo took a prepared note");
             equip(Tool::Coffee);
             cooldown=0;
@@ -419,6 +422,7 @@ void Game::scenario() {
         case 4:
             if (focus!="ses_training07") return;
             expect(level.floor==1,"elevator took the player to the wrong floor");
+            expect(floor->safety->days(builder.unixSeconds())==0,"floor change lost the safety record");
             expect(repairTarget<0,"repair followed the player to another floor");
             back();
             advance();

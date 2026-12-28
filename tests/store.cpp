@@ -544,6 +544,32 @@ void recordLimits() {
     assert(store.lastError().empty());
 }
 
+void safetyBoard(TempState &temp) {
+    temp.use("safety-board");
+    constexpr int64_t start = 2200000000;
+    constexpr auto day = Safety::day;
+    {
+        Store store;
+        auto board = store.safety("training", start, true);
+        assert(board.days(start) == 127);
+        auto live = store.safety("office", start, false);
+        assert(live.days(start) == 0);
+        assert(live.days(start + day - 1) == 0);
+        assert(live.days(start + day) == 1);
+        board.incident(start + 2 * day);
+        assert(board.days(start + 2 * day) == 0);
+        assert(board.days(start) == 0);
+        store.saveSafety(board);
+        assert(store.lastError().empty());
+    }
+    Store reopened;
+    auto board = reopened.safety("training", start + 3 * day, true);
+    assert(board.days(start + 3 * day - 1) == 0);
+    assert(board.days(start + 3 * day) == 1);
+    assert(reopened.safety("office", start + 3 * day, false).days(start + 3 * day) == 3);
+    assert(reopened.lastError().empty());
+}
+
 void badFile(TempState &temp) {
     temp.use("invalid-file");
     fs::create_directories(temp.database.parent_path());
@@ -578,6 +604,7 @@ int main() {
     rejectedWrites();
     corruptReads(temp);
     recordLimits();
+    safetyBoard(temp);
     badFile(temp);
     std::cout << "Store tests passed\n";
     return 0;

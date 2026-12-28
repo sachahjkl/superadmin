@@ -5,7 +5,7 @@ namespace office {
 
 // The caller binds the render target. All positions are in the target's pixels.
 struct ScreenFrame {
-    int width, height, incidents;
+    int width, height, safeDays;
     double seconds;
     const Type &type;
     const Snapshot &snapshot;

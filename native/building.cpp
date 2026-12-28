@@ -6,6 +6,7 @@
 #include "staff_props.hpp"
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -381,12 +382,14 @@ struct Builder::Impl {
     std::optional<Job> next;
     std::optional<Settings> settings;
     std::unordered_map<string,SavedFloor> saves;
+    std::unordered_map<string,Safety> incidents;
     std::deque<Capture> images;
     vector<std::unique_ptr<Floor>> discarded;
     std::unique_ptr<Prepared> prepared;
     std::unique_ptr<Artwork> lettering;
     std::unique_ptr<Resources> startup;
     std::atomic<WallTime> local{};
+    std::atomic<int64_t> secondsSinceEpoch{};
     string problem;
     std::thread thread;
 
@@ -396,7 +399,7 @@ struct Builder::Impl {
         cv.notify_one();
         thread.join();
     }
-    bool idle() const { return !next && !settings && saves.empty() && images.empty() && discarded.empty(); }
+    bool idle() const { return !next && !settings && saves.empty() && incidents.empty() && images.empty() && discarded.empty(); }
     void work() {
         try {
             auto art=loadArtwork();
@@ -405,6 +408,8 @@ struct Builder::Impl {
                 lettering=std::move(art);
             }
             Store store(ephemeral);
+            // All floors share a board. Only the game changes it after publication.
+            std::unordered_map<string,std::shared_ptr<Safety>> boards;
             auto check=[&]() {
                 if (auto message=store.lastError();!message.empty()) {
                     std::lock_guard done(mutex);
@@ -421,7 +426,9 @@ struct Builder::Impl {
             }
             while (true) {
                 using namespace std::chrono;
-                const auto nextSecond=floor<seconds>(system_clock::now())+seconds(1);
+                const auto now=floor<seconds>(system_clock::now());
+                secondsSinceEpoch.store(now.time_since_epoch().count());
+                const auto nextSecond=now+seconds(1);
                 local.store(localClock());
                 std::unique_lock lock(mutex);
                 active=false;
@@ -429,6 +436,7 @@ struct Builder::Impl {
                 if (stopping && idle()) break;
                 active=true;
                 auto toSave=std::move(saves); saves.clear();
+                auto resets=std::move(incidents); incidents.clear();
                 auto prefs=std::exchange(settings,{});
                 auto job=std::exchange(next,{});
                 auto trash=std::move(discarded); discarded.clear();
@@ -436,12 +444,20 @@ struct Builder::Impl {
                 lock.unlock();
                 try {
                     if (prefs) { store.saveSettings(*prefs); check(); }
+                    for (auto &[key,record]:resets) { store.saveSafety(record); check(); }
                     for (auto &[key,floor]:toSave) { store.save(floor); check(); }
                     for (auto &c:output) saveCapture(c);
                     if (job) {
                         const auto signature=layout(*job->state,job->target);
                         if (job->force || signature!=job->signature) {
                             auto built=prepareLevel(*job,store,signature,grumboSizes);
+                            const auto &s=*job->state;
+                            auto key=s.serverKey.empty() ? s.server : s.serverKey;
+                            auto &board=boards[key];
+                            if (!board) {
+                                board=std::make_shared<Safety>(store.safety(key,secondsSinceEpoch.load(),s.training));
+                            }
+                            built->floor->safety=board;
                             std::lock_guard done(mutex);
                             if (!stopping) prepared.swap(built);
                         }
@@ -463,6 +479,17 @@ struct Builder::Impl {
 Builder::Builder(bool ephemeral) : impl(std::make_unique<Impl>(ephemeral)) {}
 Builder::~Builder()=default;
 WallTime Builder::wallTime() const { return impl->local.load(); }
+int64_t Builder::unixSeconds() const { return impl->secondsSinceEpoch.load(); }
+void Builder::incident(Floor &floor) {
+    auto &record=*floor.safety;
+    if (floor.incidents<INT_MAX) ++floor.incidents;
+    const auto now=unixSeconds();
+    if (record.since==now) return;
+    record.incident(now);
+    std::lock_guard lock(impl->mutex);
+    impl->incidents.insert_or_assign(record.building,record);
+    impl->cv.notify_one();
+}
 std::unique_ptr<Artwork> Builder::artwork() {
     std::lock_guard lock(impl->mutex);
     return std::move(impl->lettering);

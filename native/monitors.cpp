@@ -601,22 +601,35 @@ void signTop(const Canvas &c, string_view name, string_view unit, Color tint) {
 }
 
 void incident(const ScreenFrame &f) {
-    Canvas c(f,610,1400,432);
-    signTop(c,"OFFICE SAFETY REGISTER","FORM IR-01",amber);
-    const int count = std::max(0,f.incidents);
+    Canvas c(f,890,890,300);
+    c.gradient(0,0,890,300,rgb(0x182122),rgb(0x060b0d));
     char number[24];
-    std::snprintf(number,sizeof(number),"%04d",count);
-    const float box = c.w * .45f;
-    c.frame(23,83,box - 30,246,well);
-    c.gradient(24,84,box - 32,244,rgb(0x30302b),rgb(0x212321));
-    c.text(c.type.mono,number,34,112,box - 56,118,amber,0);
-    c.text(c.type.mono,"INCIDENTS LOGGED",31,260,box - 46,20,amber,0);
-    c.text(c.type.bold,count == 0 ? "No incident on file" : "Incident recorded",
-           box + 18,130,c.w - box - 42,44,white);
-    paragraph(c,count == 0 ? "Please do not test the counter." :
-              "The furniture has declined to make a statement.",
-              box + 20,200,c.w - box - 48,24,30,3,muted);
-    bottomBar(c,"FACILITIES / SAFETY","KEEP THE AISLES CLEAR");
+    const int digits=std::snprintf(number,sizeof(number),"%04d",f.safeDays);
+    constexpr int masks[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
+    const float pitch=830.f/digits;
+    for (int i=0;i<digits;++i) {
+        const float x=30+(i+.5f)*pitch, r=pitch*.33f;
+        const int mask=masks[number[i]-'0'];
+        c.fill(x-pitch*.48f,14,pitch*.96f,272,rgb(0x110f0d));
+        auto segment=[&](int bit,float a,float b,float u,float v) {
+            const float width=std::min(29.f,pitch*.16f);
+            const bool lit=mask & (1<<bit);
+            const float dx=a==u ? 0 : width*.5f, dy=b==v ? 0 : width*.5f;
+            if (lit) c.line(x+a,b,x+u,v,width+18,{255,89,0,48});
+            const Vector2 points[]={
+                c.point(x+a-dx*.78f,b-dy*.78f),c.point(x+a-dy,b+dx),c.point(x+u-dy,v+dx),
+                c.point(x+u+dx*.78f,v+dy*.78f),c.point(x+u+dy,v-dx),c.point(x+a+dy,b-dx)
+            };
+            DrawTriangleFan(points,6,lit ? rgb(0xffc42c) : rgb(0x322521));
+        };
+        segment(0,-r+16,42,r-16,42);
+        segment(1,r,59,r,133);
+        segment(2,r,167,r,241);
+        segment(3,-r+16,258,r-16,258);
+        segment(4,-r,167,-r,241);
+        segment(5,-r,59,-r,133);
+        segment(6,-r+16,150,r-16,150);
+    }
 }
 
 double shiftSeconds(double seconds) {

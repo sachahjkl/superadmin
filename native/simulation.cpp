@@ -282,6 +282,8 @@ void Game::step(Motion motion,float dt) {
                 if (Vector3DotProduct(floor->staff[c.employee].bones[Chest].pos-c.point,d)<0) d=d*(-1.f);
                 physics.topple(c.employee,Chest,d*std::min(object.mass*c.speed*.58f,77.f)+up*4);
                 floor->staff[c.employee].down=4.5f;
+                builder.incident(*floor);
+                changed=true;
             }
         }
         if (c.previousSpeed<=1.6f && c.speed>1.6f && Vector3DistanceSqr(eye.pos,c.point)<14*14)
@@ -398,6 +400,7 @@ void Game::prepareFrame(float dt) {
     frame.fov=prefs.fov-zoom*std::min(19.f,prefs.fov*.28f)+(coffee>0 && player.speed()>6.7f ? 5 : 0);
     frame.time=time;
     frame.local=builder.wallTime();
+    frame.safeDays=floor->safety->days(builder.unixSeconds());
     frame.wrist=wrist*wrist*(3-2*wrist);
     frame.strikePhoto=strikePhoto;
     const float phase=1.f-std::min(1.f,attack/strikeDuration(strikePhoto));
