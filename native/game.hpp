@@ -170,6 +170,7 @@ private:
     void look();
     void inspectNearby();
     TouchTarget interaction() const;
+    TouchTarget touchTarget() const;
     void touchAction();
     void turnPage(int delta);
     void executive(bool enter);

@@ -21,6 +21,8 @@ using A=TouchAction;
 }
 
 void Game::input(float dt) {
+    // An early return (menu, travel, watch) must also discard a simultaneous tap.
+    const auto prompt=std::exchange(fingers.prompt,PromptAction::None);
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
     const auto &mouse=device::mouse();
 #else
@@ -112,10 +114,15 @@ void Game::input(float dt) {
         blockClick=mouse.left || mouse.right;
         return;
     }
+    if (prompt!=PromptAction::None) {
+        if (!blockClick && fingers.actionTarget==touchTarget()) fingers.prompt=prompt;
+        return;
+    }
     if (fingers.pressed(A::Use) || fingers.pressed(A::Pickup) || fingers.pressed(A::Recall)) return;
     if ((fingers.pressed(A::Inspect) || (tool==Tool::Door && fingers.pressed(A::Secondary)) ||
+         ((tool==Tool::Baton || tool==Tool::Door) && fingers.pressed(A::Primary)) ||
          (tool==Tool::Coffee && (fingers.pressed(A::Primary) || fingers.pressed(A::Secondary)))) &&
-        fingers.actionTarget!=interaction()) return;
+        fingers.actionTarget!=touchTarget()) return;
     if (!lifting && pressed(KEY_E)) { use(); return; }
     if (tool==Tool::Baton && pressed(KEY_X)) { recall(); return; }
     if (pressed(KEY_T) || fingers.pressed(A::Inspect)) {
@@ -137,7 +144,8 @@ void Game::input(float dt) {
     else if (!blockClick && fire) {
         // The release frame can include a turn or movement since the last HUD sample.
         if (fingers.pressed(A::Primary) && tool==Tool::Hands && !loadedNote.empty() &&
-            !fingers.matchesNoteTarget(hit.kind==HitKind::Person ? hit.index : -1)) return;
+            (!fingers.matchesNoteTarget(hit.kind==HitKind::Person ? hit.index : -1) ||
+             fingers.actionTarget!=touchTarget())) return;
         primary();
     }
     if (floor->physics.holding() && drop) release(false);

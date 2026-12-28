@@ -99,6 +99,7 @@ void mouseEvent(AInputEvent *event, bool relative) {
     menuPress = down;
     // Android finger IDs occupy 0 through 31.
     const office::TouchPoint point{32, {AMotionEvent_getX(event, 0), AMotionEvent_getY(event, 0)}};
+    if (!down && !samples.push({&point, 1}, true)) inputCancelled = true;
     if (!samples.push({&point, size_t(down)}, moved)) inputCancelled = true;
 }
 
@@ -132,6 +133,14 @@ int32_t filterInput(android_app *app, AInputEvent *event) {
     if (action == AMOTION_EVENT_ACTION_UP) touchActive = false;
 
     std::array<office::TouchPoint,16> points;
+    // A lift can carry the final movement after raylib has already removed the finger.
+    if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_POINTER_UP) {
+        const auto total = AMotionEvent_getPointerCount(event);
+        if (total > points.size()) { inputCancelled = true; return status; }
+        for (size_t i = 0; i < total; ++i)
+            points[i] = {AMotionEvent_getPointerId(event, i), {AMotionEvent_getX(event, i), AMotionEvent_getY(event, i)}};
+        if (!samples.push({points.data(),total}, true)) inputCancelled = true;
+    }
     const int count = GetTouchPointCount();
     if (count < 0 || size_t(count) > points.size()) inputCancelled = true;
     else {

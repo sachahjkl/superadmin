@@ -133,13 +133,26 @@ void Game::pickUp() {
 }
 
 void Game::touchAction() {
-    if (!fingers.pressed(TouchAction::Use) && !fingers.pressed(TouchAction::Pickup) &&
-        !fingers.pressed(TouchAction::Recall)) return;
-    const auto now=interaction();
+    using P=PromptAction;
+    auto action=fingers.prompt;
+    if (fingers.pressed(TouchAction::Use)) action=P::Use;
+    else if (fingers.pressed(TouchAction::Pickup)) action=P::Pickup;
+    else if (fingers.pressed(TouchAction::Recall)) action=P::Recall;
+    if (action==P::None) return;
+    const auto now=touchTarget();
     if (fingers.actionTarget!=now) return;
-    if (now.use && fingers.pressed(TouchAction::Use)) use();
-    else if (now.pickup && fingers.pressed(TouchAction::Pickup)) pickUp();
-    else if (now.recall && fingers.pressed(TouchAction::Recall)) recall();
+    switch (action) {
+        case P::Use: if (now.use) use(); break;
+        case P::Pickup: if (now.pickup) pickUp(); break;
+        case P::Inspect: inspectCurrent(); break;
+        case P::Coffee: if (tool==Tool::Coffee) primary(); break;
+        case P::Stamp: if (tool==Tool::Baton) primary(); break;
+        case P::Recall: if (now.recall) recall(); break;
+        case P::ChooseDoor: open(Page::ChooseDoor); break;
+        case P::PlaceDoor: if (tool==Tool::Door) placeDoor(); break;
+        case P::RemoveDoor: if (tool==Tool::Door && now.recall) secondary(); break;
+        case P::None: break;
+    }
 }
 
 void Game::look() {

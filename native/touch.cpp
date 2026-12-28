@@ -32,6 +32,7 @@ bool interaction(A action) {
 bool targeted(A action,Tool tool) {
     return interaction(action) || action==A::Inspect ||
         (action==A::Secondary && tool==Tool::Door) ||
+        (action==A::Primary && (tool==Tool::Baton || tool==Tool::Door)) ||
         (tool==Tool::Coffee && (action==A::Primary || action==A::Secondary));
 }
 
@@ -39,7 +40,7 @@ bool trigger(A action, Tool tool) {
     return action==A::Primary && tool==Tool::Pistol;
 }
 
-Icon icon(A action, const TouchContext &context, TouchTarget target) {
+Icon icon(A action, const TouchContext &context, const TouchTarget &target) {
     switch (action) {
         case A::Dispatch: return Icon::Dispatch;
         case A::Tools: return Icon::Tools;
@@ -84,7 +85,7 @@ Icon icon(A action, const TouchContext &context, TouchTarget target) {
 }
 
 void drawButton(const Type &type, const TouchButton &button, A action,
-                const TouchContext &context, TouchTarget target, const TouchFrame &frame) {
+                const TouchContext &context, const TouchTarget &target, const TouchFrame &frame) {
     const bool down=frame.held(action) || frame.pressed(action);
     const bool active=(action==A::Noclip && context.flying) || (action==A::Camera && context.thirdPerson) ||
         (action==A::Attention && context.attention) || (action==A::DoorTarget && context.doorTarget) ||
@@ -96,9 +97,9 @@ void drawButton(const Type &type, const TouchButton &button, A action,
     const char *label=nullptr;
     if (stamp) label=context.approved ? "ACCEPTÉ" : "REFUSÉ";
     if (action==A::Secondary && context.tool==Tool::Baton) label="Mode";
-    if (shape==Icon::Revive) label="Revive";
-    if (shape==Icon::Sit) label="Sit";
-    if (shape==Icon::Pickup) label="Pick up";
+    if (!target.count && shape==Icon::Revive) label="Revive";
+    if (!target.count && shape==Icon::Sit) label="Sit";
+    if (!target.count && shape==Icon::Pickup) label="Pick up";
     if (shape==Icon::Hook && context.lifting) label="Drop";
     if (shape==Icon::Throw) label="Throw";
     const float face=y+(down ? .065f : -.035f)*r;
@@ -129,12 +130,23 @@ void drawButton(const Type &type, const TouchButton &button, A action,
 
 } // namespace
 
-TouchLayout touchLayout(Vector2 screen, const TouchContext &context, TouchTarget target) {
+void TouchTarget::add(PromptAction action,std::string label) {
+    if (count<prompts.size() && !label.empty()) prompts[count++]={action,std::move(label)};
+}
+
+TouchLayout touchLayout(Vector2 screen, const TouchContext &context, const TouchTarget &target) {
     TouchLayout layout;
     if (!std::isfinite(screen.x) || !std::isfinite(screen.y) || screen.x<=0 || screen.y<=0) return layout;
     const float s = std::min(screen.x/640,screen.y/360);
     layout.scale=s;
     layout.movement={0,screen.y-150*s,158*s,150*s};
+    // Keep both rows between the stick and the leftmost right-hand control.
+    for (unsigned i=0;i<target.count;++i) {
+        const bool single=i%2==0 && i+1==target.count;
+        const float width=single ? 244 : 120;
+        const float left=single ? -122 : i%2 ? 4 : -124;
+        layout.prompts[i]={screen.x*.5f+left*s,screen.y*.5f+(19+48*(i/2))*s,width*s,42*s};
+    }
     auto place=[&](A action,float x,float y,float radius) {
         layout.buttons[index(action)]={{x<0 ? screen.x+x*s : x*s,y<0 ? screen.y+y*s : y*s},radius*s};
     };
@@ -181,10 +193,10 @@ void TouchControls::cancel() {
     visible=false;
 }
 
-void TouchControls::setTarget(TouchTarget next) {
+void TouchControls::setTarget(const TouchTarget &next) {
     if (target==next) return;
     for (auto &finger:fingers) {
-        if (targeted(finger.action,context.tool) ||
+        if (finger.role==Role::Prompt || targeted(finger.action,context.tool) ||
             (finger.action==A::Primary && context.tool==Tool::Hands && context.notePrepared)) {
             finger.action=A::Count;
             finger.role=Role::Ignore;
@@ -196,13 +208,23 @@ void TouchControls::setTarget(TouchTarget next) {
 
 void TouchControls::start(Finger &finger, const TouchPoint &point, bool watching) {
     finger={point.id,Role::Ignore,A::Count,point.position,point.position};
+    for (unsigned i=0;i<target.count;++i) {
+        if (!CheckCollisionPointRec(point.position,layout.prompts[i])) continue;
+        if (watching || std::ranges::any_of(fingers,[](const Finger &other) {
+            return other.role==Role::Prompt || other.role==Role::Button;
+        })) return;
+        finger.role=Role::Prompt;
+        finger.prompt=i;
+        return;
+    }
     for (unsigned i=0;i<touchActionCount;++i) {
         if (!inside(layout.buttons[i],point.position)) continue;
         const A action=static_cast<A>(i);
         if ((watching && (action==A::Primary || action==A::Secondary)) ||
             std::ranges::any_of(fingers,[&](const Finger &other) {
                 // Only one finger can select a target action.
-                return other.action==action || (targeted(action,context.tool) && targeted(other.action,context.tool));
+                return other.role==Role::Prompt || other.action==action ||
+                       (targeted(action,context.tool) && targeted(other.action,context.tool));
             })) return;
         finger.role=Role::Button;
         finger.action=action;
@@ -223,14 +245,27 @@ void TouchControls::start(Finger &finger, const TouchPoint &point, bool watching
     }
 }
 
-void TouchControls::drag(Finger &finger, Vector2 position) {
+void TouchControls::drag(Finger &finger, const TouchPoint &point) {
     const float s=layout.scale;
+    const Vector2 position=point.position;
     const Vector2 offset=Vector2Subtract(position,finger.start);
+    const auto dragged=[&] {
+        // The farthest corner bounds every position since the last frame.
+        const float dx=std::max(finger.start.x-point.low.x,point.high.x-finger.start.x);
+        const float dy=std::max(finger.start.y-point.low.y,point.high.y-finger.start.y);
+        const float slop=11*s;
+        return dx*dx+dy*dy>slop*slop || Vector2LengthSqr(offset)>slop*slop;
+    };
+    if (finger.role==Role::Prompt) {
+        const auto bounds=layout.prompts[finger.prompt];
+        if (dragged() || !CheckCollisionPointRec(point.low,bounds) || !CheckCollisionPointRec(point.high,bounds))
+            finger.role=Role::Ignore;
+        return;
+    }
     if (finger.role==Role::Button) {
         const TouchButton &button=layout.button(finger.action);
-        const float tapSlop=11*s;
         if (button.radius<=0 || (!hold(finger.action,context.tool) && !trigger(finger.action,context.tool) &&
-            (!inside(button,position) || Vector2LengthSqr(offset)>tapSlop*tapSlop))) {
+            (!inside(button,position) || dragged()))) {
             finger.role=Role::Ignore;
             finger.action=A::Count;
             return;
@@ -263,12 +298,18 @@ void TouchControls::drag(Finger &finger, Vector2 position) {
 
 void TouchControls::finish(Finger &finger) {
     if (finger.role==Role::Move) stickOffset={};
+    if (finger.role==Role::Prompt) {
+        frame.prompt=target.prompts[finger.prompt].action;
+        frame.actionTarget=target;
+    }
     if (finger.role==Role::Button && layout.button(finger.action).radius>0) {
         auto &button=frame.buttons[index(finger.action)];
         button.released=true;
         button.pressed=!hold(finger.action,context.tool);
         // setTarget cancels these gestures on any change since touch-down.
-        if (targeted(finger.action,context.tool)) frame.actionTarget=target;
+        if (targeted(finger.action,context.tool) ||
+            (finger.action==A::Primary && context.tool==Tool::Hands && context.notePrepared))
+            frame.actionTarget=target;
         if (finger.action==A::Primary && context.tool==Tool::Hands && context.notePrepared && target.deliver)
             frame.noteRecipient=target.person;
     }
@@ -285,6 +326,10 @@ TouchFrame TouchControls::update(Vector2 size, const TouchContext &state, std::s
     });
     const bool enabled=active && nextLayout.scale>0;
     if (!enabled || changed || invalid) cancel();
+    if (state.watching || context.lifting!=state.lifting || context.approved!=state.approved ||
+        context.thirdPerson!=state.thirdPerson || context.notePrepared!=state.notePrepared) {
+        for (auto &finger:fingers) if (finger.role==Role::Prompt) finger.role=Role::Ignore;
+    }
     if (context.lifting!=state.lifting) {
         for (auto &finger:fingers) {
             if (finger.role!=Role::Button) continue;
@@ -309,7 +354,7 @@ TouchFrame TouchControls::update(Vector2 size, const TouchContext &state, std::s
         if (finger.id<0) continue;
         const auto point=std::ranges::find(points,finger.id,&TouchPoint::id);
         if (point==points.end()) finish(finger);
-        else drag(finger,point->position);
+        else drag(finger,*point);
     }
     for (const auto &point:points) {
         if (std::ranges::find(fingers,point.id,&Finger::id)!=fingers.end()) continue;
@@ -331,6 +376,9 @@ TouchFrame TouchControls::update(Vector2 size, const TouchContext &state, std::s
 
 TouchFrame TouchControls::poll(const TouchContext &state, bool active) {
     const TouchPoint point{0,GetMousePosition()};
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
+        for (auto &finger:fingers)
+            if (finger.role==Role::Prompt || finger.role==Role::Button) drag(finger,point);
     return update({float(GetScreenWidth()),float(GetScreenHeight())},state,
                   {&point,unsigned(IsMouseButtonDown(MOUSE_BUTTON_LEFT))},active);
 }

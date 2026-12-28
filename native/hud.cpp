@@ -163,7 +163,8 @@ string action(const Entity &e,const PropState &prop) {
         case Use::Fountain: return "Make a splash";
         case Use::Plant: return "Check on plant";
         case Use::Paper: return "Prepare a note";
-        case Use::Directory: case Use::Lift: case Use::Board: return "Open Dispatch";
+        case Use::Lift: return "Call lift";
+        case Use::Directory: case Use::Board: return "Open Dispatch";
         case Use::HR: return "Open Equipment";
         case Use::Screen: return "Inspect";
         case Use::Coffee: return "Get coffee";
@@ -251,6 +252,108 @@ void Game::welcome() {
     }
 }
 
+void TouchControls::drawPrompts(const Type &type) const {
+    if (!visible) return;
+    const float s=layout.scale;
+    for (unsigned i=0;i<target.count;++i) {
+        const auto bounds=layout.prompts[i];
+        const auto &label=target.prompts[i].label;
+        const float available=bounds.width-8*s;
+        const float size=label.size()>240 || width(type.bold,label,13*s)>available ? 11*s : 13*s;
+        const auto text=fit(type.bold,label,size,available);
+        const bool down=std::ranges::any_of(fingers,[&](const Finger &finger) {
+            return finger.role==Role::Prompt && finger.prompt==i;
+        });
+        const float x=bounds.x+(bounds.width-width(type.bold,text,size))*.5f;
+        const float y=bounds.y+(bounds.height-size)*.5f+(down ? 2*s : 0);
+        const float edge=std::max(1.f,s);
+        for (Vector2 offset:{Vector2{-edge,0},{edge,0},{0,-edge},{0,edge}})
+            write(type.bold,text,x+offset.x,y+offset.y,size,rgb(0x080a0c,235));
+        write(type.bold,text,x,y,size,down ? rgb(0xffc460) : WHITE);
+    }
+}
+
+void TouchTarget::addObject(const Entity &item,const PropState &prop,const Person *subject,bool nearby) {
+    using P=PromptAction;
+    if (item.use==Use::Screen && subject && nearby)
+        add(P::Inspect,"Inspect   /   "+subject->name+"   /   "+subject->title);
+    else if (item.use==Use::Shortcut && use && subject) add(P::Use,"Visit "+subject->title);
+    else if (use) add(P::Use,action(item,prop));
+    else if (item.use==Use::Tray && subject && nearby) add(P::Inspect,"Inspect "+subject->name);
+    if (pickup) add(P::Pickup,use ? "Pick up" : "Pick up "+item.label);
+}
+
+TouchTarget Game::touchTarget() const {
+    using P=PromptAction;
+    auto result=interaction();
+    if (!floor || floor->physics.holding() || repairTarget>=0) return result;
+    result.floor=floor->level.key;
+    result.ticket=ticket;
+    result.epoch=state->epoch;
+    result.server=state->serverKey;
+    result.online=state->online;
+    result.tool=tool;
+    result.approved=approved;
+    result.seat=seatIndex;
+    const auto *person=target();
+    if (const auto *subject=person ? person : current()) {
+        result.session=subject->id;
+        result.run=subject->run;
+    }
+    const auto *object=result.object>=0 ? &floor->level.objects[result.object] : nullptr;
+    if (object) {
+        const auto &prop=floor->objects[result.object];
+        result.switched=prop.switched;
+        result.destination=prop.target;
+    }
+    if (!prefs.hints && loadedNote.empty()) return result;
+    if (aligning) return result;
+    if (result.command) {
+        if (result.use && person) result.add(P::Use,"Inspect   /   "+person->name+"   /   "+person->title);
+        return result;
+    }
+    if (seated && !object) {
+        result.add(P::Use,"Stand up");
+        return result;
+    }
+    const bool nearby=hit.distance<(tool==Tool::Clipboard ? 15 : 4.2f);
+    if (result.person>=0 && targetingGrumbo()) {
+        if (result.use) result.add(P::Use,floor->physics.fallen(hit.index) ? "Help Grumbo up" : "Tease Grumbo");
+        else if (nearby) result.add(P::Inspect,"Grumbo   /   "+string(floor->grumbo.task()));
+    } else if (result.person>=0 && person && nearby) {
+        if (result.revive) result.add(P::Use,"Revive");
+        result.add(P::Inspect,"Inspect   /   "+person->name+"   /   "+person->title);
+    } else if (object) {
+        const auto *subject=object->use==Use::Shortcut ? state->find(result.destination) : person;
+        result.addObject(*object,floor->objects[result.object],subject,nearby);
+    }
+    if (result.person>=0 && result.pickup) result.add(P::Pickup,"Pick up");
+    if (tool==Tool::Coffee && hit.distance<3.7f && (targetingGrumbo() || (person && !person->running)))
+        result.add(P::Coffee,targetingGrumbo() ? "Give coffee" : "Offer coffee");
+    if (tool==Tool::Baton && result.recall) result.add(P::Recall,"Remove prop");
+    if ((tool==Tool::Baton && hit.kind!=HitKind::Miss && hit.distance<=2.2f) ||
+        (tool==Tool::Door && hit.kind==HitKind::Wall && hit.distance<=16 &&
+         std::abs(hit.normal.y)<=.10f && hit.point.y<=3.32f)) {
+        // Physics uses the same index for every wall. Bind placement to the aimed spot.
+        if (hit.kind==HitKind::Wall)
+            result.wall={int(std::round(hit.point.x*10)),int(std::round(hit.point.y*10)),int(std::round(hit.point.z*10))};
+        if (tool==Tool::Baton) result.add(P::Stamp,"Stamp");
+        else if (const auto *dest=state->find(doorTarget);dest && !dest->archived) {
+            result.destination=dest->id;
+            result.add(P::PlaceDoor,"Door to "+dest->title);
+        }
+    }
+    if (tool==Tool::Door) {
+        if (result.recall) result.add(P::RemoveDoor,"Remove door");
+        else if (!result.count) {
+            const auto *dest=state->find(doorTarget);
+            result.destination=doorTarget;
+            result.add(P::ChooseDoor,dest ? "Change destination   /   "+dest->title : "Choose a destination");
+        }
+    }
+    return result;
+}
+
 void Game::hud() {
     const bool mobile=prefs.touchLayout();
     if (frame.wrist>.2f || repairTarget>=0) {
@@ -288,55 +391,15 @@ void Game::hud() {
     }
     if (mobile) {
         const float u=std::min(w/640,h/360);
-        const bool lifting=floor->physics.holding();
-        const auto target=interaction();
-        const auto *object=target.object>=0 ? &floor->level.objects[target.object] : nullptr;
-        string prompt;
-        if (target.command) {
-            if (p) prompt=p->name+"   /   "+p->title;
-        } else if (object && object->use==Use::Page && target.use) {
-            prompt=object->label;
-        } else if (seated) {
-            prompt="Stand up";
-        } else if (targetingGrumbo() && hit.distance<4.2f) {
-            prompt=string("Grumbo   /   ")+floor->grumbo.task();
-            if (target.use) prompt+=floor->physics.fallen(hit.index) ? "   /   Help up" : "   /   Tease";
-        } else if (target.revive) {
-            prompt="Defibrillator";
-        } else if (object && hit.distance<=3.45f && object->use!=Use::Screen) {
-            const auto &prop=floor->objects[hit.index];
-            if (object->use==Use::Shortcut) {
-                const auto *dest=state->find(prop.target);
-                prompt=target.use ? "Visit "+dest->title : "Office closed";
-            } else if (target.sit || (target.pickup && !target.use)) prompt=object->label;
-            else prompt=action(*object,prop);
-        }
+        const auto target=touchTarget();
         touch.setTarget(target);
-        Color colour=target.use ? mint : paper;
-        if (aligning) {
-            prompt=lock ? "Interrupt "+p->name : aim.id.empty() ? "Aim at a running employee" : "Release aim to change target";
-            colour=lock ? red : amber;
-        } else if (target.deliver && !seated) {
-            prompt="Send note to "+p->name;
-            colour=amber;
-        } else if (!target.command && !lifting && !seated && p && hit.distance<(tool==Tool::Clipboard ? 15 : 4.2f)) {
-            if (prompt.empty()) {
-                prompt=status(p->duty);
-                colour=ink(p->duty);
-            }
-            prompt+="   /   "+p->name+"   /   "+p->title;
-        } else if (prompt.empty() && tool==Tool::Door) {
-            const auto *dest=state->find(doorTarget);
-            prompt=dest ? "Door to "+dest->title : "Choose a destination";
-        } else if (prompt.empty() && !loadedNote.empty()) {
-            prompt="Note   /   "+loadedNote;
-            colour=amber;
-        }
-        if (!prompt.empty() && (prefs.hints || aligning || !loadedNote.empty())) {
-            const auto text=fit(type.bold,prompt,12*u,w-352*u);
-            const float length=width(type.bold,text,12*u)+20*u;
-            graphite(x-length*.5f,y+21*u,length,24*u);
-            centre(type.bold,text,x,y+26*u,12*u,colour);
+        touch.drawPrompts(type);
+        if (!target.count && (aligning || !loadedNote.empty())) {
+            const string status=aligning ? (lock ? "Locked   /   "+p->name : aim.id.empty() ?
+                "No execution selected" : "Target changed") : "Note   /   "+loadedNote;
+            const auto text=fit(type.bold,status,12*u,244*u);
+            centre(type.bold,text,x+u,y+27*u,12*u,BLACK);
+            centre(type.bold,text,x,y+26*u,12*u,lock ? red : amber);
         }
         return;
     }

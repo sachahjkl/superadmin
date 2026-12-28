@@ -49,7 +49,24 @@ public:
     // Preserve a whole tap between frames. Only adjacent moves can replace each other.
     bool push(std::span<const TouchPoint> points,bool motion) {
         if (points.size()>current.points.size()) return false;
-        if (motion && count && queue[(first+count-1)%queue.size()].motion) --count;
+        if (motion) {
+            auto &last=count ? queue[(first+count-1)%queue.size()] : current;
+            auto previous=std::span(last.points).first(last.count);
+            // A stationary lift needs no extra frame before the release.
+            if (std::ranges::equal(points,previous,[](const TouchPoint &a,const TouchPoint &b) {
+                return a.id==b.id && a.position.x==b.position.x && a.position.y==b.position.y;
+            })) return true;
+            if (count && last.motion && points.size()==last.count) {
+                for (auto point:points) {
+                    auto old=std::ranges::find(previous,point.id,&TouchPoint::id);
+                    if (old==previous.end()) return false;
+                    old->low={std::min(old->low.x,point.position.x),std::min(old->low.y,point.position.y)};
+                    old->high={std::max(old->high.x,point.position.x),std::max(old->high.y,point.position.y)};
+                    old->position=point.position;
+                }
+                return true;
+            }
+        }
         if (count==queue.size()) return false;
         auto &sample=queue[(first+count++)%queue.size()];
         sample.motion=motion;

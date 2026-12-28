@@ -49,6 +49,13 @@ on the right. Either thumb can adjust aim. Leave a free area for looking around.
 pressing an action must not move that action to another object or employee. Keep the controls stable
 when a target disappears. Release a carried object explicitly after a tap to pick it up.
 
+Give each action in the touch hint its own invisible tap area. Draw the text inside that same area.
+Keep the choices clear of the stick and tool icons. A finger that starts on a choice owns only that
+choice. Other fingers can still walk and turn. Cancel the tap on a drag or a change of target,
+assignment, action or layout. Check the target again after the last movement of the release frame.
+An employee label can open an editor or inspector. Only the dedicated controls can send work,
+answer a permission request or interrupt execution.
+
 ## Start screen
 
 Put the player in front of a slowly turning, softly blurred panorama of the training office.

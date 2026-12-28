@@ -2,12 +2,17 @@
 
 #include <raylib.h>
 #include <array>
+#include <cstdint>
 #include <span>
+#include <string>
 
 namespace office {
 
 enum class Tool;
 struct Type;
+struct Entity;
+struct PropState;
+struct Person;
 
 enum class TouchAction {
     Dispatch, Tools, Settings, Back, Noclip, Watch, Jump, Crouch, Use, Inspect, Attention,
@@ -18,7 +23,9 @@ inline constexpr auto touchActionCount = static_cast<unsigned>(TouchAction::Coun
 
 struct TouchPoint {
     int id;
-    Vector2 position;
+    Vector2 position{};
+    // Keep excursions that a coalesced move back to the press would hide.
+    Vector2 low=position, high=position;
 };
 
 struct TouchContext {
@@ -32,6 +39,17 @@ struct TouchContext {
     bool thirdPerson=false, approved=false;
 };
 
+// Only local actions and opening a menu are valid prompt shortcuts.
+enum class PromptAction { None, Use, Pickup, Inspect, Coffee, Stamp, Recall, ChooseDoor, PlaceDoor, RemoveDoor };
+
+struct TouchPrompt {
+    PromptAction action = PromptAction::None;
+    std::string label;
+    bool operator==(const TouchPrompt &) const = default;
+};
+
+inline constexpr unsigned maxPrompts=4;
+
 // Keep contextual actions bound to the target shown when the finger landed.
 struct TouchTarget {
     int object = -1;
@@ -43,6 +61,17 @@ struct TouchTarget {
     bool sit=false, revive=false;
     bool command=false;
     int assignment=-1;
+    std::string floor, server, session, destination;
+    std::uint64_t ticket=0;
+    std::int64_t epoch=0, run=0;
+    bool online=false, switched=false, approved=false;
+    Tool tool{};
+    int seat=-1;
+    std::array<int,3> wall{};
+    std::array<TouchPrompt,maxPrompts> prompts{};
+    unsigned count=0;
+    void add(PromptAction action,std::string label);
+    void addObject(const Entity &item,const PropState &prop,const Person *subject,bool nearby);
     bool operator==(const TouchTarget &) const = default;
 };
 
@@ -54,12 +83,13 @@ struct TouchButton {
 struct TouchLayout {
     float scale = 0;
     Rectangle movement{};
+    std::array<Rectangle,maxPrompts> prompts{};
     std::array<TouchButton, touchActionCount> buttons{};
     const TouchButton &button(TouchAction action) const { return buttons[static_cast<unsigned>(action)]; }
 };
 
 // Coordinates use raylib screen space, independent of the 3D render scale.
-TouchLayout touchLayout(Vector2 screen, const TouchContext &context, TouchTarget target = {});
+TouchLayout touchLayout(Vector2 screen, const TouchContext &context, const TouchTarget &target = {});
 
 struct TouchButtonState {
     bool held = false;
@@ -77,6 +107,7 @@ struct TouchFrame {
     int noteRecipient = -1;
     // The last look delta can change the target on the release frame.
     TouchTarget actionTarget{};
+    PromptAction prompt=PromptAction::None;
     std::array<TouchButtonState, touchActionCount> buttons{};
 
     bool held(TouchAction action) const { return buttons[static_cast<unsigned>(action)].held; }
@@ -92,17 +123,19 @@ public:
     TouchFrame poll(const TouchContext &context, bool active = true);
     // The next update waits for an empty sample before accepting new fingers.
     void cancel();
-    void setTarget(TouchTarget target);
+    void setTarget(const TouchTarget &target);
     void draw(const Type &type) const;
+    void drawPrompts(const Type &type) const;
 
 private:
-    enum class Role { Ignore, Move, Look, Button };
+    enum class Role { Ignore, Move, Look, Button, Prompt };
     struct Finger {
         int id = -1;
         Role role = Role::Ignore;
         TouchAction action = TouchAction::Count;
         Vector2 start{}, last{};
         bool dragged = false;
+        unsigned prompt=0;
     };
 
     static constexpr int maxFingers = 16;
@@ -116,7 +149,7 @@ private:
     bool visible = false;
 
     void start(Finger &finger, const TouchPoint &point, bool watching);
-    void drag(Finger &finger, Vector2 position);
+    void drag(Finger &finger, const TouchPoint &point);
     void finish(Finger &finger);
 };
 

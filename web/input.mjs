@@ -127,7 +127,7 @@ export function controls(module, resume, notice) {
             x: (event.clientX - rect.left) * canvas.width / rect.width,
             y: (event.clientY - rect.top) * canvas.height / rect.height,
         });
-        sample(event.type === "pointermove");
+        sample(event.type !== "pointerdown");
     }
 
     canvas.addEventListener("pointerdown", event => {
@@ -144,7 +144,10 @@ export function controls(module, resume, notice) {
         if (points.has(event.pointerId)) updatePointer(event);
     });
     canvas.addEventListener("pointerup", event => {
-        if (points.delete(event.pointerId)) sample(false);
+        if (!points.has(event.pointerId)) return;
+        updatePointer(event);
+        points.delete(event.pointerId);
+        sample(false);
     });
     for (const type of ["pointercancel", "lostpointercapture"]) {
         canvas.addEventListener(type, event => {

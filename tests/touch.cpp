@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "device.hpp"
 
 #include <cassert>
 #include <initializer_list>
@@ -407,6 +408,127 @@ void delivery(Vector2 screen) {
     assert(!test.sample({}).matchesNoteTarget(3));
 }
 
+using P=PromptAction;
+
+void objectLabels() {
+    const Person employee{.id="alice",.title="Desk",.name="Alice"};
+    auto choices=[&](Use use,bool available,bool loose,bool switched=false) {
+        TouchTarget target{.object=7,.use=available,.pickup=loose};
+        target.addObject(Entity{.use=use,.label="Chair"},PropState{.switched=switched},&employee,true);
+        return target;
+    };
+    const auto chair=choices(Use::Seat,true,true);
+    assert(chair.count==2 && chair.prompts[0].action==P::Use && chair.prompts[0].label=="Sit down");
+    assert(chair.prompts[1].action==P::Pickup && chair.prompts[1].label=="Pick up");
+    const auto reserved=choices(Use::Seat,false,true);
+    assert(reserved.count==1 && reserved.prompts[0].action==P::Pickup);
+    assert(choices(Use::Lift,true,false).prompts[0].label=="Call lift");
+    assert(choices(Use::Door,true,false).prompts[0].label=="Open stall");
+    assert(choices(Use::Door,true,false,true).prompts[0].label=="Close stall");
+    assert(choices(Use::Lights,true,false).prompts[0].label=="Turn room lights off");
+    assert(choices(Use::Lights,true,false,true).prompts[0].label=="Turn room lights on");
+    assert(choices(Use::Shortcut,true,false).prompts[0].label=="Visit Desk");
+    assert(!choices(Use::Shortcut,false,false).count);
+    assert(choices(Use::Screen,false,false).prompts[0].action==P::Inspect);
+    assert(choices(Use::Tray,true,false).prompts[0].action==P::Use);
+}
+
+Vector2 centre(Rectangle r) { return {r.x+r.width*.5f,r.y+r.height*.5f}; }
+
+void prompts(Vector2 screen) {
+    TestControls test{screen};
+    test.context.tool=Tool::Baton;
+    test.target={.object=3,.use=true,.pickup=true,.recall=true,.sit=true};
+    const float s=test.layout().scale;
+    for (auto action:{P::Use,P::Pickup,P::Recall,P::Stamp,P::Coffee,P::Inspect,P::ChooseDoor,P::PlaceDoor,P::RemoveDoor}) {
+        if (test.target.count==maxPrompts) test.target={};
+        test.target.add(action,"Label");
+        const auto layout=test.layout();
+        const auto index=test.target.count-1;
+        const auto r=layout.prompts[index];
+        assert(r.x>0 && r.y>screen.y*.5f && r.x+r.width<screen.x && r.y+r.height<screen.y);
+        assert(r.height>=40*s && !CheckCollisionRecs(r,layout.movement));
+        for (auto button:layout.buttons)
+            assert(!button.radius || !CheckCollisionCircleRec(button.centre,button.radius,r));
+        for (unsigned j=0;j<index;++j) assert(!CheckCollisionRecs(r,layout.prompts[j]));
+        const auto at=centre(r);
+        test.sample({{1,at}});
+        test.sample({{1,Vector2Add(at,{5*s,0})}});
+        auto frame=test.sample({});
+        assert(frame.prompt==action && frame.actionTarget==test.target);
+        for (auto button:frame.buttons) assert(!button.pressed && !button.released);
+        assert(test.sample({}).prompt==P::None);
+
+        test.sample({{1,at}});
+        test.sample({{1,Vector2Add(at,{12*s,0})}});
+        test.sample({{1,at}});
+        assert(test.sample({}).prompt==P::None);
+        test.sample({{1,{at.x,r.y-s}}});
+        test.sample({{1,at}});
+        assert(test.sample({}).prompt==P::None);
+        test.sample({{1,at}});
+        test.sample({{1,test.button(A::Primary)}});
+        frame=test.sample({});
+        assert(frame.prompt==P::None && !frame.pressed(A::Primary));
+    }
+}
+
+void promptBinding(Vector2 screen) {
+    TestControls test{screen};
+    test.context.tool=Tool::Hands;
+    test.target={.object=9,.use=true,.command=true,.assignment=3,.floor="one",.server="office",.session="alice"};
+    test.target.add(P::Use,"Inspect");
+    const auto first=test.target;
+    const auto at=centre(test.layout().prompts[0]);
+    const float s=test.layout().scale;
+    const Vector2 stick{75*s,screen.y-73*s},view{screen.x*.5f,screen.y*.46f};
+    test.sample({{1,at},{2,stick},{3,view}});
+    auto frame=test.sample({{2,Vector2Add(stick,{0,-56*s})},{3,Vector2Add(view,{20*s,0})}});
+    assert(frame.sprint && frame.look.x>0 && frame.prompt==P::Use && frame.actionTarget==first);
+    test.sample({});
+    auto change=[&](auto mutate) {
+        test.sample({{1,at}});
+        mutate(test.target);
+        assert(frame.actionTarget!=test.target);
+        test.sample({{1,at}});
+        test.target=first;
+        assert(test.sample({}).prompt==P::None);
+    };
+    change([](auto &t){ ++t.object; });
+    change([](auto &t){ ++t.assignment; });
+    change([](auto &t){ ++t.ticket; });
+    change([](auto &t){ ++t.epoch; });
+    change([](auto &t){ ++t.run; });
+    change([](auto &t){ t.floor="two"; });
+    change([](auto &t){ t.session="bob"; });
+    change([](auto &t){ t.server="elsewhere"; });
+    change([](auto &t){ t.destination="new"; });
+    change([](auto &t){ t.switched=true; });
+    change([](auto &t){ t.prompts[0].action=P::Pickup; });
+    change([](auto &t){ t.prompts[0].label="Changed"; });
+    test.sample({{1,at}});
+    assert(test.sample({{1,at}},false).cancelled);
+    assert(test.sample({}).prompt==P::None);
+    test.sample({{1,at}});
+    test.screen.x+=1;
+    assert(test.sample({}).cancelled);
+    test.sample({{1,at}});
+    test.controls.cancel();
+    assert(test.sample({}).prompt==P::None);
+
+    device::detail::TouchQueue queue;
+    const TouchPoint start{1,at},far{1,Vector2Add(at,{17*s,0})};
+    assert(queue.push({&start,1},false));
+    assert(queue.push({&far,1},true));
+    assert(queue.push({&start,1},true));
+    assert(queue.push({},false));
+    for (int i=0;i<3;++i) {
+        queue.beginFrame();
+        auto sample=test.controls.update(test.screen,test.context,queue.points());
+        assert(sample.prompt==P::None);
+    }
+}
+
 void executionLock() {
     Snapshot state{.epoch=8,.online=true};
     Person first{.id="one",.running=true,.run=12};
@@ -452,11 +574,18 @@ void travel() {
 } // namespace
 
 int main() {
+    objectLabels();
+    prompts({360,640});
+    promptBinding({360,640});
+    prompts({568,320});
+    promptBinding({568,320});
     executionLock();
     travel();
     for (Vector2 screen: {Vector2{640,360},Vector2{720,720},Vector2{1280,720},Vector2{1520,720},
                           Vector2{2400,1080},Vector2{2560,1080}}) {
         layout(screen);
+        prompts(screen);
+        promptBinding(screen);
         multitouch(screen);
         dragAndTap(screen);
         cancel(screen);
