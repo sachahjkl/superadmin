@@ -165,6 +165,7 @@
         ./build.sh
         ./CHANGELOG.md
         ./changelog.d
+        ./desktop
         ./native
         ./README.md
         ./ROADMAP.md
@@ -222,10 +223,15 @@
           export HOME="$TMPDIR"
         '';
       };
+    whisperModel = pkgs.fetchurl {
+      name = "ggml-tiny.bin";
+      url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin";
+      hash = "sha256-vgfgSOHlma1GNByNKhNWRQl6U4IhZ4t6zdGxkZxuGyE=";
+    };
     superadmin = pkgs.stdenv.mkDerivation (native
       // {
         pname = "superadmin";
-        nativeBuildInputs = compiler ++ [pkgs.copyDesktopItems];
+        nativeBuildInputs = compiler ++ [pkgs.copyDesktopItems pkgs.makeWrapper];
         buildPhase = ''
           runHook preBuild
           ./build.sh build release
@@ -244,6 +250,9 @@
         installPhase = ''
           runHook preInstall
           install -Dm755 build/superadmin "$out/bin/superadmin"
+          wrapProgram "$out/bin/superadmin" \
+            --prefix PATH : ${lib.makeBinPath [pkgs.pipewire pkgs.whisper-cpp]} \
+            --set SUPERADMIN_WHISPER_MODEL ${whisperModel}
           install -Dm644 ${./assets/superadmin.svg} "$out/share/icons/hicolor/scalable/apps/superadmin.svg"
           install -Dm644 README.md "$out/share/doc/superadmin/README.md"
           install -Dm644 ${./assets/README.md} "$out/share/doc/superadmin/artwork.md"

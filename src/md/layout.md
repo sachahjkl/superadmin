@@ -91,3 +91,16 @@ only replaces the draft. The game must check the session, field and request agai
 before it accepts the draft. Invalidate the editor token when the field goes away.
 Route keyboard events to one editor at a time. Never interpret a return from the
 editor as an action in the office.
+
+Desktop dictation appends speech to a message, prepared note or first task. Only
+Dictate can start capture. Stop requests a transcript. Cancel discards it.
+Keep submission separate so a recognition error cannot authorize an action.
+Bind each recording to the visible field, original text, byte limit, connection
+and, for a session, execution. Discard the result if any of them changes.
+
+Keep audio in memory. Use PipeWire and local multilingual Whisper on Linux.
+The Nix package supplies both tools and the model. Portable builds can use
+installed tools without downloading anything. On macOS, require on-device
+recognition. Ask for microphone and speech access only after Dictate.
+Bound recording and recognition separately so a stalled service cannot hold
+the microphone or block the next request indefinitely.

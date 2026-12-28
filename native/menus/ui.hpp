@@ -4,6 +4,10 @@
 #include "core.hpp"
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
 #include "../device.hpp"
+#elif defined(__APPLE__)
+#include "dictation.hpp"
+#else
+#include "../../desktop/dictation_linux.hpp"
 #endif
 #include <cstdio>
 
@@ -34,6 +38,9 @@ inline Rect pixels(Rect r) {
 }
 
 struct Focus {
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+    Dictation dictation;
+#endif
     string id;
     vector<string> previous, current;
     bool advance = false;
@@ -85,6 +92,7 @@ struct UI {
     Vector2 mouse;
     bool click, shift, ctrl, alt;
     bool armed, enter, pointerDown, editorOpened = false;
+    bool dictating = false;
     std::optional<Rect> clip;
 
     UI(const Type &type, Focus &focus, Touch &touch, PressGate &pressGate, bool touchLayout)
@@ -364,6 +372,46 @@ inline bool UI::input(Rect r, Edit &edit, const string &id, const string &placeh
                       bool multiline, size_t limit, bool enabled, [[maybe_unused]] std::optional<DraftTarget> draft) {
     const float size = legible(16), rowHeight = size + 5;
     bool changed = false;
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+    if (draft) {
+        auto &voice = focus.dictation;
+        voice.visible = true;
+        auto live = draft->runtime.view();
+        const bool available = enabled && live && !draft->runtime.closing() &&
+            Dictation::valid(draft->binding, draft->targeted, *live);
+        if (voice.active && (!available || !voice.matches(id, edit, limit, draft->binding, draft->targeted)))
+            voice.cancel();
+        const float h = touchLayout ? 54 : 38;
+        Rect control{r.x + r.width - 116, r.y + (r.height - h) / 2, 116, h};
+        r.width -= 122;
+        if (!voice.active) {
+            if (button(control, "Dictate", "voice.start", available && edit.text.size() < limit)) {
+                voice.start(id, edit, limit, draft->binding, draft->targeted);
+                dictating = true;
+            }
+        } else {
+            dictating = true;
+            auto &job = *voice.active;
+            const auto phase = job.phase.load();
+            if (button(control, phase == Recording::Finished && job.error ? "Dismiss" : "Cancel", "voice.cancel")) {
+                voice.cancel();
+            } else if (phase == Recording::Finished) {
+                changed = voice.append(edit);
+                if (!changed) {
+                    block(job.error, r, 15, amber, 2);
+                    return false;
+                }
+            } else {
+                control.x -= 164;
+                control.width = 158;
+                r.width -= 164;
+                const bool listening = phase == Recording::Listening && !job.stop;
+                if (button(control, listening ? "Stop" : phase == Recording::Starting ? "Starting…" : "Transcribing…",
+                           "voice.stop", listening, true)) job.stop = true;
+            }
+        }
+    }
+#endif
     const bool pointed = target(r, id, enabled, false);
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
     editorOpened = false;

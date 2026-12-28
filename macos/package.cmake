@@ -31,12 +31,15 @@ set(worker "${SA_INPUTS}/worker.js")
 set_source_files_properties("${icon}" "${worker}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 target_sources(superadmin PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/connection_macos.mm"
+    "${CMAKE_CURRENT_LIST_DIR}/dictation_macos.mm"
     "${CMAKE_CURRENT_LIST_DIR}/main_macos.mm"
     "${icon}" "${worker}")
 target_compile_options(superadmin PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
 target_link_options(superadmin PRIVATE "LINKER:-rpath,@executable_path/../Frameworks")
 target_link_libraries(superadmin PRIVATE "${sparkle_framework}"
     "-framework AppKit"
+    "-framework AVFoundation"
+    "-framework Speech"
     "-framework Cocoa"
     "-framework IOKit"
     "-framework JavaScriptCore"

@@ -26,6 +26,10 @@
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Record speech when you select Dictate in a draft.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Turn speech into draft text on this Mac for you to review.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Superadmin connects to the OpenCode server you select.</string>
     <key>NSAppTransportSecurity</key>

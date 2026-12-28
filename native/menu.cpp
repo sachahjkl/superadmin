@@ -125,6 +125,8 @@ struct Menu::Impl {
         inspector.editorTitle.reset();
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
         device::cancelEdit();
+#else
+        focus.dictation.cancel();
 #endif
     }
 
@@ -434,7 +436,10 @@ Decision Menu::draw(const Type &type, Runtime &runtime, const std::shared_ptr<co
                     const Level *level, const string &worldFocus, Settings &settings, const Toast *notice) {
     auto &menu = *impl;
     const auto page = menu.current;
-    if (page == Page::Closed || !snapshot) return {};
+    if (page == Page::Closed || !snapshot) {
+        menu.clearInput();
+        return {};
+    }
     menu.decision = {};
     menu.applyLayout(settings.layout);
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
@@ -453,6 +458,9 @@ Decision Menu::draw(const Type &type, Runtime &runtime, const std::shared_ptr<co
         return {};
     }
     UI ui(type, menu.focus, menu.touch, menu.presses, settings.touchLayout());
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+    menu.focus.dictation.visible = false;
+#endif
     menu.focus.start(page != Page::Dispatch && IsKeyPressed(KEY_TAB), ui.shift);
     const auto *person = menu.capture(*snapshot, worldFocus);
     if (!menu.binding.connection(*snapshot)) {
@@ -476,6 +484,9 @@ Decision Menu::draw(const Type &type, Runtime &runtime, const std::shared_ptr<co
         case Page::Settings: menu.settings(ui, *snapshot, settings); break;
         case Page::Closed: break;
     }
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+    if (!menu.focus.dictation.visible) menu.focus.dictation.cancel();
+#endif
     if (menu.current == page) {
         if (page != Page::Inspect) menu.message(ui, {24, 596, 840, 60}, notice);
         menu.focus.end();
@@ -882,7 +893,7 @@ void Menu::Impl::inspect(UI &ui, Runtime &runtime, const std::shared_ptr<const S
         ui.input({inner.x, editorY, inner.width, editorHeight}, draft, "prompt", person->archived ?
                  "Restore the session to send a message." : "Write a message…", true, 16000, canWrite,
                  UI::DraftTarget{runtime, binding, true});
-        const bool hasTask = canWrite && !blank(draft.text);
+        const bool hasTask = canWrite && !ui.dictating && !blank(draft.text);
         const bool shortcut = !UI::deviceInput && focus.id == "prompt" && ui.ctrl && ui.enter;
         if (ui.button({right - 204, actionsY, 100, buttonHeight}, "Queue", "queue", hasTask, true) ||
             (hasTask && shortcut && !ui.shift)) {
@@ -1547,7 +1558,7 @@ void Menu::Impl::spawn(UI &ui, Runtime &runtime, const std::shared_ptr<const Sna
              UI::DraftTarget{runtime, binding, child});
 
     const string directory = child && person ? person->directory : folder.text;
-    const bool canCreate = connected && (child ? parent : absoluteDirectory(directory));
+    const bool canCreate = connected && !ui.dictating && (child ? parent : absoluteDirectory(directory));
     const auto selectedStillValid = [&] {
         if (selectedAgent.empty()) return true;
         const auto live = runtime.view();
@@ -1733,8 +1744,8 @@ void Menu::Impl::compose(UI &ui, Runtime &runtime, const Snapshot &snapshot, con
     ui.input({43, top + 44, 1114, 446 - top}, draft, "compose", note ? "Enter the note…" : "Enter an instruction…",
              true, 16000, valid, UI::DraftTarget{runtime, binding, !note});
     if (ui.button({43, 511, 220, ui.touchLayout ? 55.f : 43.f}, note ? "Prepare note" : steer ? "Send steer" : "Queue task", "compose.submit",
-                  valid && !blank(draft.text), true) ||
-        (!UI::deviceInput && valid && !blank(draft.text) && focus.id == "compose" && ui.ctrl && ui.enter)) {
+                  valid && !ui.dictating && !blank(draft.text), true) ||
+        (!UI::deviceInput && !ui.dictating && valid && !blank(draft.text) && focus.id == "compose" && ui.ctrl && ui.enter)) {
         if (note) {
             const auto live = runtime.view();
             if (auto text = binding.takeNote(*live, draft)) result(Action::Note, std::move(*text));
