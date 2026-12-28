@@ -164,7 +164,16 @@ void Game::capture() {
     if (s.moment==Moment::Damage) {
         if (hit.kind!=HitKind::Person || targetingGrumbo()) throw std::runtime_error("Missing employee for repair.");
         auto &employee=floor->staff[hit.index];
+        const auto &bones=employee.bones;
+        for (V target:{bones[Chest].point({0,-.09f,.07f}),bones[RArm].point({0,-.06f,0})}) {
+            const auto prior=floor->physics.pick({s.eye.pos,Vector3Normalize(target-s.eye.pos)},3);
+            if (prior.kind!=HitKind::Person || prior.index!=hit.index)
+                throw std::runtime_error("Missing employee for an earlier shot.");
+            employee.damage.hit(prior.bone,bones,prior.point,prior.normal);
+            employee.damage.update(.34f);
+        }
         employee.damage.hit(hit.bone,employee.bones,hit.point,hit.normal);
+        if (employee.damage.openings().size()<3) throw std::runtime_error("Missing separate robot openings.");
         employee.damage.update(.13f);
         floor->physics.topple(hit.index,hit.bone,front);
     }

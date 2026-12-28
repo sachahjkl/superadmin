@@ -310,8 +310,7 @@ void updateGroup(Floor &floor,DeskGroup &group,const Snapshot &state,Pose eye,do
         }
         const bool settled = employee.stand == (employee.chairHome ? 0.0f : 1.0f) &&
                              Vector3LengthSqr(employee.offset) == 0 && employee.flinch == 0;
-        const bool rest = distantIdle && settled &&
-                          (!employee.damage.active() || employee.damage.age >= RobotDamage::duration);
+        const bool rest = distantIdle && settled && !employee.damage.sparking();
         if (rest && employee.resting) {
             group.sleep = std::min(group.sleep,employee.probe);
             continue;

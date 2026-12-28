@@ -694,14 +694,14 @@ size_t Effects::count() const {
            +impl->stamps.size+impl->stains.size;
 }
 
-void Effects::discharge(Pose eye, const RobotDamage &damage, Pose bone) const {
-    if (!damage.active() || damage.age>=RobotDamage::duration || !IsWindowReady()) return;
+void Effects::discharge(Pose eye, const RobotOpening &damage, Pose bone) const {
+    if (damage.age>=RobotDamage::duration || !IsWindowReady()) return;
     const V centre=bone.point(damage.point);
     if (Vector3DistanceSqr(centre,eye.pos)>144) return;
     if (!impl->atlas.id) impl->atlas=makeAtlas();
     if (!impl->atlas.id) return;
     const V normal=rotate(bone.rot,damage.normal);
-    const V x=rotate(bone.rot,damage.tangent), y=Vector3CrossProduct(normal,x);
+    const V x=rotate(bone.rot,damage.tangent()), y=Vector3CrossProduct(normal,x);
     const Painter paint{eye,rotate(eye.rot,{1,0,0}),rotate(eye.rot,up),rotate(eye.rot,front)};
     const float t=damage.age, fade=unit((RobotDamage::duration-t)*3);
     const float radius=damage.radius();

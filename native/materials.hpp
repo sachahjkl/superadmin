@@ -50,8 +50,8 @@ out vec2 edge;
 out vec3 normal;
 out vec4 tint;
 flat out int kind;
-uniform float openingRadius;
-uniform int hitBone;
+uniform int damagedParts;
+out vec4 skin[3];
 void main() {
     normal = vertexNormal;
     vec4 p = place(normal);
@@ -59,10 +59,15 @@ void main() {
     grain = vertexPosition;
     localNormal = vertexNormal;
     edge = vertexTexCoord2;
-    if (openingRadius>0.) {
-        // A sleeve can touch the chest in the rest pose. Limit the opening to the struck skin.
+    if (damagedParts>0) {
+        // Interpolate weights, never bone indices. A sleeve can touch the chest in the rest pose.
         int indices=int(-edge.x)-2;
-        edge.y=mix(float((indices>>4)==hitBone),float((indices&15)==hitBone),edge.y);
+        int a=indices>>4, b=indices&15;
+        skin[0]=vec4(0.);
+        skin[1]=vec4(0.);
+        skin[2]=vec4(0.);
+        skin[a/4][a%4]=1.-edge.y;
+        if (edge.y>0.) skin[b/4][b%4]+=edge.y;
     }
     tint = vec4(vertexColor.rgb * vertexTexCoord.y, vertexColor.a);
     kind = int(vertexTexCoord.x + .5);
@@ -122,8 +127,10 @@ uniform float storey;
 uniform float emergency;
 uniform float flash;
 uniform float accent;
-uniform float openingRadius;
-uniform vec3 opening, shellNormal, shellTangent;
+in vec4 skin[3];
+uniform int damagedParts;
+uniform ivec3 partRange[11];
+uniform vec4 openings[120];
 
 float hash(vec2 p) {
     vec3 q = fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
@@ -408,10 +415,31 @@ vec3 material(vec3 c, vec2 uv, out float shine, out float rough) {
 }
 // The unposed vertex coordinates follow the same skin weights as the uniform.
 vec3 mechanism(vec3 shell,vec3 view,float pixel) {
-    vec3 offset=(grain-opening)/openingRadius;
+    float best=1.5;
+    int selected=-1;
+    for (int i=0;i<damagedParts;++i) {
+        ivec3 part=partRange[i];
+        if (skin[part.x/4][part.x%4]<.08) continue;
+        for (int j=part.y;j<part.z;j+=2) {
+            vec4 hole=openings[j];
+            vec3 outward=openings[j+1].xyz;
+            vec3 delta=(grain-hole.xyz)/hole.w;
+            float z=dot(delta,outward);
+            float radial=dot(delta,delta)-z*z;
+            if (radial<best && abs(z)<=.98 && dot(localNormal,outward)>=-.12) {
+                best=radial;
+                selected=j;
+            }
+        }
+    }
+    if (selected<0) return shell;
+    float openingRadius=openings[selected].w;
+    vec3 offset=(grain-openings[selected].xyz)/openingRadius;
+    vec3 shellNormal=openings[selected+1].xyz;
+    vec3 axis=abs(shellNormal.y)>.95 ? vec3(0.,0.,-1.) : vec3(0.,1.,0.);
+    vec3 shellTangent=normalize(cross(axis,shellNormal));
     float depth=dot(offset,shellNormal);
     vec2 p=vec2(dot(offset,shellTangent),dot(offset,cross(shellNormal,shellTangent)));
-    if (edge.y<.08 || abs(depth)>.98 || dot(p,p)>1.5 || dot(localNormal,shellNormal)<-.12) return shell;
     float aa=clamp(pixel/openingRadius,.009,.14);
     float r=length(p*vec2(1.05,.92))+.22*(noise(p*6.)-.5)+.1*(noise(p*15.)-.5);
     float bevel=r+.035*depth;
@@ -587,7 +615,7 @@ void main() {
         if (inHand!=0) color=albedo*1.24;
     }
     color+=accent*vec3(1.,.605,.20)*(.07+.38*rim);
-    if (openingRadius>0.) color=mechanism(color,v,length(fwidth(grain)));
+    if (damagedParts>0) color=mechanism(color,v,length(fwidth(grain)));
     float fog=1.-exp(-.000102*distanceToEye*distanceToEye);
     color=mix(color,vec3(.68,.75,.78),fog*.91);
     // Scale all channels together to keep the tint of the oak in a pool of warm light.

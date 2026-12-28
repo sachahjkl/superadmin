@@ -331,7 +331,8 @@ void Game::shoot() {
         floor->physics.topple(hit.index,hit.bone,d*58+up*11);
         if (!targetingGrumbo()) {
             auto &staff=floor->staff[hit.index];
-            staff.damage.hit(hit.bone,staff.bones,hit.point,hit.normal);
+            // The last physics step can move a fallen body beyond the displayed pose.
+            staff.damage.hit(hit.bone,floor->physics.pose(hit.index),hit.point,hit.normal);
             audio.at(Sound::ShortCircuit,hit.point,.79f);
         }
         floor->staff[hit.index].down=6;

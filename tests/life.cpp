@@ -218,8 +218,11 @@ void fallsAndRecovery() {
     assert(fixture.employee().flinch == 0);
 
     fixture.floor.physics.topple(0,Chest,{0,0,9});
+    auto &damage = fixture.employee().damage;
+    damage.hit(Chest,fixture.employee().bones,fixture.employee().bones[Chest].pos,front);
     fixture.simulate(120);
     const auto actual = fixture.floor.physics.pose(0);
+    damage.hit(Head,actual,actual[Head].pos,up);
     fixture.advance();
     assert(Vector3Distance(actual[Head].pos,fixture.employee().bones[Head].pos) < 1e-5f);
     assert(fixture.employee().down > 3 && fixture.employee().down < 5);
@@ -227,9 +230,10 @@ void fallsAndRecovery() {
     assert(fixture.floor.physics.grab({HitKind::Person,0,Chest,chest}));
     fixture.simulate(560,0);
     assert(fixture.employee().down == 0 && fixture.floor.physics.fallen(0));
+    assert(damage.openings().size() == 2 && !damage.sparking());
     fixture.floor.physics.release({});
     fixture.advance();
-    assert(!fixture.floor.physics.fallen(0));
+    assert(!fixture.floor.physics.fallen(0) && !damage.active());
 
     fixture.duty(Duty::Working,true);
     fixture.advance();
@@ -283,7 +287,9 @@ void fieldRepairs() {
     physics.topple(0,Chest,{0,0,4});
     employee.damage.hit(Chest,employee.bones,employee.bones[Chest].pos,front);
     fixture.advance();
-    assert(employee.damage.active() && employee.damage.age == dt);
+    assert(employee.damage.active() && employee.damage.openings().front().age == dt);
+    employee.damage.hit(Chest,employee.bones,employee.bones[Chest].point(up*.12f),front);
+    assert(employee.damage.openings().size() == 2);
     physics.push({HitKind::Object,chair,Chest,away.point({.2f,.4f,0})},{0,32,12});
     assert(recoverEmployee(floor,0,fixture.eye.pos,-1));
     assert(!physics.fallen(0) && !employee.damage.active() && employee.down == 0);

@@ -678,6 +678,24 @@ struct Renderer::Impl {
         lamps(frame,settings,floor,state,view,g);
     }
 
+    void showDamage(const Character &character,const RobotDamage &damage) {
+        static_assert(BoneCount==11 && RobotDamage::capacity*2==120);
+        std::array<Vector4,RobotDamage::capacity*2> openings;
+        std::array<std::array<int,3>,BoneCount> ranges;
+        int parts=0, used=0;
+        for (const auto &hole:damage.openings()) {
+            if (!parts || ranges[parts-1][0]!=hole.bone)
+                ranges[parts++]={int(hole.bone),used,used};
+            const V p=character.rest[hole.bone]+hole.point;
+            openings[used++]={p.x,p.y,p.z,hole.radius()};
+            openings[used++]={hole.normal.x,hole.normal.y,hole.normal.z,0};
+            ranges[parts-1][2]=used;
+        }
+        rlSetUniform(material.location("openings[0]"),openings.data(),SHADER_UNIFORM_VEC4,used);
+        rlSetUniform(material.location("partRange[0]"),ranges.data(),SHADER_UNIFORM_IVEC3,parts);
+        material.set("damagedParts",parts);
+    }
+
     std::array<const Employee *,8> paint(const vector<Draw> &list,bool transparent) {
         std::array<const Employee *,8> arcs{};
         size_t count=0;
@@ -699,15 +717,11 @@ struct Renderer::Impl {
             const auto &mesh=transparent ? entry.model->glass : entry.model->solid;
             if (entry.damaged && !transparent) {
                 const auto &damage=entry.damaged->damage;
-                material.set("hitBone",int(damage.bone));
-                material.set("opening",entry.character->rest[damage.bone]+damage.point);
-                material.set("shellNormal",damage.normal);
-                material.set("shellTangent",damage.tangent);
-                material.set("openingRadius",damage.radius());
-                if (damage.age<RobotDamage::duration && count<arcs.size()) arcs[count++]=entry.damaged;
+                showDamage(*entry.character,damage);
+                if (damage.sparking() && count<arcs.size()) arcs[count++]=entry.damaged;
             }
             mesh.draw();
-            if (entry.damaged && !transparent) material.set("openingRadius",0.f);
+            if (entry.damaged && !transparent) material.set("damagedParts",0);
         }
         if (transparent) rlEnableDepthMask();
         rlDisableVertexArray();
@@ -1022,7 +1036,8 @@ struct Renderer::Impl {
         }
         for (const Employee *employee:arcs) {
             if (!employee) break;
-            effects.discharge(frame.eye,employee->damage,employee->bones[employee->damage.bone]);
+            for (const auto &hole:employee->damage.openings())
+                effects.discharge(frame.eye,hole,employee->bones[hole.bone]);
         }
         effects.draw(frame.eye,float(frame.time),settings.effects);
         rlDrawRenderBatchActive();

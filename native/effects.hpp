@@ -34,7 +34,7 @@ public:
     void project(const View &view, RenderTexture scene, Shader shader) const;
     // Called in a depth-tested 3D pass. Keep the current framebuffer and camera.
     void draw(Pose eye, float time, bool transients = true) const;
-    void discharge(Pose eye, const RobotDamage &damage, Pose bone) const;
+    void discharge(Pose eye, const RobotOpening &damage, Pose bone) const;
     size_t count() const;
 private:
     struct Impl;
