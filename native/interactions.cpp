@@ -26,6 +26,19 @@ void Game::inspectCurrent() {
     if (targetingGrumbo()) {
         const auto &g=floor->grumbo;
         notify(string("Grumbo   /   ")+g.task()+"   /   "+std::to_string(g.completed)+" chores done");
+    } else if (hit.kind==HitKind::Person) {
+        const auto *person=target();
+        if (!person) return;
+        if (hit.distance<3.3f && !floor->physics.fallen(hit.index) && state->online && !person->archived) {
+            auto &employee=floor->staff[hit.index];
+            employee.greeting=2.8f;
+            employee.greeted=true;
+            employee.probe=0;
+            const char *line=employee.route!=WalkPhase::Desk ? "Hi! Just stretching my legs." :
+                (stableHash(person->id)&1 ? "Hello! Good to see you." : "Hi! How's the coffee today?");
+            notify(person->name+"   /   "+line);
+        }
+        open(Page::Inspect,person->id);
     } else if (auto p=current()) open(Page::Inspect,p->id);
     else open(Page::Dispatch);
 }
@@ -79,7 +92,7 @@ TouchTarget Game::interaction() const {
         result.deliver=p && state->online && !p->archived && tool==Tool::Hands && !loadedNote.empty() &&
                        hit.distance<=2.2f;
         result.revive=!targetingGrumbo() && hit.distance<3.3f && floor->physics.fallen(hit.index);
-        result.use=result.revive || (targetingGrumbo() && hit.distance<3.3f);
+        result.use=hit.distance<3.3f && (result.revive || targetingGrumbo() || p);
         result.pickup=hit.distance<3.45f && !result.deliver;
     } else if (object) {
         result.object=hit.index;
@@ -572,7 +585,7 @@ void Game::use() {
             wrist=0;
             blockClick=true;
             audio.sound(Sound::Defibrillator,.86f);
-        } else if (auto p=target()) open(Page::Inspect,p->id);
+        } else inspectCurrent();
         return;
     }
     if (hit.kind!=HitKind::Object || hit.distance>3.45f || !floor->physics.present(hit.index)) return;

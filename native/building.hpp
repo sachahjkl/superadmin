@@ -63,12 +63,19 @@ inline const Person *shortcutDestination(const Snapshot &state,const string &id)
     const auto *p=state.find(id);
     return state.online && p && !p->archived && p->slot>=0 && !p->root.empty() ? p : nullptr;
 }
+
+enum class WalkPhase { Desk, Leave, Aisle, Pause, Back, Sit };
 struct Employee {
     std::array<V,BoneCount> sizes;
     Skeleton bones;
     RobotDamage damage;
     float stand = 0, flinch = 0, down = 0;
-    float turn = 0, walk = 0, look = 0, activity = 0, signal = 0, timer = 0;
+    float chairOffset = 0, gesture = 1;
+    std::array<Q,6> previousGesture{};
+    float turn = 0, walk = 0, look = 0, signal = 0, timer = 0;
+    WalkPhase route = WalkPhase::Desk;
+    float breakIn = -1, side = 0, pause = 0, greeting = 0, stride = 0;
+    bool greeted = false;
     V offset{}, goal{};
     float probe = 0, lookUp = 0;
     int64_t epoch = 0;

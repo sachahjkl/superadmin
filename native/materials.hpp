@@ -8,7 +8,7 @@ in vec3 vertexPosition;
 in vec2 vertexTexCoord2;
 uniform mat4 world;
 uniform mat4 viewProjection;
-uniform vec4 bones[22];
+uniform vec4 bones[26];
 
 vec3 turn(vec4 q,vec3 p) {
     return p+2.*cross(q.xyz,cross(q.xyz,p)+q.w*p);
@@ -63,6 +63,8 @@ void main() {
         // Interpolate weights, never bone indices. A sleeve can touch the chest in the rest pose.
         int indices=int(-edge.x)-2;
         int a=indices>>4, b=indices&15;
+        // Shoe impacts belong to the shin in the physics skeleton.
+        if (a>=11) a=b;
         skin[0]=vec4(0.);
         skin[1]=vec4(0.);
         skin[2]=vec4(0.);

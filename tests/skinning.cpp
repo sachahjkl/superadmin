@@ -60,6 +60,23 @@ void checkPose(const Staff &staff,const Skeleton &bones,bool facilities) {
     require(anchors>=8 && blended>=16,"missing transition between skull and collar");
 }
 
+void checkShoes(const Staff &staff,const Skeleton &bones) {
+    const auto upright=skinPose(bones,staff.rest);
+    const auto fallen=skinPose(bones,staff.rest,true);
+    for (int shoe:{LeftShoe,RightShoe}) {
+        const Bone shin=shoe==LeftShoe ? LShin : RShin;
+        const auto ankle=staff.rest[shoe];
+        const auto draw=pose(upright,shoe,shin,0);
+        const auto loose=pose(fallen,shoe,shin,0);
+        for (float z:{-.15f,.07f}) {
+            const auto sole=ankle+V{0,-.065f,z};
+            require(std::abs(draw.point(sole).y)<.0001f,"heel or toe lifts off the floor");
+            require(Vector3Distance(loose.point(sole),bones[shin].point(sole-staff.rest[shin]))<.0001f,
+                    "shoe detaches from fallen employee");
+        }
+    }
+}
+
 void checkJoint(const Staff &staff,const MeshData &mesh,int upper) {
     const int lower=upper+1;
     const auto &proximal=staff.body[upper].lofts, &distal=staff.body[lower].lofts;
@@ -99,11 +116,11 @@ void checkMesh(const Staff &staff) {
     require(vertices>3000 && mesh.edges.size()==2*vertices,"missing bone indices");
     require(mesh.colors.size()==4*vertices && mesh.uv.size()==2*vertices,"broken material attributes");
     require(skin.geometry.marks.size()==staff.body[Chest].marks.size(),"missing chest lettering");
-    std::array<int,BoneCount> counts{};
+    std::array<int,SkinCount> counts{};
     for (size_t i=0;i<vertices;++i) {
         const int code=int(-mesh.edges[2*i])-2;
         const float w=mesh.edges[2*i+1];
-        require(code>=0 && (code>>4)<BoneCount && (code&15)<BoneCount,"palette index out of bounds");
+        require(code>=0 && (code>>4)<SkinCount && (code&15)<BoneCount,"palette index out of bounds");
         require(w>=0 && w<=1,"invalid GPU weight");
         if (w>0 && w<1) ++counts[code>>4];
     }
@@ -121,6 +138,8 @@ int main() {
     Person person;
     person.id="ses_sleeve1";
     auto employee=makeStaff(person);
+    for (int i=32;i<=100;++i)
+        checkShoes(employee,animate(person,{{3,0,-2},ry(.78f)},i*.01f,i*.01f,0,0));
     auto goblin=makeGrumbo();
     checkMesh(goblin);
     for (int i=0;i<16;++i) {

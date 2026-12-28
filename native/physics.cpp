@@ -654,6 +654,13 @@ void Physics::moveObject(int index, Pose pose) {
     impl->wakeNeighbours(prop.id);
 }
 
+bool Physics::slideChair(int chair, int employee, Pose pose) {
+    if (!canRestoreChair(chair,employee,pose)) return false;
+    impl->impacts.seats[employee].home = pose.pos;
+    moveObject(chair,pose);
+    return true;
+}
+
 bool Physics::canRestoreChair(int chair, int employee, Pose home) const {
     const auto &seats = impl->impacts.seats;
     if (!valid(home) || !present(chair) || !inRange(employee, seats.size()) ||
@@ -732,17 +739,17 @@ Hit Physics::pick(Ray ray, float reach) const {
             result.mFraction * reach};
 }
 
-bool Physics::passage(int walker, V from, V to, float height, float radius) const {
+bool Physics::passage(int walker, V from, V to, float height, float radius, int chair) const {
     if (!finite(from) || !finite(to) || !std::isfinite(height) || !std::isfinite(radius)
         || radius <= 0 || height <= 2 * radius) return false;
     struct Others final : J::BodyFilter {
-        int walker;
-        explicit Others(int index): walker(index) {}
+        int walker, chair;
+        Others(int index, int seat): walker(index), chair(seat) {}
         bool ShouldCollideLocked(const J::Body &body) const override {
             const auto tag=body.GetUserData();
-            return !tag || isObject(tag) || tagIndex(tag)!=walker;
+            return !tag || tagIndex(tag)!=(isObject(tag) ? chair : walker);
         }
-    } others(walker);
+    } others(walker,chair);
     const auto &query=impl->world.GetNarrowPhaseQuery();
     const J::CapsuleShape shape(height*.5f-radius,radius);
     const auto centre=jv(from+up*(height*.5f+.02f));

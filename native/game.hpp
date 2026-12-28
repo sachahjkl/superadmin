@@ -62,7 +62,8 @@ enum class Moment {
     Rest, Welcome, Watch, Aim, Recoil, Jab, Overhand, Slap, Raise, Sip, Lower, Spill,
     Profile, Turn, Carry, Laugh, Bending, Reach, Touch, Chair, Chase, CommandPage,
     Stamp, Damage, Repair, Shock, HipFire, OutsideFire, Spall, LcdOff, LcdColour, LcdMotion, LcdSettings, LcdTouch,
-    TeleportFirst, TeleportThird, Cabin, Ride, ExpressClosed, ExpressOpening, ExpressOpen
+    TeleportFirst, TeleportThird, Cabin, Ride, ExpressClosed, ExpressOpening, ExpressOpen,
+    Lean, PushOff, Present
 };
 struct Shot {
     string name;

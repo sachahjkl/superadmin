@@ -91,7 +91,7 @@ float extent(const MeshData &mesh, const Pose &pose, V direction) {
 }
 
 struct StaffMesh {
-    std::array<MeshData,BoneCount> bones;
+    std::array<MeshData,SkinCount> bones;
     int total = 0;
 };
 
@@ -302,6 +302,10 @@ StaffMesh checkModel(const Staff &staff) {
         model.total += geometry.opaque.triangles()+geometry.glass.triangles();
         model.bones[bone] = std::move(geometry.opaque);
     }
+    for (int shoe : {LeftShoe,RightShoe}) {
+        model.bones[shoe] = tessellate(staff.body[shoe]).opaque;
+        model.total += model.bones[shoe].triangles();
+    }
     require(model.total <= 26000,"staff triangle budget exceeded");
     const auto &head = model.bones[Head];
     const float headWidth = extent(head,{},V{1,0,0})+extent(head,{},V{-1,0,0});
@@ -335,15 +339,18 @@ void checkPose(const Staff &staff, const Skeleton &pose) {
     checkJoint(staff,pose,RThigh,RShin);
 }
 
-void checkFeet(const StaffMesh &mesh, const Skeleton &pose) {
-    const V down{0,-1,0};
-    const float foot = -std::max(extent(mesh.bones[LShin],pose[LShin],down),
-                                 extent(mesh.bones[RShin],pose[RShin],down));
-    require(foot >= -.008f && foot < .021f,"feet do not meet the floor in the planted pose");
+void checkFeet(const Staff &staff, const StaffMesh &mesh, const Skeleton &pose) {
+    for (Bone shin : {LShin,RShin}) {
+        const Pose shoe{pose[shin].point({0,-staff.sizes[shin].y*.5f,0}),pose[Hips].rot};
+        const float foot = -extent(mesh.bones[shin==LShin ? LeftShoe : RightShoe],shoe,{0,-1,0});
+        require(foot >= -.001f && foot < .032f,"foot is outside its step height");
+    }
 }
 
 void checkContinuity(const Skeleton &before, const Skeleton &after, Duty duty, int frame) {
     for (int bone = 0; bone < BoneCount; ++bone) {
+        if (!near(before[bone].pos,after[bone].pos,.013f))
+            std::cerr << status(duty) << " " << frame << " bone " << bone << " " << Vector3Distance(before[bone].pos,after[bone].pos) << '\n';
         require(near(before[bone].pos,after[bone].pos,.013f),"position changes abruptly");
         if (!near(before[bone].rot,after[bone].rot,.18f)) {
             std::cerr << "Duty " << status(duty) << ", frame " << frame << ", bone " << bone << '\n';
@@ -413,6 +420,40 @@ void checkProps() {
     require(!staffPropPose({},Duty::Standby),"an invalid skeleton carries a report");
 }
 
+void checkSeatTransfer(Person person, const Staff &staff, const StaffMesh &mesh) {
+    person.duty = Duty::Permission;
+    auto last = animate(person,{},0,0,0,0);
+    for (int frame=1; frame<=300; ++frame) {
+        const float phase = float(std::min(frame,300-frame))/150;
+        const auto pose = animate(person,{},frame/120.,phase,0,0);
+        checkPose(staff,pose);
+        checkCarry(staff,pose,person.duty);
+        for (int i=0; i<BoneCount; ++i) {
+            require(Vector3Distance(last[i].pos,pose[i].pos)<.022f,"joint jumps during seat transfer");
+            require(std::abs(Vector4DotProduct(last[i].rot,pose[i].rot))>.995f,"joint turns abruptly during seat transfer");
+        }
+        const float lift = pose[Hips].pos.y-last[Hips].pos.y;
+        require(frame<=150 ? lift>=0 : lift<=0,"hips rock during seat transfer");
+        if (phase<=.32f) require(pose[Hips].pos.y<.576f,"hips lift before both feet plant");
+        if (phase>=.32f) {
+            for (Bone shin : {LShin,RShin}) {
+                const V ankle = pose[shin].point({0,-staff.sizes[shin].y*.5f,0});
+                require(std::abs(ankle.z+.235f)<.001f && std::abs(ankle.y-.065f)<.001f,"foot slides or hangs during lift");
+            }
+            if (frame%10==0) checkFeet(staff,mesh,pose);
+        }
+        if (frame==60) {
+            require(pose[Head].pos.z<-.21f && pose[Hips].pos.z<-.09f,"weight stays behind the feet");
+            require(chairTravel(phase)>0,"chair does not clear the legs");
+        }
+        if (frame==150) {
+            const auto paper = staffPropPose(pose,person.duty);
+            require(paper && paper->pose.pos.y>pose[Chest].pos.y,"request stays below chest height");
+        }
+        last = pose;
+    }
+}
+
 void checkActions(Person person, const Staff &staff) {
     person.duty = Duty::Working;
     const auto working = animate(person,{},.7,0,0,0);
@@ -421,6 +462,17 @@ void checkActions(Person person, const Staff &staff) {
         require(std::abs(tip.x) < .218f && tip.y > .74f && tip.y < .84f && tip.z > -.54f && tip.z < -.408f,
                 "typing hand misses the keyboard");
     }
+    bool leftDown = false, rightDown = false;
+    for (int frame=0; frame<160; ++frame) {
+        const auto typing = animate(person,{},frame*.025,0,0,0);
+        const V left = fingertip(staff,typing,LForearm);
+        const V right = fingertip(staff,typing,RForearm);
+        for (V tip : {left,right})
+            require(std::abs(tip.x)<.149f && std::abs(tip.z+.47f)<.056f,"typing outside key rows");
+        leftDown |= left.y < .773f && right.y > left.y+.018f;
+        rightDown |= right.y < .773f && left.y > right.y+.018f;
+    }
+    require(leftDown && rightDown,"hands do not alternate key presses");
     person.duty = Duty::Retrying;
     const auto retry = animate(person,{},.7,0,0,0);
     const V mouse = fingertip(staff,retry,RForearm);
@@ -461,6 +513,7 @@ int main() {
         peakTriangles = std::max(peakTriangles,mesh.total);
         profileIrises += visibleIrises(model.body[Head],mesh.bones[Head]);
         checkActions(person,model);
+        checkSeatTransfer(person,model,mesh);
 
         Person renamed = person;
         renamed.name = "New name";
@@ -493,8 +546,8 @@ int main() {
         require(std::abs(seated[Hips].pos.y-model.sizes[Hips].y*.5f-.49f) < .010f,"misses chair height");
         const float top = extent(mesh.bones[Head],standing[Head],up);
         require(top > 1.43f && top < 1.90f,"standing height is outside the adult scale");
-        checkFeet(mesh,seated);
-        checkFeet(mesh,standing);
+        checkFeet(model,mesh,seated);
+        checkFeet(model,mesh,standing);
 
         for (Duty duty : {Duty::Standby,Duty::Working,Duty::Testing,Duty::Permission,Duty::Question,
                           Duty::Retrying,Duty::Failed,Duty::Interrupted}) {
@@ -509,7 +562,7 @@ int main() {
                 const auto b = animate(person,{},time+.002,std::min(1.0f,stand+.002f),look-.003f,flinch+.002f);
                 checkPose(model,a);
                 if (frame % 5 == 0) {
-                    checkFeet(mesh,a);
+                    checkFeet(model,mesh,a);
                     if (duty == Duty::Question) checkHandSignal(model,a);
                     if (duty == Duty::Permission || duty == Duty::Standby) checkCarry(model,a,duty);
                 }

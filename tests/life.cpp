@@ -366,6 +366,114 @@ void officeChair() {
     const Pose restored = floor.physics.object(station.chair);
     assert(Vector3Distance(restored.pos,home.pos) < .001f);
     assert(QuaternionEquals(restored.rot,home.rot));
+    auto &worker = fixture.employee();
+    fixture.eye = station.seat.at({0,1.62f,5});
+    worker.breakIn = 0;
+    for (int tick=0; tick<600 && worker.offset.z<1.25f; ++tick) fixture.simulate(1);
+    assert(worker.offset.z>1.2f && worker.chairOffset>.32f);
+    const auto saved = floor.save();
+    assert(saved.changes.size()==1 && Vector3Distance(saved.changes.front().pose.pos,home.pos)<.001f);
+    fixture.simulate(1200);
+    assert(worker.stand==0 && worker.chairOffset==0 && worker.chairHome);
+    assert(Vector3Distance(floor.physics.object(station.chair).pos,home.pos)<.025f);
+    fixture.duty(Duty::Permission,true);
+    fixture.simulate(160);
+    assert(worker.chairOffset>.32f);
+    const auto away = home.at({1.5f,0,0});
+    floor.physics.moveObject(station.chair,away);
+    fixture.duty(Duty::Working,true);
+    fixture.simulate(60);
+    assert(!worker.chairHome && worker.chairOffset==0 && worker.stand==1);
+    assert(Vector3Distance(floor.physics.object(station.chair).pos,away.pos)<.025f);
+    floor.physics.moveObject(station.chair,home);
+    fixture.simulate(200);
+    assert(worker.chairHome && worker.stand==0);
+}
+
+void reverseSeatTransfer() {
+    Fixture fixture;
+    fixture.duty(Duty::Working,true);
+    fixture.advance();
+    auto &employee = fixture.employee();
+    auto advance = [&](Duty duty, int ticks) {
+        fixture.duty(duty,true);
+        for (int tick=0; tick<ticks; ++tick) {
+            const auto prior = employee.bones;
+            fixture.advance();
+            for (int bone=0; bone<BoneCount; ++bone) {
+                assert(Vector3Distance(prior[bone].pos,employee.bones[bone].pos)<.046f);
+                assert(std::abs(Vector4DotProduct(prior[bone].rot,employee.bones[bone].rot))>.98f);
+            }
+        }
+    };
+    advance(Duty::Permission,74);
+    const float halfway = employee.stand;
+    assert(halfway>.5f && halfway<.7f);
+    advance(Duty::Working,18);
+    assert(employee.stand<halfway);
+    advance(Duty::Permission,23);
+    assert(employee.stand>halfway);
+    advance(Duty::Working,125);
+    assert(employee.stand==0 && employee.gesture==1);
+}
+
+void aisleConversation(bool training) {
+    Fixture fixture;
+    fixture.state.training = training;
+    fixture.eye.pos.z = 5;
+    if (!training) fixture.duty(Duty::Working,true);
+    auto &employee = fixture.employee();
+    auto &floor = fixture.floor;
+    for (int tick=0; tick<3600 && employee.offset.z<1.3f; ++tick) fixture.advance();
+    assert(employee.route == WalkPhase::Aisle && employee.stride > .9f);
+    const V chest = employee.bones[Chest].pos;
+    fixture.eye.pos = chest+V{0,.23f,1.25f};
+    const Hit hit = floor.physics.pick({fixture.eye.pos,Vector3Normalize(chest-fixture.eye.pos)},2);
+    assert(hit.kind == HitKind::Person && hit.index == 0);
+    assert(fixture.state.find(floor.level.stations[hit.index].id) == &fixture.person());
+    fixture.simulate(45);
+    assert(employee.greeted && employee.greeting > 0 && employee.stride == 0);
+    const V stopped = employee.offset;
+    fixture.simulate(90);
+    assert(Vector3Distance(employee.offset,stopped) < .001f);
+    assert(rotate(employee.bones[Head].rot,front).z > .75f);
+    fixture.eye.pos = {0,1.62f,5};
+    fixture.simulate(1200);
+    assert(employee.route == WalkPhase::Desk && employee.stand == 0);
+    assert(Vector3LengthSqr(employee.offset) == 0 && employee.chairHome);
+}
+
+void blockedWalk() {
+    Fixture fixture(true);
+    fixture.employee().breakIn = 0;
+    fixture.simulate(360);
+    assert(fixture.employee().route == WalkPhase::Desk && fixture.employee().stand == 0);
+
+    Fixture wall(false,true);
+    wall.employee().breakIn = 0;
+    wall.eye.pos.z = 5;
+    float reach = 0;
+    for (int tick=0; tick<960; ++tick) {
+        wall.advance();
+        reach = std::max(reach,std::abs(wall.employee().offset.x));
+        assert(wall.employee().offset.z < .7f);
+    }
+    assert(reach > .7f && wall.employee().stand == 0);
+}
+
+void aisleRecovery() {
+    Fixture fixture;
+    auto &employee = fixture.employee();
+    fixture.eye.pos.z = 5;
+    employee.breakIn = 0;
+    for (int tick=0; tick<600 && employee.offset.z<1.25f; ++tick) fixture.advance();
+    assert(employee.offset.z > 1.2f);
+    fixture.floor.physics.topple(0,Chest,{0,0,4});
+    fixture.advance();
+    assert(recoverEmployee(fixture.floor,0,fixture.eye.pos,-1));
+    assert(employee.route == WalkPhase::Back);
+    fixture.simulate(900);
+    assert(employee.route == WalkPhase::Desk && employee.stand == 0);
 }
 
 void sleepingGroups() {
@@ -390,7 +498,7 @@ void sleepingGroups() {
     fixture.eye.pos.z = 24;
     fixture.simulate(5);
     floor.physics.moveObject(fixture.chair,{{1.1f,.532f,.036f}});
-    fixture.simulate(160);
+    fixture.simulate(190);
     assert(!fixture.employee().chairHome && fixture.employee().stand == 1);
     assert(fixture.employee().resting);
     floor.physics.topple(0,Chest,{0,0,9});
@@ -440,6 +548,11 @@ int main() {
     fallsAndRecovery();
     fieldRepairs();
     officeChair();
+    reverseSeatTransfer();
+    aisleConversation(true);
+    aisleConversation(false);
+    blockedWalk();
+    aisleRecovery();
     deskBounds();
     sleepingGroups();
     distantAndAbsent();

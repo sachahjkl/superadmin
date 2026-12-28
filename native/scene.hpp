@@ -278,9 +278,10 @@ V toolTip(Tool tool);
 
 enum Bone { Hips, Chest, Head, LArm, LForearm, RArm, RForearm, LThigh, LShin, RThigh, RShin, BoneCount };
 using Skeleton = std::array<Pose,BoneCount>;
-using RestPose = std::array<V,BoneCount>;
+enum SkinJoint { LeftShoe = BoneCount, RightShoe, SkinCount };
+using RestPose = std::array<V,SkinCount>;
 struct Staff {
-    std::array<Parts,BoneCount> body;
+    std::array<Parts,SkinCount> body;
     std::array<V,BoneCount> sizes;
     RestPose rest{};
     void bind(V waist, V head, V rightShoulder, V rightHip) {
@@ -296,11 +297,14 @@ struct Staff {
             rest[leg]=hip-up*(sizes[leg].y*.5f);
             for (Bone bone:{arm,leg})
                 rest[bone+1]=rest[bone]-up*((sizes[bone].y+sizes[bone+1].y)*.5f);
+            rest[right ? RightShoe : LeftShoe]=rest[leg+1]-up*(sizes[leg+1].y*.5f);
         }
     }
 };
 Staff makeStaff(const Person &p);
-Skeleton animate(const Person &p, Pose seat, double time, float stand, float look, float flinch);
+float chairTravel(float stand);
+Skeleton animate(const Person &p, Pose seat, double time, float stand, float look, float flinch,
+                 float walk = 0, float motion = 0);
 
 struct MeshData {
     vector<float> vertices, normals, uv, edges;

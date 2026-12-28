@@ -39,10 +39,11 @@ public:
     void moveObject(int index, Pose pose);
     bool occupied(V centre,V halfExtent) const;
     bool canRestoreChair(int chair, int employee, Pose home) const;
+    bool slideChair(int chair, int employee, Pose pose);
     void step(float dt);
     vector<Contact> contacts();
     Hit pick(Ray ray, float reach) const;
-    bool passage(int walker, V from, V to, float height, float radius) const;
+    bool passage(int walker, V from, V to, float height, float radius, int chair = -1) const;
     std::optional<V> standing(V feet, float height, float radius) const;
     V move(V feet, V displacement, float height, float radius, bool &grounded) const;
     void staff(int index, const Skeleton &pose, const std::array<V,BoneCount> &sizes);

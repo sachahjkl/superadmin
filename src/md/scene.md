@@ -90,6 +90,19 @@ An employee who asks a question must keep the raised hand clear of their face. E
 permission carry the request on a board. They can look at the player without walking through a desk.
 Give an idle employee something to read. A prop in an animation belongs to the gesture and cannot submit work.
 
+Keep the keyboard fixed. Alternate key presses with glances at the screen. Stagger short walks by session ID.
+Use two legs so the employee clears the chair before turning into the aisle. Check each leg against the
+player and the physics world. Retrace the route when a request arrives or the way ahead closes.
+Keep the walk inside the station's visibility bounds. Drive the stride from distance so a greeting stops the feet.
+Resolve a conversation from the body under the pointer. Keep the greeting in a local notice, outside the transcript.
+
+Use one reversible movement for getting up and sitting down. Set the feet before lifting the hips.
+Transfer weight over the feet, clear the cushion and then straighten. Keep the sole contact fixed during the lift.
+The chair rolls back only while it belongs to the employee and its path is clear. Never pull a displaced chair
+out of the player's hands. Let the arms settle into a new duty before showing its paper.
+Give the shoes their own render transforms so bent knees do not tip the heels off the floor.
+Keep the shin as the physics body for the shoe. After a fall, let the shoe follow that body.
+
 ## Staff notices
 
 Draw original illustrated notices in the style of a French workshop safety poster. A player must

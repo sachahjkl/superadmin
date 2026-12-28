@@ -4,9 +4,9 @@ namespace office {
 namespace {
 
 constexpr Bone parent[]{
-    Hips,Hips,Chest, Chest,LArm,Chest,RArm, Hips,LThigh,Hips,RThigh
+    Hips,Hips,Chest, Chest,LArm,Chest,RArm, Hips,LThigh,Hips,RThigh, LShin,RShin
 };
-static_assert(std::size(parent)==BoneCount && BoneCount<=16);
+static_assert(std::size(parent)==SkinCount && SkinCount<=16);
 
 float smooth(float t) {
     t=std::clamp(t,0.f,1.f);
@@ -16,10 +16,10 @@ float smooth(float t) {
 void merge(MeshData &out,MeshData &in,const Staff &staff,int bone) {
     // Edge coordinates in [-1,1] belong to unskinned geometry. Tools keep both coordinates.
     const V origin=staff.rest[bone];
-    const bool limb=bone>=LArm;
+    const bool limb=bone>=LArm && bone<BoneCount;
     const bool distal=limb && (bone-LArm)%2;
     const int lower=distal ? bone : bone+1;
-    const float half=staff.sizes[bone].y*.5f;
+    const float half=limb ? staff.sizes[bone].y*.5f : 0;
     const float spread=limb ? std::min(staff.sizes[lower].y*.42f,staff.sizes[lower].x*.97f) : 0;
     for (size_t i=0;i<in.vertices.size()/3;++i) {
         const float y=in.vertices[3*i+1];
@@ -60,7 +60,7 @@ SkinMesh bindSkin(const Staff &staff) {
     auto &mesh=skin.geometry;
     // Badges and embroidered name tags use chest coordinates even when the head turns.
     mesh.marks=staff.body[Chest].marks;
-    for (int b=0;b<BoneCount;++b) {
+    for (int b=0;b<SkinCount;++b) {
         auto parts=tessellate(staff.body[b]);
         merge(mesh.opaque,parts.opaque,staff,b);
         merge(mesh.glass,parts.glass,staff,b);
@@ -68,11 +68,14 @@ SkinMesh bindSkin(const Staff &staff) {
     return skin;
 }
 
-Palette skinPose(const Skeleton &bones,const RestPose &rest) {
+Palette skinPose(const Skeleton &bones,const RestPose &rest,bool fallen) {
     Palette result;
-    for (int b=0;b<BoneCount;++b) {
-        const auto q=QuaternionNormalize(bones[b].rot);
-        const V t=(bones[b].pos-rotate(q,rest[b]))*.5f;
+    for (int b=0;b<SkinCount;++b) {
+        const auto &shin=bones[parent[b]];
+        const Pose joint=b<BoneCount ? bones[b] :
+            Pose{shin.point(rest[b]-rest[parent[b]]),fallen ? shin.rot : bones[Hips].rot};
+        const auto q=QuaternionNormalize(joint.rot);
+        const V t=(joint.pos-rotate(q,rest[b]))*.5f;
         result[2*b]=q;
         result[2*b+1]=compose({t.x,t.y,t.z,0},q);
     }

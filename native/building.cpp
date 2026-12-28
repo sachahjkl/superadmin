@@ -93,6 +93,13 @@ SavedFloor Floor::save() const {
         if (removed && (!s.prop.empty() || !s.target.empty())) continue;
         if (e.use==Use::Lift || e.key.empty() || (!removed && !s.changed && !s.switched && s.prop.empty() && s.target.empty())) continue;
         Pose p=(removed || e.use==Use::Door || e.use==Use::Clock) ? s.home : physics.object(int(i));
+        if (!removed && e.use==Use::Seat && !e.person.empty()) {
+            const auto owner=stationIndex.find(e.person);
+            if (owner!=stationIndex.end() && owner->second<staff.size()) {
+                const float travel=staff[owner->second].chairOffset;
+                if (travel>0 && Vector3DistanceSqr(p.pos,s.home.point({0,0,travel}))<.0009f) p=s.home;
+            }
+        }
         out.changes.push_back({e.key,s.prop,s.target,p,removed,e.use!=Use::Shortcut && s.switched});
     }
     return out;
@@ -249,7 +256,7 @@ std::unique_ptr<Prepared> prepareLevel(const Job &job, Store &store, uint64_t si
     }
     for (size_t i=0;i<level.stations.size();++i) {
         const auto &station=level.stations[i];
-        // A walk spans at most 1.08 m. Allow another 1.92 m for hip height and sway.
+        // Include the aisle turn (2.3 m from the seat), hip height and sway.
         index.staff.add(station.seat.pos,3.f,int(i));
         const auto *person=job.state->find(station.id);
         if (!person) throw std::runtime_error("The floor assigned an unknown employee.");
@@ -258,7 +265,7 @@ std::unique_ptr<Prepared> prepareLevel(const Job &job, Store &store, uint64_t si
         auto &employee=floor.staff.emplace_back();
         employee.sizes=model.sizes;
         employee.last=person->duty;
-        employee.stand=person->requests.empty()?0.f:1.f;
+        employee.stand=person->duty==Duty::Permission ? 1.f : 0.f;
         employee.bones=animate(*person,station.seat,0,employee.stand,0,0);
         floor.physics.staff(int(i),employee.bones,employee.sizes);
     }

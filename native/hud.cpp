@@ -426,6 +426,7 @@ void Game::hud() {
         else if (person && tool==Tool::Grab) prompt="Hold LMB   Pick up     RMB   Push";
         else if (person && tool==Tool::Pistol && p->running)
             prompt=lock ? "LMB   Interrupt execution" : "Hold RMB   Aim to interrupt";
+        else if (person && context.use) prompt="E   Talk to "+p->name+"     T   Inspect";
         else prompt=string(status(p->duty))+"     T   Inspect";
     } else if (hit.kind==HitKind::Object && hit.distance<3.45f) {
         auto &e=floor->level.objects[hit.index];

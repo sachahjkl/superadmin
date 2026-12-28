@@ -36,6 +36,7 @@ vector<Shot> tour(const Level &level,bool panorama) {
     Pose close=gaze(employee->seat,{.51f,1.38f,-.21f},{0,1.02f,-.88f});
     Pose computer=gaze(employee->seat,{.099f,1.137f,-.626f},{.012f,1.09f,-.986f});
     Pose person=gaze(station->seat,{1.44f,1.49f,-1.035f},{.01f,1.25f,-.17f});
+    Pose transfer=gaze(station->seat,{1.43f,.92f,.24f},{0,.83f,-.11f});
     const Pose wall=lookAt({0,1.39f,37},{0,3.06f,26.61f});
     const Pose damage=gaze(employee->seat,{.72f,1.29f,.48f},{0,.97f,-.06f});
     const Pose ink=gaze(room,{-5.12f,1.62f,-6.12f},{-5.97f,1.59f,-6.12f});
@@ -90,6 +91,10 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"41-reach",{},46,Tool::Hands,false,false,Page::Closed,{},Moment::Reach},
         {"42-sleeve",gaze(station->seat,{.87f,1.08f,-.21f},{.16f,1.07f,-.15f}),49,Tool::Hands,false},
         {"43-seated",gaze(employee->seat,{.594f,.399f,-.21f},{.08f,.524f,-.27f}),65,Tool::Hands,false},
+        {"staff-typing",gaze(employee->seat,{.356f,1.083f,-.22f},{0,.786f,-.46f}),48,Tool::Hands,false},
+        {"staff-lean",transfer,68,Tool::Hands,false,false,Page::Closed,station->id,Moment::Lean},
+        {"staff-push",transfer,68,Tool::Hands,false,false,Page::Closed,station->id,Moment::PushOff},
+        {"staff-present",transfer,68,Tool::Hands,false,false,Page::Closed,station->id,Moment::Present},
         {"44-executive",lookAt({-6.3f,2.1f,42.85f},{.65f,2.26f,32.2f}),61,Tool::Hands,false},
         {"45-throne",lookAt({2.07f,1.59f,32.03f},{-.22f,1.47f,36.98f}),51,Tool::Hands,false},
         {"46-command",wall,60,Tool::Hands,false},
@@ -276,7 +281,19 @@ void Game::capture() {
         settings.vibration={s.moment==Moment::LcdMotion,100};
     }
     if (s.moment==Moment::Welcome) welcome();
-    else renderer->draw(frame,settings,*floor,*state,effects);
+    else if (s.moment>=Moment::Lean && s.moment<=Moment::Present) {
+        const auto index=floor->stationIndex.at(s.id);
+        const auto &station=floor->level.stations[index];
+        auto &pose=floor->staff[index].bones;
+        const auto original=pose;
+        const auto chair=floor->physics.object(station.chair);
+        const float phase=s.moment==Moment::Lean ? .33f : s.moment==Moment::PushOff ? .59f : 1.f;
+        pose=animate(*state->find(s.id),station.seat,frame.time,phase,0,0);
+        floor->physics.moveObject(station.chair,chair.at({0,0,chairTravel(phase)}));
+        renderer->draw(frame,settings,*floor,*state,effects);
+        floor->physics.moveObject(station.chair,chair);
+        pose=original;
+    } else renderer->draw(frame,settings,*floor,*state,effects);
     if (s.moment==Moment::Cabin || s.moment==Moment::Ride) {
         car={};
         slideLift();
@@ -370,6 +387,34 @@ void Game::scenario() {
             expect(targetingGrumbo() && !target() && !current(),"Grumbo selected a session");
             use();
             expect(g.pranks==1 && menu.page()==Page::Closed,"Grumbo did not answer back");
+            const int walker=int(floor->stationIndex.at("ses_training14"));
+            const auto &desk=level.stations[walker];
+            const auto *person=state->find(desk.id);
+            auto &worker=floor->staff[walker];
+            const auto seatedWorker=worker;
+            worker.route=WalkPhase::Aisle;
+            worker.offset={.79f,0,1.42f};
+            worker.bones=animate(*person,desk.seat.at(worker.offset,ry(PI)),time,1,0,0,.24f,1);
+            floor->physics.staff(walker,worker.bones,worker.sizes);
+            player.warp(lookAt(desk.seat.point({.79f,1.58f,2.52f}),worker.bones[Chest].pos));
+            look();
+            const auto walkerTarget=touchTarget();
+            expect(target()==person && walkerTarget.person==walker && walkerTarget.use &&
+                   walkerTarget.session==person->id,"lost the walking employee");
+            fingers.actionTarget=walkerTarget;
+            fingers.prompt=PromptAction::Inspect;
+            ++fingers.actionTarget.run;
+            touchAction();
+            expect(menu.page()==Page::Closed && worker.greeting==0,"accepted a stale greeting");
+            fingers.actionTarget=walkerTarget;
+            touchAction();
+            fingers={};
+            expect(menu.page()==Page::Inspect && worker.greeting>0,"walking employee did not greet the player");
+            menu.close();
+            worker=seatedWorker;
+            floor->physics.staff(walker,worker.bones,worker.sizes);
+            player.warp(lookAt(g.feet+V{-.55f,1.37f,1.26f},floor->staff[g.index].bones[Chest].pos));
+            look();
             loadedNote="Keep this note.";
             expect(floor->safety->days(builder.unixSeconds())==127,"missing training safety record");
             strike();

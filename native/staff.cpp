@@ -1019,7 +1019,6 @@ void legs(Parts &upper, Parts &lower, const Build &b, const Wardrobe &w, float s
          .0019f,tint(w.pants,.78f),cloth);
     lower.loft({},{{ankle-.007f,.033f,.038f},{ankle+.010f,.0335f,.039f},{ankle+.034f,.035f,.04f}},
                rgb(0x323138),Finish::Cloth,16,.82f);
-    shoe(lower,w,ankle,side);
 }
 
 Q rotationFromAxes(V x, V y, V z) {
@@ -1061,11 +1060,9 @@ Joints bend(V start, V goal, V pole, float upper, float lower) {
     return {start+axis*along+bendAxis*arc,start+axis*distance};
 }
 
-float plantedAnkle(Q shin) {
-    const V centre = rotate(shin,{0,-floorToAnkle+soleSize.y*.5f,soleCentreZ});
-    const V worldUp = rotate(QuaternionInvert(shin),up);
-    return (std::abs(worldUp.x)*soleSize.x+std::abs(worldUp.y)*soleSize.y+
-            std::abs(worldUp.z)*soleSize.z)*.5f-centre.y;
+float ease(float start, float end, float phase) {
+    const float t = std::clamp((phase-start)/(end-start),0.f,1.f);
+    return t*t*(3-2*t);
 }
 
 struct Action {
@@ -1075,10 +1072,16 @@ struct Action {
 
 Action work(Duty duty, float t, float phase) {
     switch (duty) {
-        case Duty::Working:
-            return {{-.111f+.012f*std::sin(t*3.1f+phase),.778f+.007f*std::sin(t*13.9f),-.398f+.012f*std::sin(t*5.7f)},
-                    {.092f+.018f*std::sin(t*2.7f+phase),.779f+.006f*std::sin(t*17.4f+phase),-.398f+.015f*std::sin(t*4.3f)},
-                    .091f,-.095f+.052f*std::sin(t*1.7f+phase),.042f*std::sin(t*1.1f+phase)};
+        case Duty::Working: {
+            const float read = std::clamp(4*std::sin(t*.91f+phase)-2.9f,0.f,1.f);
+            const float beat = std::sin(t*16.f+phase);
+            const float row = .017f*std::sin(t*3.6f+phase);
+            const float lift = .029f*(1-read);
+            return {{-.067f+.022f*std::sin(t*3.1f+phase),.755f+lift*std::max(0.f,beat),-.469f+row},
+                    {.065f+.022f*std::sin(t*2.7f+phase),.755f+lift*std::max(0.f,-beat),-.47f-row},
+                    .114f-.108f*read,-.175f+.225f*read+.06f*std::sin(t*1.7f+phase),
+                    .082f*std::sin(t*1.1f+phase)-.32f*read};
+        }
         case Duty::Retrying:
             return {{-.117f,.779f+.006f*std::sin(t*8.6f),-.395f},
                     {.306f+.016f*std::sin(t*3.4f),.789f+.005f*std::sin(t*8.8f+phase),-.426f+.017f*std::sin(t*2.1f)},
@@ -1183,26 +1186,35 @@ Staff makeStaff(const Person &p) {
     arms(staff.body[RArm],staff.body[RForearm],b,w,1);
     legs(staff.body[LThigh],staff.body[LShin],b,w,-1);
     legs(staff.body[RThigh],staff.body[RShin],b,w,1);
+    shoe(staff.body[LeftShoe],w,0,-1);
+    shoe(staff.body[RightShoe],w,0,1);
     return staff;
 }
 
-Skeleton animate(const Person &p, Pose seat, double time, float stand, float look, float flinch) {
+float chairTravel(float stand) {
+    return .35f*ease(.15f,.72f,stand);
+}
+
+Skeleton animate(const Person &p, Pose seat, double time, float stand, float look, float flinch,
+                 float walk, float motion) {
     const Build b(p);
     const float t = float(time);
     const float phase = range(b.seed,29,0,2*PI);
     const float rise = std::clamp(stand,0.0f,1.0f);
     const float recoil = std::clamp(flinch,0.0f,1.0f);
     const float yaw = std::clamp(look,-1.23f,1.23f);
-    const float transition = 4*rise*(1-rise);
+    const float transfer = ease(.09f,.43f,rise);
+    const float push = ease(.32f,.94f,rise);
+    const float upright = ease(.48f,1,rise);
+    const float transition = transfer*(1-upright);
+    const float release = ease(0,.35f,rise);
     const bool question = p.duty == Duty::Question;
     const bool request = p.duty == Duty::Permission;
     const bool reading = p.duty == Duty::Standby;
     const bool carry = request || reading;
-    const bool active = p.duty == Duty::Working || p.duty == Duty::Retrying ||
-                        (p.running && p.duty != Duty::Testing);
-    const float stride = (active && !request && !question ? .109f : .031f)*rise*rise;
-    const float gait = t*(active ? 5.2f : 2.4f)+phase;
-    const float step = std::sin(gait);
+    const float stride = .174f*motion*rise*rise;
+    const float gait = walk*PI/.41f;
+    const float step = std::sin(gait)*motion;
     const float breath = std::sin(t*2.1f+phase);
     const float thigh = b.thigh().y;
     const float shin = b.shin().y;
@@ -1210,17 +1222,17 @@ Skeleton animate(const Person &p, Pose seat, double time, float stand, float loo
     const Action action = work(p.duty,t,phase);
     Skeleton pose;
 
-    pose[Hips] = {{-.014f*step*rise, Lerp(.490f+pelvisHalfHeight+.005f,riseHeight,rise)
-                                  + .007f*breath*rise,
-                   -.100f*rise-.064f*transition+.027f*recoil},ry(.043f*step*rise)};
-    const float lean = Lerp(action.spine,action.spine*.49f,rise)+.227f*transition-.18f*recoil;
+    pose[Hips] = {{-.014f*step, Lerp(.490f+pelvisHalfHeight+.005f,riseHeight,push)
+                                  + .006f*step*step,
+                   -.106f*transfer-.062f*push+.027f*recoil},ry(.043f*step)};
+    const float lean = Lerp(action.spine,.018f,transfer)+.385f*transition-.18f*recoil;
     const float turn = yaw*.17f+action.headYaw*.24f+.069f*step*rise;
     const Q chestRotation = compose(ry(turn),compose(rx(-lean+.010f*breath),rz(-.024f*step*rise+.080f*recoil)));
     const float height = b.chest().y;
     const V waist = pose[Hips].point({0,.075f,.001f});
     pose[Chest] = {waist+rotate(chestRotation,{0,height*.468f,0}),chestRotation};
     const Pose neck = pose[Chest].at({0,height*.641f,.002f});
-    const float pitch = Lerp(action.headPitch,action.headPitch*(reading ? .90f : .48f),rise);
+    const float pitch = Lerp(action.headPitch,reading ? -.24f : -.035f,transfer)*(1-motion);
     const Q headRotation = compose(ry(yaw*.83f+action.headYaw),
                                    compose(rx(pitch+lean*.75f+.15f*recoil),
                                            rz(.029f*std::sin(t*.8f+phase)-.095f*recoil)));
@@ -1230,48 +1242,49 @@ Skeleton animate(const Person &p, Pose seat, double time, float stand, float loo
         const float side = right ? 1.0f : -1.0f;
         const V hip = pose[Hips].point({side*b.pelvis().x*.278f,0,-.002f});
         const float swing = std::max(0.0f,side*std::cos(gait));
-        const float lift = stride*.32f*swing*swing;
-        V ankle{side*b.pelvis().x*.310f,floorToAnkle+lift,
-                Lerp(-.365f,-.110f,rise)-side*stride*step-.045f*transition};
-        // The sole is rigid with the shin. Correct ankle height for its pitch.
-        for (int iteration = 0; iteration < 4; ++iteration) {
-            const Joints joints = bend(hip,ankle,front,thigh,shin);
-            ankle.y = plantedAnkle(limb(joints.middle,joints.end).rot)+lift;
-        }
+        const float plant = right ? ease(.07f,.32f,rise) : ease(0,.25f,rise);
+        const float lift = .030f*4*plant*(1-plant)+stride*.32f*swing*swing;
+        const V ankle{side*b.pelvis().x*.310f,floorToAnkle+lift,
+                      Lerp(-.365f,-.235f,plant)-side*stride*step};
         const Joints leg = bend(hip,ankle,front,thigh,shin);
         pose[right ? RThigh : LThigh] = limb(hip,leg.middle);
         pose[right ? RShin : LShin] = limb(leg.middle,leg.end);
 
         const V shoulder = pose[Chest].point({side*b.chest().x*.467f,height*.351f,0});
         const V sittingWrist = right ? action.right : action.left;
-        const V standingWrist = shoulder+V{side*.055f,-.484f*b.height,-.074f-side*stride*step};
-        V wrist = Vector3Lerp(sittingWrist,standingWrist,rise);
+        const V standingWrist = shoulder+V{side*.055f,-.484f*b.height,-.074f+side*stride*step};
+        const V brace{side*.226f,.752f+.033f*transition,-.196f};
+        V wrist = Vector3Lerp(Vector3Lerp(sittingWrist,brace,release),standingWrist,push);
+        wrist.y += .089f*4*release*(1-release);
         if (question && right) {
             const float wave = std::sin(t*2.1f+phase);
             wrist = shoulder+rotate(chestRotation,{.235f+.019f*wave,.264f+.019f*wave,
                                                   -.066f+.023f*std::cos(t*2.2f+phase)});
         }
         if (carry) {
-            const float hold = request ? .154f : .146f;
-            const float gripHeight = (request ? -.087f : -.111f)+.007f*breath;
-            const float gripDepth = (request ? -.190f : -.171f)+.061f*transition;
-            const V centre = pose[Chest].point({0,gripHeight,gripDepth});
+            const float hold = request ? .151f : .138f;
+            const float gripHeight = (request ? -.006f : -.111f)+.007f*breath;
+            const float gripDepth = (request ? -.192f-.054f*upright : -.177f)-.110f*transition;
+            V centre = pose[Chest].point({0,gripHeight,gripDepth});
+            // Hold the sheet above the desk as the shoulders pass over the knees.
+            centre.y = std::max(centre.y,.879f+.025f*transition);
             const V spread = rotate(chestRotation,{hold,0,0});
             wrist = centre+spread*side;
-            // Pull both hands back together while a low sheet can meet the desk lip.
-            const float edge = centre.z-std::abs(spread.z);
-            const float belowDesk = std::clamp((.64f-rise)/.20f,0.0f,1.0f);
-            wrist.z += std::max(0.0f,-.163f-edge)*belowDesk;
         }
         wrist += (carry ? V{0,.052f,.055f} : V{side*.095f,.127f,.060f})*recoil;
-        const float reach = (p.duty == Duty::Working || p.duty == Duty::Retrying) ? 1-rise : 0;
+        const float reach = (p.duty == Duty::Working || p.duty == Duty::Retrying) ? 1-release : 0;
+        const float typing = p.duty == Duty::Working ? reach : 0;
+        const float support = carry || (question && right) ? 0 : release*(1-push);
         const V elbowPole{side*(right && question ? .86f : Lerp(.41f,.68f,reach)),
-                          Lerp(-.81f,-.46f,reach),carry ? .37f : .23f};
-        const Joints arm = bend(shoulder,wrist,elbowPole,b.upperArm().y,b.forearm().y);
+                          Lerp(-.81f,-.46f,reach)+.58f*typing+.85f*support,carry ? .37f : .23f+.72f*support};
+        // Aim the rigid fingers at the key tops, then recover the wrist along the same axis.
+        Joints arm = bend(shoulder,wrist,elbowPole,b.upperArm().y,b.forearm().y+.082f*typing);
+        if (typing > 0) arm.end = arm.middle+Vector3Normalize(arm.end-arm.middle)*b.forearm().y;
         // The signalling upper arm approaches the lateral axis, so use a different roll reference.
         const V across = question && right ? rotate(chestRotation,{.34f,0,.94f}) : V{1,0,0};
         pose[right ? RArm : LArm] = limb(shoulder,arm.middle,across);
-        pose[right ? RForearm : LForearm] = limb(arm.middle,arm.end);
+        // A tucked clipboard can bring the forearm parallel to the shoulder line.
+        pose[right ? RForearm : LForearm] = limb(arm.middle,arm.end,{1,0,carry ? -side : 0.f});
     }
     for (auto &bone : pose) bone = seat*bone;
     return pose;

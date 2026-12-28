@@ -597,7 +597,7 @@ struct Renderer::Impl {
             if (Vector3DistanceSqr(bones[Hips].pos,view.eye.pos)>staffRange*staffRange) return;
             const bool caretaker=i==floor.grumbo.index;
             auto &character=caretaker ? grumbo : g.staff[i];
-            character.palette=skinPose(bones,character.rest);
+            character.palette=skinPose(bones,character.rest,floor.physics.fallen(i));
             queue(character.model,bones[Chest],bones[Hips].pos,1.42f,31,1,0,&character,
                   !caretaker && employee.damage.active() ? &employee : nullptr);
             if (caretaker) {
@@ -608,7 +608,7 @@ struct Renderer::Impl {
                 }
                 return;
             }
-            if (employee.initialized && !employee.connected) return;
+            if (employee.gesture < 1 || (employee.initialized && !employee.connected)) return;
             if (auto prop=staffPropPose(bones,employee.last,floor.physics.fallen(i)))
                 queue(staffProps[size_t(prop->prop)],prop->pose,prop->pose.pos,.25f,22,1,0);
         };
