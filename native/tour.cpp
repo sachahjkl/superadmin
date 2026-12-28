@@ -128,6 +128,10 @@ vector<Shot> tour(const Level &level,bool panorama) {
     };
     for (int i=0;i<int(Tool::Count);++i)
         shots.push_back({"equipment-"+std::to_string(i+1),gaze(room,{-.02f,1.62f,-3.04f},{.46f,1.21f,-8.6f}),65,Tool(i)});
+    auto door=gaze(room,{-3.42f,1.56f,-5.93f},{-5.97f,1.32f,-6.12f});
+    shots.push_back({"express-closed",door,67,Tool::Hands,false,false,Page::Closed,{},Moment::ExpressClosed});
+    shots.push_back({"express-opening",door,67,Tool::Hands,false,false,Page::Closed,{},Moment::ExpressOpening});
+    shots.push_back({"express-open",door,67,Tool::Hands,false,false,Page::Closed,{},Moment::ExpressOpen});
     return shots;
 }
 
@@ -224,6 +228,17 @@ void Game::capture() {
     }
     if (s.moment==Moment::Chair && !(interaction().pickup && interaction().sit))
         throw std::runtime_error("The visitor chair needs both actions.");
+    if (s.moment==Moment::ExpressClosed) {
+        doorTarget="ses_training30";
+        placeDoor();
+        look();
+    }
+    if (s.moment>=Moment::ExpressClosed && s.moment<=Moment::ExpressOpen) {
+        if (!interaction().use || floor->level.objects[hit.index].use!=Use::Shortcut)
+            throw std::runtime_error("Missing express door.");
+        if (s.moment==Moment::ExpressOpening) { use(); tickObjects(.34f); }
+        if (s.moment==Moment::ExpressOpen) tickObjects(.3f);
+    }
     prepareFrame(tool==Tool::Coffee ? 1.f/60.f : 0.f);
     if (thirdPerson && !frame.avatar) throw std::runtime_error("No room for the chase camera.");
     if (!frame.avatar) frame.eye=s.eye;
@@ -337,7 +352,7 @@ void Game::scenario() {
         expect(button!=level.objects.end(),"missing cabin control");
         player.warp(lookAt(player.eye().pos,button->bounds.pose.pos));
         look();
-        const auto target=interaction();
+        const auto target=touchTarget();
         expect(target.use && target.object==button-level.objects.begin(),"cannot reach cabin control");
         fingers.actionTarget=target;
         fingers.buttons[int(TouchAction::Use)].pressed=true;
@@ -529,7 +544,7 @@ void Game::scenario() {
             break;
         }
         case 7: {
-            if (state->pins[1]!="ses_training30") return;
+            if (clock==lastTravel || arriving || state->pins[1]!="ses_training30") return;
             expect(teleportStart<0,"the floor rebuild started a teleport");
             auto door=std::ranges::find(level.objects,Use::Shortcut,&Entity::use);
             expect(door!=level.objects.end() && door->person==state->pins[1],"rebuilding the floor lost the express door");
@@ -538,10 +553,57 @@ void Game::scenario() {
             auto pane=std::ranges::find(level.objects,Use::Glass,&Entity::use);
             expect(pane!=level.objects.end() && !floor->physics.present(int(pane-level.objects.begin())),"broken pane came back");
             auto pos=door->bounds.pose;
-            player.warp(gaze(pos,{.102f,.418f,.43f},{0,.28f,0}));
-            scenarioOrigin=player.eye();
+            auto near=gaze(pos,{.102f,.418f,.43f},{0,.28f,0});
+            auto far=gaze(pos,{.102f,.418f,1.18f},{0,.28f,0});
+            player.warp(near);
             look();
             expect(hit.kind==HitKind::Object && hit.index==door-level.objects.begin(),"cannot aim at the express door");
+            auto &prop=floor->objects[hit.index];
+            tickObjects(.01f);
+            expect(!prop.switched && passage.index<0,"closed door activated");
+            fingers.actionTarget=touchTarget();
+            fingers.buttons[unsigned(TouchAction::Use)].pressed=true;
+            touchAction();
+            fingers={};
+            tickObjects(.25f);
+            expect(prop.switched && prop.time>0 && prop.time<1,"door did not fold");
+            use();
+            tickObjects(.3f);
+            expect(!prop.switched && !prop.time && passage.index<0,"reversing left the door open");
+            use();
+            tickObjects(.6f);
+            tickObjects(.01f);
+            expect(prop.time==1 && passage.request.empty(),"opening under a stationary player fired");
+            auto stale=*state->find(prop.target);
+            ++stale.slot;
+            expect(!passage.matches(&stale) && !passage.matches(nullptr),"stale shortcut binding");
+            auto saved=floor->save();
+            auto placed=std::ranges::find(saved.changes,door->key,&Change::key);
+            expect(placed!=saved.changes.end() && !placed->switched,"saved an open shortcut");
+            use();
+            tickObjects(.6f);
+            player.warp(far);
+            look();
+            press(KEY_E);
+            tickObjects(.6f);
+            player.warp(near);
+            tickObjects(.01f);
+            expect(!passage.request.empty(),"no visit to cancel");
+            back();
+            expect(passage.index<0 && !prop.time,"back did not cancel the pending visit");
+            player.warp(far);
+            look();
+            use();
+            tickObjects(.6f);
+            for (int i=0;i<120 && passage.request.empty();++i) {
+                player.step(floor->physics,Motion{.forward=1},1.f/120);
+                tickObjects(1.f/120);
+            }
+            scenarioOrigin=player.eye();
+            expect(!passage.request.empty(),"walking through the open door did not request travel");
+            const auto sent=passageSerial;
+            tickObjects(.01f);
+            expect(passageSerial==sent,"standing in the threshold repeated the visit");
             advance();
             break;
         }
@@ -561,9 +623,11 @@ void Game::scenario() {
             expect(hit.kind==HitKind::Object && level.objects[hit.index].use==Use::Shortcut,
                    "return did not face the door");
             int index=hit.index;
-            expect(floor->objects[index].inside,"return left the express door armed");
+            expect(passage.index<0 && !floor->objects[index].time,"return left the express door armed");
+            use();
+            tickObjects(.22f);
             secondary();
-            expect(!floor->physics.present(index),"door gun did not remove the shortcut");
+            expect(!floor->physics.present(index) && passage.index<0,"door gun did not remove the shortcut");
             save();
             advance();
             break;
@@ -640,7 +704,7 @@ void Game::scenario() {
             press(KEY_F6);
             auto throne=std::ranges::find(level.objects,Use::Throne,&Entity::use);
             expect(throne!=level.objects.end() && Vector3Distance(player.eye().pos,throne->bounds.pose.pos)<8.f,
-                   "lift did not reach the executive office");
+                   "the shortcut did not reach the executive office");
             player.warp(gaze(throne->bounds.pose,{1.45f,1,0},{}));
             look();
             expect(hit.kind==HitKind::Object && hit.index==throne-level.objects.begin(),"cannot select throne");
@@ -650,7 +714,7 @@ void Game::scenario() {
                    "third person changed the interaction ray");
             press(KEY_F5);
             expect(!thirdPerson,"cannot return to first person");
-            expect(teleportStart<0,"the lift or camera switch started a teleport");
+            expect(teleportStart==clock,"the executive shortcut did not start a teleport");
             use();
             expect(seated && seatIndex==hit.index && frame.wall.count()>1,"cannot browse the wall from the throne");
             advance();
@@ -727,6 +791,7 @@ void Game::scenario() {
             expect(interaction().use && level.objects[hit.index].key=="amenities.lift.call","missing lift call");
             press(KEY_E);
             expect(car.phase==lift::Phase::Opening && menu.page()==Page::Closed,"call did not open the car");
+            teleportStart=-1;
             tickLift(1);
             player.warp({player.eye().pos,ry(PI)});
             for (int i=0;i<120 && player.eye().pos.z<at.z+1;++i)
@@ -770,6 +835,7 @@ void Game::scenario() {
                    && lift::inside(player.eye().pos-at) && warp==0,"wrong physical lift arrival");
             expect(Vector3Distance(player.eye().pos-at,scenarioOrigin.pos-lift::sill(false))<.035f,
                    "cabin position changed during travel");
+            expect(teleportStart<0,"a physical lift ride started a teleport");
             if (scenarioStep==16) liftButton("office");
             if (scenarioStep==17 || scenarioStep==19) {
                 player.warp({player.eye().pos});

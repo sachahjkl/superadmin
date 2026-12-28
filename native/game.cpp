@@ -96,7 +96,17 @@ void Game::requestFloor(string id,bool force,Arrival mode) {
 void Game::observe() {
     auto latest=service->view();
     bool newState=latest!=state || revision==0;
+    const bool loadingPassage=arriving && !passage.request.empty() && destination==passage.id;
     const bool connectionChanged=changeConnection(*state,*latest);
+    if (loadingPassage && connectionChanged && !history.empty()) history.pop_back();
+    if (!arriving && !passage.request.empty() && clock>=passage.deadline) {
+        closePassage();
+        notify("The door did not connect. Open it to try again.",true);
+    }
+    if (passage.index>=0 && (connectionChanged || !passage.matches(shortcutDestination(*latest,passage.id)))) {
+        closePassage();
+        touch.cancel();
+    }
     if (connectionChanged) {
         cancelLift();
         touch.cancel();
@@ -146,12 +156,17 @@ void Game::observe() {
     // Visit notices lack an epoch. Drain the bounded backlog at the connection boundary.
     const int noticeLimit=connectionChanged ? 64 : 12;
     for (int i=0;i<noticeLimit && service->notice(notice);++i) {
-        if (!notice.visit.empty() && state->online && !connectionChanged) awaitingVisit=notice.visit;
+        if (!notice.passage.empty() && notice.passage!=passage.request) continue;
+        if (!notice.visit.empty() && state->online && !connectionChanged) {
+            if (notice.passage.empty()) closePassage();
+            awaitingVisit=notice.visit;
+        }
         if (notice.error || notice.visit.empty()) notify(notice.text,notice.error);
     }
     if (!awaitingVisit.empty() && state->online) {
         const auto *person=state->find(awaitingVisit);
         if (person && (person->desk>=0 || person->archived || person->root.empty())) {
+            if (!passage.request.empty()) passage.desk=person->desk;
             auto id=std::exchange(awaitingVisit,{});
             go(id,!returning);
         }
@@ -183,6 +198,7 @@ void Game::observe() {
             throw std::runtime_error(problem);
         notify(problem,true);
         if (arriving && !preparing) {
+            closePassage();
             arriving=false;
             arrival=Arrival::Place;
         }
@@ -215,6 +231,7 @@ void Game::save() {
 void Game::discard() {
     cancelLift();
     car={};
+    closePassage();
     if (floor) {
         release(false);
         save();
@@ -229,6 +246,8 @@ void Game::discard() {
 }
 
 void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
+    if (arriving) passage.request.clear();
+    closePassage();
     if (floor) {
         release(false);
         save();
@@ -327,6 +346,7 @@ void Game::remember() {
 
 void Game::jump(Pose pose,bool flying,Arrival mode) {
     cancelLift();
+    closePassage();
     repairTarget=-1;
     chase={};
     cup.stop();
@@ -420,15 +440,33 @@ void Game::go(const string &id,bool rememberPosition) {
     requestFloor(id,true,Arrival::Teleport);
 }
 
-void Game::visit(const string &id) {
+void Game::closePassage() {
+    if (passage.index<0) return;
+    auto &door=floor->objects[passage.index];
+    door.switched=false;
+    door.time=0;
+    if (!passage.request.empty()) {
+        if (awaitingVisit==passage.id) awaitingVisit.clear();
+        if (arriving && destination==passage.id) {
+            cancelTravel();
+            if (!history.empty()) history.pop_back();
+        }
+    }
+    passage={};
+}
+
+void Game::visit(const string &id,const string &request) {
+    if (request.empty()) closePassage();
     cancelLift();
     const auto *p=state->find(id);
     if (!p) { notify("This destination is unavailable.",true); return; }
     if (!state->online) { go(id); return; }
-    service->submit(Command::forPerson("visit",*state,*p));
+    service->submit(Command::forPerson("visit",*state,*p,request));
 }
 
 void Game::back() {
+    if (!passage.request.empty()) { closePassage(); return; }
+    closePassage();
     if (history.empty()) { notify("No previous position."); return; }
     auto prior=std::move(history.back());
     history.pop_back();
@@ -485,6 +523,7 @@ void Game::practiceOffice() {
 
 void Game::reset() {
     if (!floor || !state->online) return;
+    closePassage();
     release(false);
     changed=false;
     builder.save(SavedFloor{floor->level.key});

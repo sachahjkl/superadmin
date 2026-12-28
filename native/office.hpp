@@ -164,6 +164,7 @@ struct Command {
 struct Notice {
     string text, visit;
     bool error = false;
+    string passage{};
 };
 
 struct Packet {

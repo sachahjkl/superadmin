@@ -183,13 +183,29 @@ void Game::tickObjects(float dt) {
             auto hinge=s.home.at({-half,0,0},ry(-PI*.5f*t));
             physics.moveObject(int(i),hinge.at({half,0,0}));
         } else if (e.use==Use::Shortcut) {
-            V local=s.home.local(eye);
-            const bool inside=std::abs(local.x)<.52f && local.z>0 && local.z<.51f && std::abs(local.y)<1.17f;
-            const bool entering=inside && !s.inside;
-            s.inside=inside;
-            if (!entering || arriving || clock==lastTravel || menu.page()!=Page::Closed) continue;
+            if (passage.index!=i) continue;
+            if (!passage.matches(shortcutDestination(*state,s.target))) { closePassage(); continue; }
+            const V local=s.home.local(eye);
+            const float previous=std::exchange(passage.distance,local.z);
+            const float before=s.time;
+            s.time=std::clamp(before+(s.switched ? dt : -dt)*1.8f,0.f,1.f);
+            if (!s.switched && !s.time) {
+                audio.at(Sound::Click,s.home.pos,.65f);
+                closePassage();
+                continue;
+            }
+            if (before<1 && s.time==1) {
+                audio.at(Sound::Success,s.home.pos,.38f);
+                effects.emit(Effect::Arrival,s.home.point({0,-1.11f,.12f}),up,.35f);
+            }
+            if (!s.switched || s.time<1 || previous<=.49f || local.z>.49f || local.z<=0 ||
+                std::abs(local.x)>.43f || std::abs(local.y)>1.1f || seated || arriving || returning ||
+                !passage.request.empty() || !awaitingVisit.empty() || clock==lastTravel || menu.page()!=Page::Closed) continue;
             if (Vector3DotProduct(rotate(player.eye().rot,front),rotate(s.home.rot,front))<=.36f) continue;
-            if (auto *p=state->find(s.target);p && !p->archived) visit(p->id);
+            passage.request=std::to_string(++passageSerial);
+            passage.deadline=clock+10;
+            audio.at(Sound::Portal,s.home.pos,.44f);
+            visit(s.target,passage.request);
         } else if (e.use==Use::Radio && s.switched) {
             const auto pos=physics.object(int(i)).pos;
             float dist=Vector3DistanceSqr(eye,pos);

@@ -93,8 +93,7 @@ TouchTarget Game::interaction() const {
                 result.use=result.sit=!reserved(*floor,*object,hit.index);
                 break;
             case Use::Shortcut: {
-                const auto *dest=state->find(prop.target);
-                result.use=dest && !dest->archived;
+                result.use=shortcutDestination(*state,prop.target) && passage.request.empty() && !arriving;
                 break;
             }
             case Use::Screen: case Use::Glass: case Use::Log: case Use::None: break;
@@ -115,8 +114,7 @@ void Game::executive(bool enter) {
     const auto &places=floor->level.landmarks;
     const auto dest=std::ranges::find(places,enter ? "Executive office" : "Atrium",&Destination::title);
     if (dest==places.end()) return;
-    audio.sound(Sound::Lift,.7f);
-    landmark(int(dest-places.begin()),Arrival::Place);
+    landmark(int(dest-places.begin()));
 }
 
 void Game::recall() {
@@ -237,6 +235,7 @@ void Game::disturbance(int i) {
 
 void Game::remove(int i) {
     if (!floor || !floor->physics.present(i)) return;
+    if (i==passage.index) closePassage();
     if (held.kind==HitKind::Object && held.index==i) release(false);
     if (seatIndex==i) unseat();
     floor->physics.removeObject(i);
@@ -303,7 +302,7 @@ void Game::spawn(const string &name,std::optional<Pose> at) {
 void Game::placeDoor() {
     const auto *p=state->find(doorTarget);
     if (!p) { open(Page::ChooseDoor); return; }
-    if (p->archived) { notify("This office is archived. Restore it first.",true); return; }
+    if (!shortcutDestination(*state,p->id)) { notify("Choose an available office.",true); return; }
     if (hit.kind!=HitKind::Wall || std::abs(hit.normal.y)>.10f || hit.distance>16 || hit.point.y>3.32f) {
         notify("Aim at a clear, upright wall.",true);
         return;
@@ -323,8 +322,10 @@ void Game::placeDoor() {
             return;
         }
     }
+    const auto count=floor->objects.size();
     auto e=shortcut(pose,{},p->id);
     insert(std::move(e),{{},p->id,false,true,pose});
+    if (floor->objects.size()==count) return;
     attack=.25f;
     effects.emit(Effect::DoorFit,pose.point({0,.52f,.13f}),n,1.f);
     audio.at(Sound::DoorFit,pose.pos);
@@ -642,10 +643,19 @@ void Game::use() {
             effects.emit(Effect::Paper,at.pos+up*.52f,up,.55f);
             if (state->find(focus)) open(Page::Copy,focus); else open(Page::Dispatch);
             break;
-        case Use::Shortcut:
-            if (auto p=state->find(s.target);p && !p->archived) visit(s.target);
-            else notify("Office closed. Use the label maker to remove this door.",true);
+        case Use::Shortcut: {
+            if (arriving || !passage.request.empty() || !awaitingVisit.empty() || returning) break;
+            const auto *p=shortcutDestination(*state,s.target);
+            if (!p) { notify("Office closed. Use the label maker to remove this door.",true); break; }
+            if (passage.index!=i) {
+                closePassage();
+                passage={i,p->slot,p->id,p->projectID,p->root,{},at.local(player.eye().pos).z,p->desk};
+            }
+            s.switched=!s.switched;
+            audio.at(Sound::Key,at.point({-.06f,-.2f,.05f}),.65f);
+            audio.at(Sound::Door,at.pos,.62f);
             break;
+        }
         case Use::Intercom: case Use::Bell:
             audio.at(Sound::Bell,at.pos);
             attention();

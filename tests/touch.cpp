@@ -414,7 +414,7 @@ void objectLabels() {
     const Person employee{.id="alice",.title="Desk",.name="Alice"};
     auto choices=[&](Use use,bool available,bool loose,bool switched=false) {
         TouchTarget target{.object=7,.use=available,.pickup=loose};
-        target.addObject(Entity{.use=use,.label="Chair"},PropState{.switched=switched},&employee,true);
+        target.addObject(Entity{.use=use,.label=use==Use::Lift ? "Next floor" : "Chair"},PropState{.switched=switched},&employee,true);
         return target;
     };
     const auto chair=choices(Use::Seat,true,true);
@@ -422,12 +422,13 @@ void objectLabels() {
     assert(chair.prompts[1].action==P::Pickup && chair.prompts[1].label=="Pick up");
     const auto reserved=choices(Use::Seat,false,true);
     assert(reserved.count==1 && reserved.prompts[0].action==P::Pickup);
-    assert(choices(Use::Lift,true,false).prompts[0].label=="Call lift");
+    assert(choices(Use::Lift,true,false).prompts[0].label=="Next floor");
     assert(choices(Use::Door,true,false).prompts[0].label=="Open stall");
     assert(choices(Use::Door,true,false,true).prompts[0].label=="Close stall");
     assert(choices(Use::Lights,true,false).prompts[0].label=="Turn room lights off");
     assert(choices(Use::Lights,true,false,true).prompts[0].label=="Turn room lights on");
-    assert(choices(Use::Shortcut,true,false).prompts[0].label=="Visit Desk");
+    assert(choices(Use::Shortcut,true,false).prompts[0].label=="Open door   /   Desk");
+    assert(choices(Use::Shortcut,true,false,true).prompts[0].label=="Close door   /   Desk");
     assert(!choices(Use::Shortcut,false,false).count);
     assert(choices(Use::Screen,false,false).prompts[0].action==P::Inspect);
     assert(choices(Use::Tray,true,false).prompts[0].action==P::Use);

@@ -1328,7 +1328,7 @@ struct Projection {
             if (!record) return invalid("This session is no longer in the office.");
             if (type == "visit") {
                 selected = packet.id;
-                notice(record->person.title, false, selected);
+                notices.push_back({record->person.title,selected,false,std::move(packet.data)});
             } else {
                 if (packet.data.size() != 1 || packet.data[0] < '1' || packet.data[0] > '9')
                     return invalid("Choose a pin number from 1 to 9.");

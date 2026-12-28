@@ -30,8 +30,12 @@ Return to the old position and gaze unless the destination became unsafe. A serv
 If the target goes away, show the closed door. Never substitute a different person.
 Exercise the same route through a shortcut and the return stack. Test that the door, moved furniture and pins
 survive a cold start. A jump cost includes the command, projection and arrival. Measure it only on request.
-An express door fires once when the player enters its threshold. Returning to the view in front of the door
-cannot send the player away again. Leave the threshold to arm the door for the next crossing.
+An express door fits over an existing wall. Four folding panels keep the swing clear of a player at the sill.
+The wall stays solid. A shallow stage with layers of scenery suggests the office beyond it.
+Use releases the latch. Only a fresh inward crossing through the open centre requests a visit.
+If the player opens the door at the sill, step back first. Consume the crossing before the visit starts.
+Keep placement and session identity on disk. Discard motion and crossing state on travel or connection changes.
+If the room assignment changes, close the door and require a new opening.
 If the connection drops during travel, keep the current floor playable. Discard arrivals for a former
 connection. If no floor is ready, resume the initial visit when a fresh inventory arrives.
 
@@ -47,6 +51,7 @@ player's position must never move furniture, reset a desk or throw another perso
 The passenger lift connects occupied department floors and the executive office. Build the stop list on
 the inventory worker. Select a department and floor by identity. A change of directory order cannot redirect a ride.
 Keep the call button and the cabin controls separate from the express links. Both touch and keyboard use the same buttons.
+F6 and express doors use the quick travel effect. Physical lift rides never start that effect.
 
 Simulate travel in the cabin frame. The shaft moves past the window as the car accelerates and brakes.
 Each physics world has the same cabin. Exchange worlds only at rest behind closed doors. Preserve the passenger's

@@ -37,26 +37,35 @@ Entity shortcut(Pose pose, const string &key, const string &id) {
         m.box({x,-.042f,-.028f},{.084f,2.296f,.104f},frame,Finish::Enamel,.003f);
     m.box({0,1.148f,-.028f},{1.27f,.084f,.104f},frame,Finish::Enamel,.003f);
     m.box({0,-1.187f,-.008f},{1.102f,.006f,.084f},steel,Finish::Brushed,.001f);
-    m.box({0,-.037f,-.016f},{1.092f,2.276f,.044f},rgb(0xe2bf91),Finish::Wood,.002f);
-    for (float y:{-.94f,.57f,.89f}) {
-        m.cylinder({-.549f,y,.013f},.008f,.09f,steel,Finish::Brushed);
-        m.cylinder({-.549f,y,.013f},.0085f,.003f,seal,Finish::Rubber);
+    for (float x:{-.593f,.593f}) {
+        m.box({x,-.042f,.025f},{.014f,2.25f,.004f},steel,Finish::Brushed);
+        for (float y:{-.94f,-.15f,.89f})
+            m.cylinder({x*.924f,y,.013f},.011f,.105f,steel,Finish::Brushed);
     }
-
-    m.box({0,.36f,.010f},{.60f,.20f,.008f},steel,Finish::Brushed,.002f);
-    m.box({0,.36f,.0165f},{.59f,.19f,.005f},rgb(0xf6f4eb),Finish::Enamel,.001f);
-
-    // The spindle sits one metre above the floor, 65 mm from the latch edge.
-    for (float y:{-.202f,-.272f}) {
-        m.rod({.481f,y,.006f},{.481f,y,.009f},.027f,seal,Finish::Rubber,24);
-        m.rod({.481f,y,.009f},{.481f,y,.016f},.026f,steel,Finish::Brushed,24);
-    }
-    m.rod({.481f,-.272f,.016f},{.481f,-.272f,.019f},.009f,rgb(0x888f8c),Finish::Metal,16);
-    m.box({.481f,-.272f,.0195f},{.002f,.012f,.001f},seal,Finish::Rubber);
-    m.rod({.481f,-.202f,.016f},{.481f,-.202f,.064f},.011f,steel,Finish::Brushed,16);
-    m.box({.422f,-.202f,.065f},{.142f,.022f,.025f},steel,Finish::Brushed,.006f);
-    m.box({.362f,-.202f,.053f},{.022f,.022f,.033f},steel,Finish::Brushed,.006f);
+    m.box({0,1.116f,.048f},{1.04f,.168f,.056f},seal,Finish::Enamel,.009f);
     return e;
+}
+
+static void foldingDoor(Equipment &equipment) {
+    Parts panel,lever;
+    const Color steel=rgb(0xd5c4a4),seal=rgb(0x293535);
+    panel.box({0,-.075f,0},{.271f,2.2f,.029f},rgb(0xba784a),Finish::Wood,.004f);
+    for (float x:{-.116f,.116f})
+        panel.box({x,-.075f,.016f},{.009f,2.19f,.006f},steel,Finish::Brushed);
+    for (float y:{-.705f,.36f}) {
+        panel.box({0,y,.016f},{.208f,.858f,.007f},rgb(0x6a432d),Finish::Wood,.003f);
+        panel.box({0,y,.021f},{.188f,.836f,.008f},rgb(0xd49d69),Finish::Wood,.003f);
+    }
+    panel.box({0,.914f,.017f},{.222f,.156f,.008f},seal,Finish::Enamel,.003f);
+    for (float y:{.877f,.914f,.951f})
+        panel.box({0,y,.022f},{.175f,.009f,.004f},steel,Finish::Brushed);
+    panel.box({0,-1.104f,.026f},{.264f,.128f,.009f},steel,Finish::Brushed);
+    lever.rod({0,0,0},{0,0,.009f},.036f,seal,Finish::Rubber,24);
+    lever.rod({0,0,.009f},{0,0,.053f},.014f,steel,Finish::Brushed,16);
+    lever.box({-.057f,0,.054f},{.148f,.026f,.027f},steel,Finish::Brushed,.006f);
+    lever.box({-.122f,0,.04f},{.021f,.026f,.04f},steel,Finish::Brushed,.005f);
+    equipment.fold=tessellate(panel);
+    equipment.lever=tessellate(lever);
 }
 
 void Floor::track(int index) {
@@ -84,7 +93,7 @@ SavedFloor Floor::save() const {
         if (removed && (!s.prop.empty() || !s.target.empty())) continue;
         if (e.use==Use::Lift || e.key.empty() || (!removed && !s.changed && !s.switched && s.prop.empty() && s.target.empty())) continue;
         Pose p=(removed || e.use==Use::Door || e.use==Use::Clock) ? s.home : physics.object(int(i));
-        out.changes.push_back({e.key,s.prop,s.target,p,removed,s.switched});
+        out.changes.push_back({e.key,s.prop,s.target,p,removed,e.use!=Use::Shortcut && s.switched});
     }
     return out;
 }
@@ -197,7 +206,7 @@ std::unique_ptr<Prepared> prepareLevel(const Job &job, Store &store, uint64_t si
             if (!c.target.empty()) level.add(shortcut(c.pose,c.key,c.target));
             else if (std::find(names.begin(),names.end(),c.prop)!=names.end()) level.add(makeProp(c.prop,c.key,c.pose));
             else continue;
-            floor.objects.push_back({c.prop,c.target,c.switched,true,c.pose});
+            floor.objects.push_back({c.prop,c.target,c.target.empty() && c.switched,true,c.pose});
             keys[c.key]=floor.objects.size()-1;
         } else {
             auto &state=floor.objects[it->second];
@@ -364,6 +373,7 @@ std::unique_ptr<Resources> loadResources(Store &store) {
     }
     equipment.door=tessellate(shortcut({},"","").parts);
     equipment.pendulum=tessellate(pendulum());
+    foldingDoor(equipment);
     return result;
 }
 

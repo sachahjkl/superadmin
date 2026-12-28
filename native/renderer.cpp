@@ -280,6 +280,65 @@ void lettering(const Font &font,Pose pose,Vector2 size,string_view value,Color c
     rlEnd();
 }
 
+// Project a miniature office onto the backing plate. The real panels mask it during the fold.
+Pose preview(Pose frame,V eye,Color lamp,float time,bool running) {
+    const Pose screen=frame.at({0,0,-.032f});
+    const V local=frame.local(eye);
+    const float x=std::clamp(local.x*.52f,-.23f,.23f);
+    const float y=std::clamp(local.y*.72f,-.35f,.48f);
+    const float range=std::clamp(local.z,.45f,3.f);
+    auto depth=[&](float d) { return range/(range+d); };
+    auto point=[&](float u,float v,float k) { return V{x+(u-x)*k,y+(v-y)*k,0}; };
+    rlCheckRenderBatchLimit(384);
+    rlSetTexture(rlGetTextureIdDefault());
+    rlBegin(RL_QUADS);
+    auto rect=[&](float k,float l,float r,float b,float t,Color c) {
+        V a=point(l,b,k),z=point(r,t,k);
+        quad(screen,a.x,z.x,a.y,z.y,0,1,1,0,c);
+    };
+    auto strip=[&](float a,float b,float l,float r,float h,Color c) {
+        rlColor4ub(c.r,c.g,c.b,c.a);
+        for (auto v:{point(l,h,b),point(l,h,a),point(r,h,a),point(r,h,b)})
+            vertex(screen.point(v),0,0);
+    };
+    const float far=depth(2.4f);
+    rect(1,-.55f,.55f,-1.18f,1.10f,rgb(0x345055));
+    strip(1,far,-.55f,.55f,-1.18f,rgb(0x28373e));
+    strip(far,1,-.55f,.55f,1.10f,rgb(0x9ca99e));
+    for (int i=0;i<6;++i) {
+        const float k=depth(.4f*i);
+        strip(depth(.4f*i+.13f),k,-.29f,.29f,1.095f,rgb(0xffedb5));
+        strip(k,depth(.4f*i+.015f),-.54f,.54f,-1.18f,rgb(0x637277));
+        for (float u:{-.49f,.49f}) {
+            strip(k,depth(.4f*i+.32f),u-.009f,u+.009f,-1.18f,rgb(0x70ffe1));
+            rect(k,u-.008f,u+.008f,-1.15f,1.08f,rgb(0x71928b));
+        }
+    }
+    rect(far,-.55f,.55f,-1.18f,1.10f,rgb(0x17313a));
+    for (int i=0;i<5;++i) {
+        float u=-.49f+.2f*i;
+        rect(far,u,u+.18f,-.38f,.94f,rgb(0xf6c783));
+        rect(far,u,u+.18f,-.38f,.09f*(i%3),rgb(0x52737c));
+    }
+    const float desk=depth(.89f);
+    for (float u:{-.39f,.39f}) rect(desk,u-.028f,u+.028f,-1.18f,-.36f,rgb(0x142125));
+    rect(desk,-.48f,.48f,-.42f,-.34f,rgb(0xdf9a5d));
+    rect(desk,-.48f,.48f,-.37f,-.34f,rgb(0xffd99d));
+    rect(desk,-.04f,.04f,-.34f,-.21f,rgb(0x141d24));
+    rect(desk,-.36f,.36f,-.25f,.31f,rgb(0x10191e));
+    rect(desk,-.33f,.33f,-.21f,.28f,rgb(0x233440));
+    rect(desk,-.33f,.33f,.24f,.28f,lamp);
+    for (int i=0;i<5;++i) {
+        float row=.18f-i*.033f;
+        float width=.11f+.045f*((i*3+(running ? int(time*5)%5 : 0))%5);
+        rect(desk,-.28f,width,row,row+.014f,i%2 ? lamp : rgb(0xb4c9d4));
+    }
+    rect(desk,.374f,.462f,-.34f,-.20f,rgb(0xfffaf0));
+    rect(desk,.374f,.462f,-.29f,-.26f,lamp);
+    rlEnd();
+    return screen.at(point(0,-.102f,desk));
+}
+
 void ceramicPrint(Pose centre,const Imprint &mark,Texture logo) {
     constexpr int steps=48;
     const float h=.5f*mark.size.y;
@@ -368,7 +427,7 @@ struct Renderer::Impl {
     Character grumbo;
     std::array<Model,4> burdens;
     std::unordered_map<string,Model> props;
-    Model door, pendulum;
+    Model door, fold, lever, pendulum;
     HandPhotos hands;
     std::unordered_map<const Floor*,std::unique_ptr<Gallery>> worlds;
     const Floor *screenFloor=nullptr;
@@ -407,6 +466,8 @@ struct Renderer::Impl {
         for (auto &[key,mesh]:equipment.props) props[key].load(mesh);
         door.load(equipment.door);
         pendulum.load(equipment.pendulum);
+        fold.load(equipment.fold);
+        lever.load(equipment.lever);
         rlSetClipPlanes(nearPlane,farPlane);
     }
     ~Impl() {
@@ -505,6 +566,23 @@ struct Renderer::Impl {
             float glow=(o.switched && (e.use==Use::Lamp || e.use==Use::Lights)) ? 0.f : 1.f;
             queue(*model,pose,pose.pos,size*.68f,std::clamp(size*42.f,10.f,objectRange),glow,
                   frame.highlight==i ? 1.f : 0.f);
+            if (e.use==Use::Shortcut) {
+                const float f=std::clamp((o.time-.14f)/.86f,0.f,1.f);
+                const float angle=1.44f*f*f*(3-2*f);
+                for (float side:{-1.f,1.f}) {
+                    Pose outer=pose.at({side*.548f,0,0},ry(side*angle));
+                    Pose inner=outer.at({-side*.274f,0,0},ry(-2*side*angle));
+                    for (auto pivot:{outer,inner}) {
+                        auto centre=pivot.at({-side*.137f,0,0});
+                        queue(fold,centre,centre.pos,1.24f,objectRange,1,0);
+                    }
+                    if (side<0) {
+                        float turn=.47f*std::clamp(std::min(o.time,.37f-o.time)*8,0.f,1.f);
+                        auto handle=inner.at({.213f,-.202f,.016f},rz(turn));
+                        queue(lever,handle,handle.pos,.18f,objectRange,1,0);
+                    }
+                }
+            }
         };
         index.objects.query([&](V p,float r) {
             return view.sees(p,r,objectRange) || (castShadows && view.casts(p,r));
@@ -616,6 +694,13 @@ struct Renderer::Impl {
             power[count++]={color.r/255.f,color.g/255.f,color.b/255.f,energy};
         };
         if (frame.muzzle>.01f) add(frame.heldPoint(toolTip(frame.tool)),3.6f,rgb(0xffa354),frame.muzzle*2.15f);
+        for (int i:floor.shortcuts) {
+            const auto &entry=floor.objects[i];
+            if (!entry.time || !view.sees(entry.home.pos,2,6)) continue;
+            const float near=std::clamp(2.f-Vector3Distance(view.eye.pos,entry.home.pos),0.f,1.f);
+            add(entry.home.point({0,-.54f,.56f}),2.3f,rgb(0x71ffda),entry.time*(.74f+near));
+            break;
+        }
         // Physics can change the traversal order between ticks. Keep the first five lamp IDs.
         std::array<int,5> lamps;
         lamps.fill(-1);
@@ -989,13 +1074,21 @@ struct Renderer::Impl {
         for (int i:floor.shortcuts) {
             const auto &entry=floor.objects[i];
             if (entry.target.empty() || !floor.physics.present(int(i))) continue;
-            auto doorPose=floor.physics.object(int(i)).at({0,.36f,.022f});
-            if (!view.reads(doorPose,{.60f,.20f},13)) continue;
-            auto dest=state.find(entry.target);
-            const bool open=dest && !dest->archived;
-            lettering(fonts.bold,doorPose.at({0,.031f,0}),{.54f,.052f},
-                      open ? string_view(dest->title) : "Door closed",rgb(0x20292d));
-            if (dest) lettering(fonts.mono,doorPose.at({0,-.042f,0}),{.52f,.039f},dest->address,rgb(0x245451));
+            const Pose doorPose=entry.home;
+            if (!view.reads(doorPose,{1.27f,2.38f},16)) continue;
+            auto dest=shortcutDestination(state,entry.target);
+            auto plate=doorPose.at({0,1.116f,.078f});
+            lettering(fonts.bold,plate.at({0,.034f,0}),{.95f,.054f},
+                      dest ? string_view(dest->title) : "Office closed",rgb(0xfff4dd));
+            if (!dest) continue;
+            lettering(fonts.mono,plate.at({-.218f,-.036f,0}),{.494f,.043f},dest->address,rgb(0x94f8d7));
+            lettering(fonts.bold,plate.at({.258f,-.036f,0}),{.41f,.043f},status(dest->duty),rgb(0xffd791));
+            if (entry.time>.14f) {
+                auto monitor=preview(doorPose,view.eye.pos,ink(dest->duty),float(frame.time),dest->running);
+                const float k=std::clamp(doorPose.local(view.eye.pos).z,.45f,3.f);
+                const float scale=k/(k+.89f);
+                lettering(fonts.bold,monitor,{.57f*scale,.088f*scale},dest->title,WHITE);
+            }
         }
         rlSetTexture(0);
         rlDrawRenderBatchActive();

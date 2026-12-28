@@ -62,7 +62,7 @@ enum class Moment {
     Rest, Welcome, Watch, Aim, Recoil, Jab, Overhand, Slap, Raise, Sip, Lower, Spill,
     Profile, Turn, Carry, Laugh, Bending, Reach, Touch, Chair, Chase, CommandPage,
     Stamp, Damage, Repair, Shock, HipFire, OutsideFire, Spall, LcdOff, LcdColour, LcdMotion, LcdSettings, LcdTouch,
-    TeleportFirst, TeleportThird, Cabin, Ride
+    TeleportFirst, TeleportThird, Cabin, Ride, ExpressClosed, ExpressOpening, ExpressOpen
 };
 struct Shot {
     string name;
@@ -117,6 +117,18 @@ private:
     std::deque<ReturnPoint> history;
     std::deque<Toast> notifications;
     string focus, loadedNote, doorTarget, lastRequest, inspected;
+    struct Passage {
+        int index=-1, slot=-1;
+        string id, project, root, request;
+        float distance=0;
+        int desk=-1;
+        double deadline=0;
+        bool matches(const Person *p) const {
+            return p && p->id==id && p->projectID==project && p->root==root && p->slot==slot &&
+                   (desk<0 || p->desk==desk);
+        }
+    } passage;
+    uint64_t passageSerial=0;
     string buildingKey;
     bool quit=false, captured=false, blockClick=true, changed=false, aligning=false, seated=false;
     bool fullscreen=false, opened=false, flightBeforeSeat=false;
@@ -163,7 +175,8 @@ private:
     void discard();
     void arrive();
     void go(const string &id,bool remember=true);
-    void visit(const string &id);
+    void visit(const string &id,const string &request={});
+    void closePassage();
     void landmark(int index,Arrival mode=Arrival::Teleport);
     void back();
     void remember();

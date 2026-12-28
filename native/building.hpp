@@ -57,8 +57,12 @@ struct PropState {
     bool switched = false, changed = false;
     Pose home;
     float time = 0;
-    bool inside = false, spilled = false;
+    bool spilled = false;
 };
+inline const Person *shortcutDestination(const Snapshot &state,const string &id) {
+    const auto *p=state.find(id);
+    return state.online && p && !p->archived && p->slot>=0 && !p->root.empty() ? p : nullptr;
+}
 struct Employee {
     std::array<V,BoneCount> sizes;
     Skeleton bones;
@@ -134,7 +138,7 @@ struct Equipment {
     std::array<Geometry,4> burdens;
     std::array<V,BoneCount> grumboSizes;
     std::unordered_map<string,Geometry> props;
-    Geometry door, pendulum;
+    Geometry door, fold, lever, pendulum;
 };
 
 struct Typeface {

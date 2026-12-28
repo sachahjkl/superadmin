@@ -276,7 +276,8 @@ void TouchTarget::addObject(const Entity &item,const PropState &prop,const Perso
     using P=PromptAction;
     if (item.use==Use::Screen && subject && nearby)
         add(P::Inspect,"Inspect   /   "+subject->name+"   /   "+subject->title);
-    else if (item.use==Use::Shortcut && use && subject) add(P::Use,"Visit "+subject->title);
+    else if (item.use==Use::Shortcut && use && subject)
+        add(P::Use,(prop.switched ? "Close door   /   " : "Open door   /   ")+subject->title);
     else if (use) add(P::Use,action(item,prop));
     else if (item.use==Use::Tray && subject && nearby) add(P::Inspect,"Inspect "+subject->name);
     if (pickup) add(P::Pickup,use ? "Pick up" : "Pick up "+item.label);
@@ -430,8 +431,9 @@ void Game::hud() {
         auto &e=floor->level.objects[hit.index];
         auto &prop=floor->objects[hit.index];
         if (e.use==Use::Shortcut) {
-            const auto *person=state->find(prop.target);
-            prompt=person && !person->archived ? "E   Visit "+person->title : "Office closed";
+            prompt=!passage.request.empty() ? "Travelling" : !context.use ? "Office closed" :
+                   !prop.switched ? "E   Open express door" : prop.time<1 ? "E   Close express door" :
+                   passage.distance<=.49f ? "Step back, then walk through     E   Close" : "Walk through     E   Close";
         } else {
             string label=action(e,prop);
             if (context.pickup) prompt="G   Pick up";
