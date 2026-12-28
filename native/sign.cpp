@@ -12,7 +12,8 @@ struct Outline {
 };
 
 // The illuminated face follows the artwork. Expand the metal rim outwards so thin strokes keep their width.
-void extrude(Parts &parts, Pose frame, Outline shape, float scale, float depth, float bevel, Color color) {
+void extrude(Parts &parts, Pose frame, Outline shape, float scale, float depth, float bevel,
+             Color color, Color edge = BLANK) {
     Surface face, metal;
     face.finish = Finish::Light;
     metal.finish = Finish::Chrome;
@@ -21,10 +22,10 @@ void extrude(Parts &parts, Pose frame, Outline shape, float scale, float depth, 
         face.vertices.push_back({frame.point({scale*p.x,scale*p.y,depth}),outward,color});
     face.indices.assign(shape.triangles.begin(),shape.triangles.end());
 
-    auto strip = [&](V a, V b, V c, V d, V normal, Color tint) {
-        const auto start = metal.vertices.size();
-        for (V v : {a,b,c,d}) metal.vertices.push_back({v,normal,tint});
-        for (int i : {0,1,2,0,2,3}) metal.indices.push_back(static_cast<unsigned short>(start+i));
+    auto strip = [](Surface &surface, V a, V b, V c, V d, V normal, Color tint) {
+        const auto start = surface.vertices.size();
+        for (V v : {a,b,c,d}) surface.vertices.push_back({v,normal,tint});
+        for (int i : {0,1,2,0,2,3}) surface.indices.push_back(static_cast<unsigned short>(start+i));
     };
     int offset = 0;
     for (int count : shape.lengths) {
@@ -35,10 +36,12 @@ void extrude(Parts &parts, Pose frame, Outline shape, float scale, float depth, 
             return point(i)+(a+b)*(bevel/(1+Vector3DotProduct(a,b)))-outward*bevel;
         };
         const V recess = outward*(depth-bevel);
+        const V lip = outward*(edge.a ? depth*.2f : 0.f);
         for (int i = 0; i < count; ++i) {
             const V a = rim(i), b = rim(i+1), n = normal(i);
-            strip(a-recess,b-recess,b,a,n,rgb(0x899aa7));
-            strip(a,b,point(i+1),point(i),Vector3Normalize(n+outward),rgb(0xdce9ee));
+            strip(metal,a-recess,b-recess,b-lip,a-lip,n,rgb(0x899aa7));
+            if (edge.a) strip(face,a-lip,b-lip,b,a,n,edge);
+            strip(metal,a,b,point(i+1),point(i),Vector3Normalize(n+outward),rgb(0xdce9ee));
         }
         offset += count;
     }
@@ -317,9 +320,15 @@ void courtyardSign(Parts &parts, V centre) {
         parts.cylinder(centre+V{x,y,.020f},.014f,.004f,rgb(0x344452),Finish::Gunmetal,rx(PI/2),6);
     }
     const Pose origin{centre+V{-4965*scale,-1500*scale,0}};
-    extrude(parts,origin,{tile,tileLengths,tileTriangles},scale,.16f,.018f,rgb(0x29c659));
-    extrude(parts,origin.at({0,0,.16f}),{symbol,symbolLengths,symbolTriangles},scale,.069f,.009f,WHITE);
-    extrude(parts,origin,{letters,lettersLengths,lettersTriangles},scale,.204f,.0065f,WHITE);
+    extrude(parts,origin,{tile,tileLengths,tileTriangles},scale,.16f,.018f,rgb(0x29c659),rgb(0x4eff99));
+    extrude(parts,origin.at({0,0,.16f}),{symbol,symbolLengths,symbolTriangles},scale,.069f,.009f,WHITE,rgb(0xaeffdf));
+    extrude(parts,origin,{letters,lettersLengths,lettersTriangles},scale,.204f,.0065f,WHITE,rgb(0x4bbff7));
+
+    // The plate and the faces separate in perspective. Depth hides the rear glow behind the returns.
+    const Vector2 span{11730*scale,4800*scale};
+    for (auto [depth,opacity] : {std::pair{.003f,159},std::pair{.202f,104}}) {
+        parts.marks.push_back({{centre+V{0,0,depth}},span,{},rgb(0xffffff,opacity),false,0,0,Imprint::Face::Halo});
+    }
 }
 
 } // namespace office

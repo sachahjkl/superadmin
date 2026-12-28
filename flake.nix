@@ -139,6 +139,7 @@
         ln -s ${./assets/hands}/*.png "$out/"
         ln -s ${atlases}/*.png "$out/"
         rsvg-convert --stylesheet ${./assets/neon.css} ${./assets}/froment.svg -o "$out/neon.png"
+        rsvg-convert ${./assets}/courtyard.svg -o "$out/courtyard.png"
         rsvg-convert -w 128 -h 128 ${./assets/superadmin.svg} -o "$out/superadmin.png"
         for picture in ${./assets}/notices/*.svg ${./assets}/executive/*.svg; do
           rsvg-convert "$picture" -o "$out/$(basename "$picture" .svg).png"

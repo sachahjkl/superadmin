@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="-9 -9 117.3 48" width="1173" height="480">
+  <defs>
+    <!-- Build the light from the printed silhouettes. The raised faces cast their own shadows. -->
+    <filter id="light" filterUnits="userSpaceOnUse" x="-9" y="-9" width="117.3" height="48"
+            color-interpolation-filters="sRGB">
+      <feColorMatrix type="matrix" values="0 0 0 0 .11  0 .56 0 0 .61  0 -.74 0 0 1  0 0 0 1 0"/>
+      <feGaussianBlur stdDeviation=".49" result="edge"/>
+      <feGaussianBlur in="edge" stdDeviation="1.32" result="spill"/>
+      <feGaussianBlur in="spill" stdDeviation="2.75" result="haze"/>
+      <feMerge>
+        <feMergeNode in="haze"/>
+        <feMergeNode in="spill"/>
+        <feMergeNode in="edge"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <image xlink:href="froment.svg" x="-2" y="-2" width="103.3" height="34" filter="url(#light)"/>
+</svg>

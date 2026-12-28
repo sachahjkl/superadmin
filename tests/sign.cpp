@@ -30,7 +30,15 @@ void artwork() {
     courtyardSign(parts,centre);
     checkTriangles(parts);
     float left = 0, right = 0, top = 0, bottom = 0;
-    int returns = 0, bevels = 0, firstLine = 0, secondLine = 0, symbol = 0;
+    assert(parts.marks.size()==2);
+    for (const auto &mark : parts.marks) {
+        assert(mark.face==Imprint::Face::Halo);
+        assert(mark.size.x>9 && mark.size.y>3.7f && mark.color.a>0 && mark.color.a<255);
+        assert(mark.pose.pos.x==centre.x && mark.pose.pos.y==centre.y);
+    }
+    assert(parts.marks[0].pose.pos.z>centre.z && parts.marks[0].pose.pos.z<centre.z+.01f);
+    assert(parts.marks[1].pose.pos.z>centre.z+.19f && parts.marks[1].pose.pos.z<centre.z+.204f);
+    int edges = 0, returns = 0, bevels = 0, firstLine = 0, secondLine = 0, symbol = 0;
     for (const Surface &surface : parts.surfaces) {
         for (const auto &v : surface.vertices) {
             const V p = v.point-centre;
@@ -39,7 +47,13 @@ void artwork() {
                 if (v.normal.z > .6f && v.normal.z < .8f) ++bevels;
                 continue;
             }
-            assert(surface.finish == Finish::Light && v.normal.z > .999f);
+            assert(surface.finish == Finish::Light);
+            if (std::abs(v.normal.z)<.001f) {
+                assert(p.z>.1f && p.z<.23f && v.color.g>v.color.r);
+                ++edges;
+                continue;
+            }
+            assert(v.normal.z > .999f);
             assert(p.z >= .15f && p.z <= .25f);
             left = std::min(p.x,left);
             right = std::max(p.x,right);
@@ -58,7 +72,7 @@ void artwork() {
             }
         }
     }
-    assert(returns > 500 && bevels > 500);
+    assert(returns > 500 && bevels > 500 && edges > 500);
     assert(firstLine > 100 && secondLine > 100 && symbol >= 10);
     // Compare the ink bounds, excluding the two-unit margin around the SVG.
     assert(std::abs(right-left-8.4f*98.713f/103.30f) < .002f);

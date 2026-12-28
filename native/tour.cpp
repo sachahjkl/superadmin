@@ -91,6 +91,7 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"48-controls",lookAt({0,1.39f,37},{0,.85f,35.63f}),60,Tool::Hands,false},
         {"49-carpet",lookAt({4.31f,5.83f,40.5f},{-.2f,.47f,35.88f}),74,Tool::Hands,false},
         {"50-relief",lookAt({-4.92f,4.35f,.86f},{-.76f,5.02f,-5.66f}),46,Tool::Hands,false},
+        {"50-neon",lookAt({.25f,3.8f,1.52f},{0,5.04f,-5.66f}),51,Tool::Hands,false,false,Page::Closed,{},Moment::Rest,Settings::Preset::Balanced},
         {"51-signs",lookAt({0,1.65f,12.15f},{0,2.55f,7.5f}),62,Tool::Hands,false},
         {"52-poster",gaze(room,{-4.21f,1.81f,-9.87f},{-5.72f,1.84f,-10.16f}),51,Tool::Hands,false},
         {"53-overhand",office,67,Tool::Hands,true,false,Page::Closed,{},Moment::Overhand},

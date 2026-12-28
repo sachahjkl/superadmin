@@ -4,6 +4,7 @@
 lettering from the owner's two-line polo artwork (`logo-lettre-deux-lignes-noir.svg`). The coffee mugs use
 this print on both sides. `icon-192.png` is the original file. The logo belongs to Froment Software.
 The lit signs use `neon.css` to apply white lettering and a soft halo. Both versions use the same icon.
+`courtyard.svg` diffuses the same artwork to light the backplate and the air around the raised letters.
 
 `panorama.jpg` joins four views of the training office. Regenerate it with
 `./build/admintool panorama assets/panorama.jpg` after building the game.

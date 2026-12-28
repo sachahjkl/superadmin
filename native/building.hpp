@@ -131,7 +131,8 @@ struct Typeface {
 };
 
 inline constexpr std::array pictureFiles{
-    "badges.png","copies.png","coffee.png","meeting.png","rug.png","founder.jpg","landscape.png","portrait.png"
+    "badges.png","copies.png","coffee.png","meeting.png","rug.png","founder.jpg","landscape.png","portrait.png",
+    "courtyard.png"
 };
 
 struct Artwork {

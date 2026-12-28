@@ -121,6 +121,11 @@ icon and individual illuminated letters proud of the backplate. Their returns, b
 remain visible from the side. Use the outline of the printed artwork. Keep the overhead beam and all
 direction signs clear. Use the smaller signs as secondary wayfinding.
 
+The large sign needs both depth and neon light in daylight. Keep a polished return behind a
+narrow luminous edge. Let the green tile and cold white lettering cast light on the backplate.
+A second, weaker halo follows the raised faces. Prepare both from the same artwork at build time.
+Depth must cut off both layers at real obstructions. Keep the glow visible without full-screen bloom.
+
 Use the visual hierarchy of airport and road signs for navigation. Keep a deep navy field, large mixed-case
 white destination names and a single, clear direction for each group. Make arrows a shape, independent
 of the font. Reserve a contrasting identification panel for a floor or suite code. Align the letters

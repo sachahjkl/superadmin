@@ -738,6 +738,7 @@ struct Renderer::Impl {
             const auto texture=[&]() {
                 switch (mark.face) {
                     case Face::Neon: return neon;
+                    case Face::Halo: return pictures[8];
                     case Face::Notice: return pictures[std::clamp(mark.design,0,3)];
                     case Face::Rug: return pictures[4];
                     case Face::Founder: return pictures[5];
@@ -746,10 +747,12 @@ struct Renderer::Impl {
                     default: return froment;
                 }
             }();
+            if (mark.face==Face::Halo) BeginBlendMode(BLEND_ADDITIVE);
             rlSetTexture(texture.id);
             rlBegin(RL_QUADS);
-            quad(pose,-x,x,-y,y,0,0,1,1,WHITE);
+            quad(pose,-x,x,-y,y,0,0,1,1,mark.color);
             rlEnd();
+            if (mark.face==Face::Halo) EndBlendMode();
             return;
         }
         char buffer[48];
@@ -886,6 +889,7 @@ struct Renderer::Impl {
         });
         rlEnd();
         for (const auto &d:opaque) for (const auto &mark:d.model->marks) {
+            if (mark.face==Imprint::Face::Halo && !floor.lights) continue;
             auto pose=d.pose*mark.pose;
             if (view.reads(pose,mark.size,mark.size.y*209.f)) imprint(mark,pose);
         }

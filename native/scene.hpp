@@ -81,7 +81,7 @@ struct Imprint {
     Color color;
     bool mono;
     float radius = 0, taper = 0;
-    enum class Face { Text, Print, Neon, Notice, Rug, Founder, Landscape, YellowKing } face = Face::Text;
+    enum class Face { Text, Print, Neon, Halo, Notice, Rug, Founder, Landscape, YellowKing } face = Face::Text;
     int design = 0;
 };
 struct Parts {
