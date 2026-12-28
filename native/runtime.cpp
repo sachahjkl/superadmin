@@ -1420,6 +1420,7 @@ struct Projection {
                 result->people = previous->people;
                 result->byId = previous->byId;
                 result->order = previous->order;
+                result->landings = previous->landings;
                 result->history = previous->history;
                 result->attention = previous->attention;
                 result->working = previous->working;
@@ -1547,6 +1548,7 @@ struct Projection {
         });
         result->people.reserve(sorted.size());
         result->byId.reserve(sorted.size());
+        std::map<LiftStop,string> floors;
         for (const auto *record : sorted) {
             const auto &p = record->person;
             result->byId.emplace(p.id, result->people.size());
@@ -1558,9 +1560,16 @@ struct Projection {
                 continue;
             }
             result->order.push_back(p.id);
+            if (p.root==p.id && p.slot>=0)
+                floors.try_emplace(LiftStop{projectKey(p),p.slot/6},p.id);
             if (attention(*record)) result->attention.push_back(p.id);
             else if (p.running) result->working.push_back(p.id);
             else result->standby.push_back(p.id);
+        }
+        for (const auto &[stop,id]:floors) {
+            const auto &p=*result->find(id);
+            result->landings.push_back({stop,id,fallback(p.project,"Administration")+"  /  "+
+                (stop.number<9 ? "0" : "")+std::to_string(stop.number+1)});
         }
         dirty = false;
         return result;

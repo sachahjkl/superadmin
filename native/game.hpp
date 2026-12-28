@@ -62,7 +62,7 @@ enum class Moment {
     Rest, Welcome, Watch, Aim, Recoil, Jab, Overhand, Slap, Raise, Sip, Lower, Spill,
     Profile, Turn, Carry, Laugh, Bending, Reach, Touch, Chair, Chase, CommandPage,
     Stamp, Damage, Repair, Shock, HipFire, OutsideFire, Spall, LcdOff, LcdColour, LcdMotion, LcdSettings, LcdTouch,
-    TeleportFirst, TeleportThird
+    TeleportFirst, TeleportThird, Cabin, Ride
 };
 struct Shot {
     string name;
@@ -109,6 +109,9 @@ private:
     std::unique_ptr<Signs> signs;
     std::unique_ptr<Renderer> renderer;
     std::unique_ptr<Floor> floor;
+    lift::Car car;
+    std::unique_ptr<Floor> landing;
+    string liftSession;
     std::unordered_map<string,Entity> catalog;
     std::deque<std::unique_ptr<Floor>> cache;
     std::deque<ReturnPoint> history;
@@ -196,6 +199,10 @@ private:
     void spawn(const string &name,std::optional<Pose> at={});
     void insert(Entity e,PropState prop);
     void tickObjects(float dt);
+    void useLift(const Entity &button);
+    void cancelLift();
+    void tickLift(float dt);
+    void slideLift();
     void unseat();
     void disturbance(int i);
     bool targetingGrumbo() const;

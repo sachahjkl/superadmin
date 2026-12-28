@@ -43,3 +43,13 @@ Furniture can move while a player is away. Check the standing space on arrival, 
 chair and when switching off noclip. If something blocks the view's old position, keep the direction and
 find the nearest clear floor. If there is no supported position nearby, use the atrium. A change to the
 player's position must never move furniture, reset a desk or throw another person out of the way.
+
+The passenger lift connects occupied department floors and the executive office. Build the stop list on
+the inventory worker. Select a department and floor by identity. A change of directory order cannot redirect a ride.
+Keep the call button and the cabin controls separate from the express links. Both touch and keyboard use the same buttons.
+
+Simulate travel in the cabin frame. The shaft moves past the window as the car accelerates and brakes.
+Each physics world has the same cabin. Exchange worlds only at rest behind closed doors. Preserve the passenger's
+position relative to the cabin and the direction of view. Leave furniture in its own world. Reverse closing doors
+on obstruction. Reject an occupied destination cabin. If a load fails or the connection changes, invalidate the
+ride ticket and reopen at the source. Never save a door halfway through a ride.

@@ -81,6 +81,7 @@ void Game::requestFloor(string id,bool force,Arrival mode) {
     if (!state->online) return;
     if (floor && changed) save();
     if (force) {
+        cancelLift();
         arrival=mode;
         destination=std::move(id);
         arriving=true;
@@ -97,6 +98,7 @@ void Game::observe() {
     bool newState=latest!=state || revision==0;
     const bool connectionChanged=changeConnection(*state,*latest);
     if (connectionChanged) {
+        cancelLift();
         touch.cancel();
         blockClick=true;
         aligning=false;
@@ -185,7 +187,7 @@ void Game::observe() {
             arrival=Arrival::Place;
         }
     }
-    if (pendingLayout && floor && !arriving && !preparing && clock>=nextLayout && state->online &&
+    if (pendingLayout && floor && !car.busy() && !arriving && !preparing && clock>=nextLayout && state->online &&
         options.capture.empty() && !floor->physics.holding()) {
         if (!state->find(focus)) {
             for (const auto &room:floor->level.suites) {
@@ -211,6 +213,8 @@ void Game::save() {
     nextSave=clock+2;
 }
 void Game::discard() {
+    cancelLift();
+    car={};
     if (floor) {
         release(false);
         save();
@@ -229,7 +233,14 @@ void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
         release(false);
         save();
         if (floor->level.key==next->level.key) retire(std::move(floor));
-        else cache.push_back(std::move(floor));
+        else {
+            // A shortcut can leave an open landing behind in the cache.
+            if (car.aperture>0) {
+                car.aperture=0;
+                slideLift();
+            }
+            cache.push_back(std::move(floor));
+        }
     }
     for (auto it=cache.begin();it!=cache.end();) {
         if ((*it)->level.key==next->level.key) {
@@ -257,10 +268,13 @@ void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
     effects.reset();
     aim={};
     blockClick=true;
+    if (car.busy()) return;
     if (!keepPose) {
+        car={};
         arrive();
         return;
     }
+    if (car.aperture>0) slideLift();
     if (seated) unseat();
     else if (!player.flying()) {
         const Pose eye=player.eye();
@@ -275,7 +289,24 @@ void Game::receive(std::unique_ptr<Prepared> built) {
         builder.discard(std::move(built->floor));
         return;
     }
+    if (car.busy()) {
+        preparing=false;
+        if (liftSession.empty() || built->floor->level.projectID!=car.selected.project ||
+            built->floor->level.floor!=car.selected.number || !includes(*built->floor,liftSession,*state)) {
+            builder.discard(std::move(built->floor));
+            cancelLift();
+            return;
+        }
+        renderer->upload(*built);
+        landing=std::move(built->floor);
+        return;
+    }
     bool rebuild=floor && !arriving && built->floor->level.key==floor->level.key;
+    if (!arriving && !rebuild && car.phase!=lift::Phase::Closed) {
+        builder.discard(std::move(built->floor));
+        pendingLayout=true;
+        return;
+    }
     if (rebuild && (floor->physics.holding() || changed)) {
         builder.discard(std::move(built->floor));
         pendingLayout=true;
@@ -295,6 +326,7 @@ void Game::remember() {
 }
 
 void Game::jump(Pose pose,bool flying,Arrival mode) {
+    cancelLift();
     repairTarget=-1;
     chase={};
     cup.stop();
@@ -352,6 +384,7 @@ void Game::arrive() {
 }
 
 void Game::go(const string &id,bool rememberPosition) {
+    cancelLift();
     const auto *p=state->find(id);
     if (!p) { notify("This destination is no longer available.",true); returning.reset(); return; }
     if (p->slot<0 || p->root.empty()) {
@@ -388,6 +421,7 @@ void Game::go(const string &id,bool rememberPosition) {
 }
 
 void Game::visit(const string &id) {
+    cancelLift();
     const auto *p=state->find(id);
     if (!p) { notify("This destination is unavailable.",true); return; }
     if (!state->online) { go(id); return; }

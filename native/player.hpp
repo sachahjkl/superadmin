@@ -18,6 +18,7 @@ public:
     Pose eye(bool bob = false) const;
     Pose arrival(const Physics &physics, Pose requested, Pose fallback) const;
     void warp(Pose eye);
+    void translate(V offset) { feet+=offset; }
     void turn(Vector2 mouseDelta, float sensitivity = 0.0025f, bool invert = false);
     void kick(float pitch);
     Step step(const Physics &physics, Motion input, float dt);

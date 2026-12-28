@@ -6,6 +6,7 @@
 #include "coffee.hpp"
 #include "defibrillator.hpp"
 #include "equipment.hpp"
+#include "lift.hpp"
 
 namespace office {
 
@@ -43,6 +44,7 @@ struct Frame {
     float repair = -1;
     bool approved = false;
     CommandWall wall;
+    lift::Car car;
     std::optional<avatar::Frame> avatar;
     V surface{0,0,.042f};
     float wave = 0;

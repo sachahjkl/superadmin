@@ -1,4 +1,4 @@
-#include "scene.hpp"
+#include "cabin.hpp"
 
 namespace office {
 namespace {
@@ -344,25 +344,10 @@ void resources(Level &level) {
          "NO LIVE DEMOS IN THE ATRIUM", ink, true, ry(PI * .5f));
 }
 
-void lift(Level &level) {
+void passengerLift(Level &level) {
     constexpr float x = -4.3f;
     constexpr float z = 14.51f;
-    block(level, {x, 1.72f, z + .24f}, {2.80f, 3.44f, .24f}, trim, Finish::Metal);
-    level.fixed.box({x, 1.33f, z - .06f}, {2.78f, 2.66f, .16f}, rgb(0x555e61), Finish::Brushed, .03f);
-    auto doors = fixture("lift.doors", "Call lift", Use::Lift, {{x, 1.17f, z - .16f}}, {1.78f, 2.30f, .18f});
-    for (float side : {-.45f, .45f}) {
-        doors.parts.box({side, 0, 0}, {.884f, 2.30f, .15f}, steel, Finish::Brushed, .028f);
-        doors.parts.box({side, -.96f, -.078f}, {.85f, .21f, .015f}, trim, Finish::Metal, .009f);
-        doors.parts.box({side, .12f, -.079f}, {.035f, 1.72f, .009f}, rgb(0xc9d2cc), Finish::Brushed);
-    }
-    doors.parts.companySign({{.45f,.40f,-.094f},ry(PI)},.65f);
-    level.add(std::move(doors));
-
-    auto call = fixture("lift.call", "Call lift", Use::Lift, {{x + 1.14f, 1.22f, z - .18f}}, {.17f, .36f, .11f});
-    call.parts.box({}, {.17f, .36f, .08f}, trim, Finish::Metal, .022f);
-    call.parts.cylinder({0, -.036f, -.044f}, .042f, .025f, amber, Finish::Light, rx(PI * .5f), 18);
-    call.parts.box({0, .087f, -.045f}, {.055f, .030f, .01f}, steel, Finish::Brushed);
-    level.add(std::move(call));
+    office::lift::cabin(level,false);
 
     constexpr Color gold = rgb(0xffce56);
     constexpr Color velvet = rgb(0x421537);
@@ -372,7 +357,7 @@ void lift(Level &level) {
     royal.label = "Executive office";
     royal.use = Use::Executive;
     royal.value = 1;
-    royal.bounds = {{{x-1.14f,1.45f,z-.20f}}, {.42f,.44f,.12f}};
+    royal.bounds = {{{x-1.14f,1.45f,z-.39f}}, {.42f,.44f,.12f}};
     Parts &p = royal.parts;
     p.box({0,0,.038f},{.42f,.44f,.044f},gold,Finish::Brushed,.016f);
     p.box({0,0,.013f},{.393f,.413f,.012f},velvet,Finish::Enamel,.005f);
@@ -392,9 +377,9 @@ void lift(Level &level) {
     p.ball({0,.006f,-.051f},{.021f,.021f,.016f},gold,Finish::Metal);
     level.add(std::move(royal));
 
-    level.fixed.box({x, 2.53f, z - .169f}, {.82f, .285f, .08f}, ink, Finish::Metal, .019f);
+    level.fixed.box({x, 2.53f, z - .37f}, {.82f, .285f, .08f}, ink, Finish::Metal, .019f);
     const string number=(level.floor<9 ? "0" : "")+std::to_string(level.floor+1);
-    sign(level, {x, 2.53f, z - .212f}, {.66f, .155f}, number, amber);
+    sign(level, {x, 2.53f, z - .415f}, {.66f, .155f}, number, amber);
     level.fixed.box({x, .004f, 13.62f}, {1.95f, .008f, .77f}, teal, Finish::Rubber, .008f);
     sign(level, {x, .012f, 13.62f}, {1.09f, .088f}, "WAIT FOR CHIME", paper, false, rx(-PI * .5f));
     for (float line : {13.32f, 13.91f}) {
@@ -970,7 +955,7 @@ void addAmenities(Level &level, const Snapshot &) {
     }
     level.fixed.box({0, 3.411f, 11.981f}, {23.99f, .077f, .041f}, trim, Finish::Metal);
     resources(level);
-    lift(level);
+    passengerLift(level);
     breakRoom(level);
     washroom(level);
     level.landmarks.push_back({"Human Resources", {{-8.90f, 1.67f, 13.51f}, ry(PI)}});

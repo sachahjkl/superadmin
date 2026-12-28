@@ -163,7 +163,6 @@ string action(const Entity &e,const PropState &prop) {
         case Use::Fountain: return "Make a splash";
         case Use::Plant: return "Check on plant";
         case Use::Paper: return "Prepare a note";
-        case Use::Lift: return "Call lift";
         case Use::Directory: case Use::Board: return "Open Dispatch";
         case Use::HR: return "Open Equipment";
         case Use::Screen: return "Inspect";

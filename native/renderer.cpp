@@ -893,6 +893,59 @@ struct Renderer::Impl {
         }
     }
 
+    void liftDisplay(const lift::Car &car,const Level &level,const Snapshot &state,const View &view) {
+        const bool office=view.eye.pos.z>26;
+        const Pose base{lift::sill(office)};
+        if (Vector3DistanceSqr(base.pos,view.eye.pos)>36) return;
+        const Pose panel=base.at({-.62f,1.85f,2.173f},ry(PI));
+        const Pose header=base.at({0,2.373f,.205f});
+        const bool active=office==car.executive && car.phase!=lift::Phase::Closed;
+        const bool moving=active && car.phase==lift::Phase::Moving;
+        const auto &stops=state.landings;
+        const int chosen=lift::index(stops,active ? car.selected : LiftStop{level.projectID,level.floor});
+        string_view selection=chosen<0 ? "Main office" : string_view(stops[chosen].label);
+        if (active && car.busy() && car.toOffice) selection="CEO";
+        string current=office ? "CEO" : "F "+std::to_string(level.floor+1);
+        if (active && car.phase==lift::Phase::Loading) current="PREPARING";
+        if (moving) {
+            const int i=car.start+int(std::round((car.end-car.start)*car.progress()));
+            current=car.end>car.start ? "UP   " : "DOWN   ";
+            current+=i<0 ? "Lobby" : i>=int(stops.size()) ? "CEO" : stops[i].label;
+        }
+        constexpr Color lit=rgb(0xffcd6a);
+        if (view.reads(header,{1.2f,.15f},5)) lettering(fonts.bold,header,{1.18f,.109f},current,lit);
+        if (view.reads(panel,{.82f,.42f},5)) {
+            lettering(fonts.bold,panel.at({0,.087f,0}),{.74f,.105f},current,lit);
+            lettering(fonts.bold,panel.at({0,-.093f,0}),{.75f,.088f},selection,rgb(0x87fbea));
+        }
+        const Pose window=base.at({.46f,1.35f,2.221f},ry(PI));
+        if (!view.reads(window,{1,1.56f},5)) return;
+        rlSetTexture(rlGetTextureIdDefault());
+        rlBegin(RL_QUADS);
+        const float shift=std::remainder(moving ? car.travel() : 0.f,4.f);
+        for (int i=-6;i<=6;++i) {
+            const float y=i*.5f-shift;
+            auto stripe=[&](float x,float w,float h,Color c) {
+                const float lo=std::max(-.78f,y-h),hi=std::min(.78f,y+h);
+                if (lo<hi) quad(window,x-w,x+w,lo,hi,0,1,1,0,c);
+            };
+            stripe(0,.5f,.053f,rgb(0x273945));
+            stripe(0,.5f,.036f,rgb(0x536973));
+            stripe(0,.5f,.025f,rgb(0x354956));
+            for (float side:{-1.f,1.f}) {
+                stripe(side*.363f,.026f,.049f,rgb(0x162028));
+                stripe(side*.363f,.012f,.012f,rgb(0x99a7aa));
+            }
+            stripe(.28f,.041f,.017f,lit);
+            if (i%4==0) {
+                stripe(-.06f,.268f,.083f,rgb(0x71828b));
+                stripe(-.06f,.256f,.068f,rgb(0x1d343b));
+                for (int j=-3;j<=3;++j) stripe(-.06f+j*.07f,.031f,.048f,rgb(0xaffff4));
+            }
+        }
+        rlEnd();
+    }
+
     void signage(const Frame &frame,const Settings &settings,const Floor &floor,const Snapshot &state,
                  const View &view) {
         const auto &level=floor.level;
@@ -915,6 +968,7 @@ struct Renderer::Impl {
         if (level.clockCase>=0 && floor.physics.present(level.clockCase))
             hands(clockDial(floor.physics.object(level.clockCase)));
         rlEnd();
+        liftDisplay(frame.car,level,state,view);
         for (size_t i=0;i<opaque.size();++i) for (const auto &mark:opaque[i].model->marks) {
             const auto &d=opaque[i];
             if (mark.face==Imprint::Face::Halo && !floor.lights) continue;

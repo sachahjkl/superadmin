@@ -310,6 +310,10 @@ void Game::placeDoor() {
     }
     V n=Vector3Normalize({hit.normal.x,0,hit.normal.z});
     V centre{hit.point.x,1.202f,hit.point.z};
+    if (lift::inside(centre+n*.15f-lift::sill(centre.z>26))) {
+        notify("Place express doors outside the lift.");
+        return;
+    }
     Pose pose{centre+n*.091f,ry(std::atan2(n.x,n.z))};
     for (float x:{-.57f,0.f,.57f}) for (float y:{-.88f,.1f,.91f}) {
         V from=pose.point({x,y,.6f});
@@ -585,7 +589,7 @@ void Game::use() {
         case Use::Screen: open(Page::Inspect,e.person); break;
         case Use::Tray: open(Page::Queue,e.person); break;
         case Use::Directory: case Use::Board: open(Page::Dispatch); break;
-        case Use::Lift: audio.sound(Sound::Lift); open(Page::Dispatch); break;
+        case Use::Lift: useLift(e); break;
         case Use::Executive: executive(e.value>0); break;
         case Use::Equipment: equip(Tool(std::clamp(e.value,0,int(Tool::Count)-1))); break;
         case Use::HR: open(Page::Tools); break;

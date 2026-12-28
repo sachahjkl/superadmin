@@ -50,7 +50,11 @@ void Game::input(float dt) {
         audio.sound(Sound::Switch,.5f);
         return;
     }
-    if (pressed(KEY_F6)) { executive(!inExecutiveOffice(player.eye().pos)); return; }
+    if (pressed(KEY_F6)) {
+        const auto eye=player.eye().pos;
+        executive(!inExecutiveOffice(eye) && !lift::inside(eye-lift::sill(true)));
+        return;
+    }
     if (inExecutiveOffice(player.eye().pos) && (pressed(KEY_PAGE_UP) || pressed(KEY_PAGE_DOWN))) {
         turnPage(pressed(KEY_PAGE_DOWN) ? 1 : -1);
         return;
@@ -63,6 +67,7 @@ void Game::input(float dt) {
     if (pressed(KEY_HOME)) { remember(); jump(floor->level.spawn); return; }
     if (pressed(KEY_H)) prefs.hints=!prefs.hints;
     if (pressed(KEY_V) || fingers.pressed(A::Noclip)) {
+        cancelLift();
         unseat();
         if (player.flying()) {
             player.warp(player.arrival(floor->physics,player.eye(),floor->level.spawn));
@@ -221,7 +226,7 @@ void Game::tickObjects(float dt) {
         if (busy>=1) break;
     }
     audio.update(player.eye(),{1-courtyard,courtyard,wash,std::min(1.f,busy),radio,physics.holding(),
-                              alarm>0,radioPosition},dt);
+                              alarm>0,radioPosition,car.speed()},dt);
 }
 
 void Game::step(Motion motion,float dt) {
@@ -361,6 +366,7 @@ void Game::simulate(float dt) {
             }
         }
     }
+    tickLift(dt);
     tickObjects(dt);
     if (menu.page()==Page::Closed) {
         look();
@@ -404,6 +410,9 @@ void Game::prepareFrame(float dt) {
         }
     } else if (tool!=Tool::Hands) offset.z+=attack*.13f;
     frame.eye=player.eye(prefs.bob);
+    frame.car=car;
+    if (car.phase==lift::Phase::Moving)
+        frame.eye.pos.y-=.022f*(car.end>car.start ? 1 : -1)*std::sin(2*PI*car.fraction());
     frame.fov=prefs.fov-zoom*std::min(19.f,prefs.fov*.28f)+(coffee>0 && player.speed()>6.7f ? 5 : 0);
     frame.time=time;
     frame.local=builder.wallTime();

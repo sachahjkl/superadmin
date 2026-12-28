@@ -37,6 +37,7 @@ public:
     Pose object(int index) const;
     void nearby(V centre, V halfExtent, vector<int> &objects, vector<int> &fallen) const;
     void moveObject(int index, Pose pose);
+    bool occupied(V centre,V halfExtent) const;
     bool canRestoreChair(int chair, int employee, Pose home) const;
     void step(float dt);
     vector<Contact> contacts();

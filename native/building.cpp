@@ -82,7 +82,7 @@ SavedFloor Floor::save() const {
         const auto &e=level.objects[i];
         bool removed=!physics.present(int(i));
         if (removed && (!s.prop.empty() || !s.target.empty())) continue;
-        if (e.key.empty() || (!removed && !s.changed && !s.switched && s.prop.empty() && s.target.empty())) continue;
+        if (e.use==Use::Lift || e.key.empty() || (!removed && !s.changed && !s.switched && s.prop.empty() && s.target.empty())) continue;
         Pose p=(removed || e.use==Use::Door || e.use==Use::Clock) ? s.home : physics.object(int(i));
         out.changes.push_back({e.key,s.prop,s.target,p,removed,s.switched});
     }
@@ -202,6 +202,7 @@ std::unique_ptr<Prepared> prepareLevel(const Job &job, Store &store, uint64_t si
         } else {
             auto &state=floor.objects[it->second];
             auto &object=level.objects[it->second];
+            if (object.use==Use::Lift) continue;
             if (c.removed) removals.push_back(it->second);
             else if (object.mass>0) moved.emplace_back(it->second,c.pose);
             state.changed=true;
@@ -230,7 +231,8 @@ std::unique_ptr<Prepared> prepareLevel(const Job &job, Store &store, uint64_t si
         auto &e=level.objects[i];
         floor.track(int(i));
         if (e.mass<=0 && e.use!=Use::Shortcut && floor.physics.present(int(i))) {
-            const float swing=e.use==Use::Clock ? clockTravel : e.use==Use::Door ? e.bounds.size.x : 0;
+            const float swing=e.use==Use::Clock ? clockTravel :
+                              e.use==Use::Door || e.use==Use::Lift ? e.bounds.size.x : 0;
             index.objects.add(e.bounds.pose.pos,objectRadius(e)+swing,int(i));
         }
         p->objects.push_back(tessellate(e.parts));
@@ -529,7 +531,7 @@ void Builder::capture(Capture image) {
 }
 bool Builder::flushed() const {
     std::lock_guard lock(impl->mutex);
-    return !impl->active && impl->idle();
+    return !impl->active && !impl->prepared && impl->idle();
 }
 string Builder::error() {
     std::lock_guard lock(impl->mutex);

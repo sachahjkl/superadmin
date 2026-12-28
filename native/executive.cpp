@@ -1,4 +1,4 @@
-#include "scene.hpp"
+#include "cabin.hpp"
 
 namespace office {
 namespace {
@@ -561,10 +561,14 @@ void bunker(Level &level) {
 
 void royalLift(Level &level) {
     const Pose rear{{0,0,46},ry(PI)};
-    level.wall(rear,{0,3.4f,-.1f},{20,6.8f,.2f},walnut,Finish::Wood);
+    level.wall(rear,{0,4.7f,-.1f},{20,4.2f,.2f},walnut,Finish::Wood);
+    for (float side:{-1.f,1.f})
+        level.wall(rear,{side*5.7f,1.3f,-.1f},{8.6f,2.6f,.2f},walnut,Finish::Wood);
     Parts backdrop;
-    backdrop.box({0,3.46f,.07f},{19.9f,6.3f,.14f},midnight,Finish::Cloth);
-    border(backdrop,{0,3.4f,.17f},19.3f,6.16f,.075f,.13f,gold);
+    backdrop.box({0,4.605f,.07f},{19.9f,4.01f,.14f},midnight,Finish::Cloth);
+    for (float side:{-1.f,1.f})
+        backdrop.box({side*5.675f,1.3f,.07f},{8.55f,2.6f,.14f},midnight,Finish::Cloth);
+    border(backdrop,{0,4.625f,.17f},19.3f,3.71f,.075f,.13f,gold);
     backdrop.companySign({{0,4.68f,.242f}},4.18f);
     border(backdrop,{0,4.68f,.247f},4.21f,1.52f,.051f,.082f,gold);
     level.fixed.add(backdrop,rear);
@@ -582,25 +586,18 @@ void royalLift(Level &level) {
         level.solids.push_back({bay.at({0,3,.32f}),{4.48f,6,.64f}});
     }
 
-    Entity lift;
-    lift.key = "executive/lift";
-    lift.use = Use::Executive;
-    lift.value = -1;
-    lift.label = "Main office";
-    lift.bounds = {rear.at({0,1.67f,.39f}),{3.24f,3.34f,.5f}};
-    Parts &p = lift.parts;
-    p.box({0,0,-.093f},{3.24f,3.34f,.314f},ebony,Finish::Wood,.04f);
-    border(p,{0,0,.11f},2.75f,2.88f,.17f,.18f,gold);
-    border(p,{0,0,.17f},2.67f,2.8f,.04f,.13f,bronze);
-    for (float side : {-1.f,1.f}) {
-        p.box({side*.672f,0,.098f},{1.332f,2.84f,.062f},gold,Finish::Brushed);
-        border(p,{side*.672f,0,.143f},1.086f,2.52f,.026f,.04f,bronze);
-        p.box({side*.672f,0,.164f},{.43f,.43f,.036f},bronze,Finish::Metal,0,rz(PI*.25f));
-        p.box({side*.672f,0,.185f},{.33f,.33f,.025f},gilt,Finish::Metal,0,rz(PI*.25f));
-    }
-    p.box({0,1.45f,.221f},{1.97f,.37f,.056f},midnight,Finish::Enamel,.019f);
-    p.mark({{0,1.45f,.256f}},{1.69f,.2f},"Main office",WHITE);
-    level.add(std::move(lift));
+    lift::cabin(level,true);
+    Entity link;
+    link.key="executive/lift";
+    link.use=Use::Executive;
+    link.value=-1;
+    link.label="Main office";
+    link.bounds={{{1.11f,1.74f,45.32f}},{.49f,.31f,.10f}};
+    link.parts.box({},{.49f,.31f,.10f},gold,Finish::Brushed,.02f);
+    link.parts.mark({{0,0,-.052f},ry(PI)},{.44f,.083f},link.label,midnight);
+    level.add(std::move(link));
+    level.fixed.box({0,2.52f,45.35f},{1.2f,.34f,.08f},midnight,Finish::Metal);
+    level.signs.push_back({{{0,2.52f,45.30f},ry(PI)},{1,.19f},"CEO",gold});
     level.landmarks.push_back({"Executive office",{{1.44f,1.62f,44.22f},ry(.16f)}});
 }
 

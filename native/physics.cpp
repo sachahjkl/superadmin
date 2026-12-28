@@ -617,6 +617,26 @@ void Physics::nearby(V centre, V halfExtent, vector<int> &objects, vector<int> &
     impl->world.GetBroadPhaseQuery().CollideAABox(bounds, bodies, layers);
 }
 
+bool Physics::occupied(V centre,V halfExtent) const {
+    const J::AABox bounds(jv(centre-halfExtent),jv(centre+halfExtent));
+    struct Sensor final : J::CollideShapeBodyCollector {
+        const Impl &scene;
+        const J::AABox &bounds;
+        bool blocked=false;
+        Sensor(const Impl &s,const J::AABox &b):scene(s),bounds(b) {}
+        void AddHit(const J::BodyID &id) override {
+            const J::BodyLockRead body(scene.world.GetBodyLockInterfaceNoLock(),id);
+            if (body.Succeeded() && bounds.Overlaps(body.GetBody().GetWorldSpaceBounds())) {
+                blocked=true;
+                ForceEarlyOut();
+            }
+        }
+    } sensor(*impl,bounds);
+    impl->world.GetBroadPhaseQuery().CollideAABox(bounds,sensor,
+        J::SpecifiedBroadPhaseLayerFilter(J::BroadPhaseLayer(moving)));
+    return sensor.blocked;
+}
+
 void Physics::moveObject(int index, Pose pose) {
     if (!present(index) || !valid(pose)) return;
     auto &prop = impl->props[index];

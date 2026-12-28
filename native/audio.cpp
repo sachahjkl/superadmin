@@ -594,6 +594,7 @@ struct Room {
         radio += move * ((target.radio ? radioSource.gain : 0.f) - radio);
         radioPan += move * (radioSource.pan - radioPan);
         grab += move * (float(target.grab) - grab);
+        level.motor += move * (target.motor - level.motor);
         alarm += move * (float(target.alarm) - alarm);
 
         const double t = double(frame++) / sampleRate;
@@ -641,7 +642,8 @@ struct Room {
                                          .017f * hiss);
         const float radioEcho = .13f * radio * radioTune(tuneTime - .036);
         const Stereo panned = balance({broadcast, radioPan});
-        const float common = roomTone + breeze + wash + held + siren;
+        const float motor=level.motor*(.059f*wave(t*78)+.022f*wave(t*157)+.04f*strain);
+        const float common = roomTone + breeze + wash + held + siren + motor;
         return {
             common + stereoAir * left.band(.004f, .29f) + .77f * bird +
                 panned.left + radioEcho,

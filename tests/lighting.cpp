@@ -21,7 +21,8 @@ static void executiveLighting() {
         for (float z : {26.f,36.f,46.f}) assert(sample(lighting,x,z,3)>170);
     }
     assert(sample(lighting,0,26.2f,3)>170);
-    assert(sample(lighting,0,46,3)>170);
+    assert(sample(lighting,0,46,3)<100);
+    assert(sample(lighting,0,47.98f,3)>170);
     assert(sample(lighting,0,36,3)==0);
     for (float side : {-1.f,1.f}) {
         for (float x : {11.f,14.f,16.f}) assert(sample(lighting,side*x,wingCentre,2)>80);

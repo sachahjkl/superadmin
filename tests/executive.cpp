@@ -51,7 +51,7 @@ void layout(const Level &level) {
         path(level,{x,0,40},{x,0,28});
         path(level,{x,0,37},{x*.32f,0,37});
     }
-    for (V point : {V{0,-.05f,36},V{0,6.85f,36},V{0,1,25.95f},V{0,1,46.05f},
+    for (V point : {V{0,-.05f,36},V{0,6.85f,36},V{0,1,25.95f},V{0,1,47.98f},
                     V{-10.05f,1,36},V{10.05f,1,36}}) {
         assert(std::any_of(level.solids.begin(),level.solids.end(),[&](const Bounds &b){return inside(b,point);}));
     }

@@ -120,6 +120,16 @@ struct Person {
     bool needsYou() const { return !requests.empty() || duty == Duty::Failed; }
 };
 
+struct LiftStop {
+    string project;
+    int number = 0;
+    auto operator<=>(const LiftStop &) const = default;
+};
+struct Landing {
+    LiftStop stop;
+    string session, label;
+};
+
 struct Snapshot {
     int64_t epoch = 0;
     uint64_t revision = 0;
@@ -128,6 +138,7 @@ struct Snapshot {
     vector<Person> people;
     std::unordered_map<string, size_t> byId;
     vector<string> order, attention, working, standby, history;
+    vector<Landing> landings;
     vector<Item> agents, models, projects;
     string agentsDirectory, modelsDirectory;
     std::array<string,9> pins{};

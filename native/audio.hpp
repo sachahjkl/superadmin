@@ -14,6 +14,7 @@ struct Ambience {
     float office = 0, outside = 0, washroom = 0, busy = 0;
     bool radio = false, grab = false, alarm = false;
     V radioPosition{};
+    float motor = 0;
 };
 class Audio {
 public:

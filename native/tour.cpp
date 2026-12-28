@@ -123,6 +123,8 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"68-clock",lookAt({4.97f,2.34f,37.46f},{9.62f,2.61f,wingCentre}),64,Tool::Hands,false},
         {"69-bunker",lookAt({10.71f,1.65f,38.52f},{17,1.46f,wingCentre}),64,Tool::Hands,false},
         {"70-trophies",lookAt({-11.79f,1.61f,38.43f},{-17.4f,1.74f,wingCentre}),58,Tool::Hands,false},
+        {"lift-cabin",gaze({lift::sill(false)},{0,1.47f,-1.34f},{0,1.22f,1.5f}),82,Tool::Hands,false,false,Page::Closed,{},Moment::Cabin},
+        {"lift-travel",gaze({lift::sill(false)},{.06f,1.6f,.46f},{0,1.36f,2.18f}),65,Tool::Hands,false,false,Page::Closed,{},Moment::Ride},
     };
     for (int i=0;i<int(Tool::Count);++i)
         shots.push_back({"equipment-"+std::to_string(i+1),gaze(room,{-.02f,1.62f,-3.04f},{.46f,1.21f,-8.6f}),65,Tool(i)});
@@ -144,6 +146,17 @@ void Game::capture() {
         if (s.menu!=Page::Closed) menu.open(s.menu,*state,s.id);
     }
     player.warp(s.eye);
+    if (s.moment==Moment::Cabin || s.moment==Moment::Ride) {
+        car.selected={floor->level.projectID,floor->level.floor};
+        car.open();
+        car.step(1,true);
+        if (s.moment==Moment::Ride) {
+            car.close(lift::index(state->landings,car.selected),int(state->landings.size()),true);
+            car.step(1,true);
+            car.step(.41f*car.duration,true);
+        }
+        slideLift();
+    }
     tool=s.tool;
     if (s.moment==Moment::Chair) spawn("Office chair",Pose{{.44f,.535f,8.33f},ry(-.42f)});
     look();
@@ -249,6 +262,10 @@ void Game::capture() {
     }
     if (s.moment==Moment::Welcome) welcome();
     else renderer->draw(frame,settings,*floor,*state,effects);
+    if (s.moment==Moment::Cabin || s.moment==Moment::Ride) {
+        car={};
+        slideLift();
+    }
     bones=previousBones;
     g.job=previousJob;
     repairTarget=-1;
@@ -314,6 +331,19 @@ void Game::scenario() {
         return false;
     };
     if (arriving) return;
+    auto liftButton=[&](string key) {
+        const auto id=(car.executive ? "executive.lift." : "amenities.lift.")+key;
+        auto button=std::ranges::find(level.objects,id,&Entity::key);
+        expect(button!=level.objects.end(),"missing cabin control");
+        player.warp(lookAt(player.eye().pos,button->bounds.pose.pos));
+        look();
+        const auto target=interaction();
+        expect(target.use && target.object==button-level.objects.begin(),"cannot reach cabin control");
+        fingers.actionTarget=target;
+        fingers.buttons[int(TouchAction::Use)].pressed=true;
+        touchAction();
+        fingers={};
+    };
     switch (scenarioStep) {
         case 0: {
             expect(leader!=level.stations.end(),"missing initial office");
@@ -689,11 +719,84 @@ void Game::scenario() {
             advance();
             break;
         }
-        case 15:
+        case 15: {
+            equip(Tool::Hands);
+            const V at=lift::sill(false);
+            player.warp(lookAt(at+V{0,1.62f,-1.47f},at+V{1.14f,1.22f,-.21f}));
+            look();
+            expect(interaction().use && level.objects[hit.index].key=="amenities.lift.call","missing lift call");
+            press(KEY_E);
+            expect(car.phase==lift::Phase::Opening && menu.page()==Page::Closed,"call did not open the car");
+            tickLift(1);
+            player.warp({player.eye().pos,ry(PI)});
+            for (int i=0;i<120 && player.eye().pos.z<at.z+1;++i)
+                player.step(floor->physics,{.forward=1},1.f/120);
+            expect(lift::inside(player.eye().pos-at),"could not walk into cabin");
+            expect(state->landings.size()>=3,"training lift lacks occupied floors");
+            liftButton("next");
+            expect(car.selected.number==1 && car.selected.project==level.projectID,"selector skipped second floor");
+            liftButton("go");
+            tickLift(.31f);
+            expect(car.phase==lift::Phase::Closing && car.aperture<1,"doors did not close");
+            const auto obsolete=ticket;
+            liftButton("open");
+            expect(car.phase==lift::Phase::Opening && ticket!=obsolete,"door reversal kept the old load");
+            auto late=std::make_unique<Prepared>();
+            late->ticket=obsolete;
+            receive(std::move(late));
+            expect(!landing && level.floor==0,"stale load changed floors");
+            tickLift(1);
+            liftButton("go");
+            const int chair=int(level.objects.size());
+            spawn("Office chair",Pose{at+V{0,.54f,0}});
+            tickLift(.25f);
+            expect(!car.busy() && car.aperture==1,"door closed through a chair");
+            remove(chair);
+            liftButton("go");
+            expect(car.busy(),"second floor request failed");
+            scenarioOrigin=player.eye();
+            advance();
+            break;
+        }
+        case 16: case 17: case 18: case 19: {
+            if (car.busy() || car.phase==lift::Phase::Opening) {
+                for (int i=0;i<60 && car.phase!=lift::Phase::Loading && car.phase!=lift::Phase::Open;++i)
+                    tickLift(1.f/60);
+                return;
+            }
+            const bool office=scenarioStep==17;
+            const V at=lift::sill(office);
+            expect(car.phase==lift::Phase::Open && car.executive==office && level.floor==(scenarioStep==19 ? 0 : 1)
+                   && lift::inside(player.eye().pos-at) && warp==0,"wrong physical lift arrival");
+            expect(Vector3Distance(player.eye().pos-at,scenarioOrigin.pos-lift::sill(false))<.035f,
+                   "cabin position changed during travel");
+            if (scenarioStep==16) liftButton("office");
+            if (scenarioStep==17 || scenarioStep==19) {
+                player.warp({player.eye().pos});
+                for (int i=0;i<120 && player.eye().pos.z>at.z-.92f;++i)
+                    player.step(floor->physics,{.forward=1},1.f/120);
+                expect(player.eye().pos.z<at.z-.9f,"could not walk out");
+                if (office) {
+                    player.warp({player.eye().pos,ry(PI)});
+                    for (int i=0;i<120 && player.eye().pos.z<at.z+1;++i)
+                        player.step(floor->physics,{.forward=1},1.f/120);
+                    liftButton("go");
+                    scenarioOrigin=player.eye();
+                    scenarioOrigin.pos+=lift::sill(false)-at;
+                }
+            }
+            if (scenarioStep==18) {
+                liftButton("previous");
+                liftButton("go");
+            }
+            advance();
+            break;
+        }
+        case 20:
             if (!builder.flushed()) return;
             std::puts("Training workday passed: Grumbo, prop, grab, throw, note, cosmetic impact, repair, chair, "
                       "interrupt, lift, return, glass, washroom, both screens, stamps, pin, saved layout, express door, "
-                      "return view, safe arrivals, throne, command wall, sip and spill.");
+                      "return view, safe arrivals, throne, command wall, sip and spill, passenger lift round trip.");
             quit=true;
             break;
     }

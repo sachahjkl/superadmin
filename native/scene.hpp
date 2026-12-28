@@ -252,6 +252,7 @@ struct Level {
     vector<Station> stations;
     vector<Suite> suites;
     vector<Destination> landmarks;
+    std::array<std::array<int,2>,2> liftDoors{{{-1,-1},{-1,-1}}};
     Pose spawn;
     void wall(Pose frame, V pos, V size, Color c, Finish f = Finish::Plaster, float bevel = 0) {
         fixed.box(frame.point(pos),size,c,f,bevel,frame.rot);
