@@ -335,6 +335,11 @@ void checkPose(const Staff &staff, const Skeleton &pose) {
     }
     checkJoint(staff,pose,LArm,LForearm);
     checkJoint(staff,pose,RArm,RForearm);
+    for (Bone forearm : {LForearm,RForearm}) {
+        const V upper = rotate(pose[forearm-1].rot,up);
+        const V lower = rotate(pose[forearm].rot,up);
+        require(Vector3DotProduct(upper,lower) >= std::cos(150*DEG2RAD),"elbow exceeds its hinge limit");
+    }
     checkJoint(staff,pose,LThigh,LShin);
     checkJoint(staff,pose,RThigh,RShin);
 }

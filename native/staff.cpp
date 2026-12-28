@@ -1253,7 +1253,7 @@ Skeleton animate(const Person &p, Pose seat, double time, float stand, float loo
         const V shoulder = pose[Chest].point({side*b.chest().x*.467f,height*.351f,0});
         const V sittingWrist = right ? action.right : action.left;
         const V standingWrist = shoulder+V{side*.055f,-.484f*b.height,-.074f+side*stride*step};
-        const V brace{side*.226f,.752f+.033f*transition,-.196f};
+        const V brace{side*.226f,.752f+.033f*transition,-.355f};
         V wrist = Vector3Lerp(Vector3Lerp(sittingWrist,brace,release),standingWrist,push);
         wrist.y += .089f*4*release*(1-release);
         if (question && right) {
@@ -1271,10 +1271,10 @@ Skeleton animate(const Person &p, Pose seat, double time, float stand, float loo
             const V spread = rotate(chestRotation,{hold,0,0});
             wrist = centre+spread*side;
         }
-        wrist += (carry ? V{0,.052f,.055f} : V{side*.095f,.127f,.060f})*recoil;
         const float reach = (p.duty == Duty::Working || p.duty == Duty::Retrying) ? 1-release : 0;
         const float typing = p.duty == Duty::Working ? reach : 0;
         const float support = carry || (question && right) ? 0 : release*(1-push);
+        wrist += (carry ? V{0,.052f,.055f} : V{side*.095f,.127f,.060f}*(1-support))*recoil;
         const V elbowPole{side*(right && question ? .86f : Lerp(.41f,.68f,reach)),
                           Lerp(-.81f,-.46f,reach)+.58f*typing+.85f*support,carry ? .37f : .23f+.72f*support};
         // Aim the rigid fingers at the key tops, then recover the wrist along the same axis.

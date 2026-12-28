@@ -8,6 +8,12 @@ for the other joints. A seated worker and a standing worker share the same relax
 Let contacts and gravity overcome the weak pull. Increase viscous damping near each hard stop.
 Jolt solves the capped torques with contacts at 120 Hz. Changing damping must never wake a body.
 
+The animated pose must fit the passive joint limits throughout the rise and stride. Otherwise the
+solver corrects the pose on the first tick and adds a kick even when there is no impact.
+Keep the bracing hands ahead of the shoulders so the elbows stay below their flexion limit.
+Reduce wrist recoil while the hands bear weight. Pulling a braced hand back can twist the
+upper arm past its stop as the sleeve turns around the shoulder.
+
 [Margison](https://www.youtube.com/watch?v=yY6vck8SuCY) and
 [NASA](https://www.nasa.gov/image-article/neutral-body-posture-specifications/) inform the relaxed curl.
 These are game settings. K is in N·m/rad, D in N·m·s/rad and the torque cap in N·m per axis.

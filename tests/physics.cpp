@@ -194,26 +194,33 @@ void handoff(Physics &physics) {
     const auto human = makeStaff(person).sizes;
     const auto goblin = makeGrumbo().sizes;
     physics.reset({});
+    auto check = [&](const Skeleton &pose, const auto &dimensions) {
+        physics.staff(0,pose,dimensions);
+        physics.topple(0,Head,{});
+        physics.step(tick);
+        const auto next = physics.pose(0);
+        for (int i = 0; i < BoneCount; ++i) {
+            const float speed = Vector3Distance(next[i].pos,pose[i].pos)/tick;
+            const auto q = compose(QuaternionInvert(pose[i].rot),next[i].rot);
+            const float turn = 2*std::acos(std::min(1.f,std::abs(q.w)));
+            assert(speed < .3f && turn < .02f);
+        }
+        physics.recover(0);
+    };
     for (int action = 0; action < 12; ++action) {
-        float speed = 0, turn = 0;
         for (int sample = 0; sample < 24; ++sample) {
             const float stand = float(sample % 3)/2, recoil = float(sample % 2);
             const float look = sample < 12 ? -1.23f : 1.23f;
             person.duty = Duty(action % 8);
             const auto pose = action < 8 ? animate(person,{},sample*.31,stand,look,recoil) :
                 animateGrumbo({},sample*.31f,sample*.21f,stand,Errand(action-8),1,look,recoil);
-            physics.staff(0,pose,action < 8 ? human : goblin);
-            physics.topple(0,Head,{});
-            physics.step(tick);
-            const auto next = physics.pose(0);
-            for (int i = 0; i < BoneCount; ++i) {
-                speed = std::max(speed,Vector3Distance(next[i].pos,pose[i].pos)/tick);
-                const auto q = compose(QuaternionInvert(pose[i].rot),next[i].rot);
-                turn = std::max(turn,2*std::acos(std::min(1.f,std::abs(q.w))));
+            check(pose,action < 8 ? human : goblin);
+            if (action < 8) {
+                for (float rise : {.18f,.25f,.32f,.4f,.55f,.72f})
+                    check(animate(person,{},sample*.31,rise,look,recoil),human);
+                check(animate(person,{},sample*.31,1,look,recoil,sample*.07f,1),human);
             }
-            physics.recover(0);
         }
-        assert(speed < .3f && turn < .02f);
     }
 }
 
@@ -256,13 +263,15 @@ void falls(Physics &physics) {
     person.duty = Duty::Working;
     const auto human = makeStaff(person).sizes;
     const auto goblin = makeGrumbo().sizes;
-    enum Origin { Straight, Seated, Walking, Held, Grumbo };
+    enum Origin { Straight, Seated, Rising, Standing, Walking, Held, Grumbo };
     struct Fall { Origin origin; Bone hit; V impulse; float time; };
     constexpr Fall cases[] = {
         {Straight,Chest,{0,0,-45},0}, {Seated,Chest,{0,0,32},.41f},
-        {Walking,Chest,{36,0,0},.82f}, {Held,Chest,{0,0,32},1.23f},
-        {Grumbo,Chest,{0,0,32},1}, {Walking,RForearm,{0,11,-58},2.05f},
-        {Walking,LShin,{0,0,-86},2.46f}, {Walking,LForearm,{0,53,-137},2.87f},
+        {Standing,Chest,{36,0,0},.82f}, {Held,Chest,{0,0,32},1.23f},
+        {Grumbo,Chest,{0,0,32},1}, {Standing,RForearm,{0,11,-58},2.05f},
+        {Standing,LShin,{0,0,-86},2.46f}, {Standing,LForearm,{0,53,-137},2.87f},
+        {Rising,LForearm,{0,11,-58},.31f}, {Walking,RForearm,{0,11,-58},.205f},
+        {Walking,LShin,{0,0,-86},.615f},
     };
     for (auto [origin,hit,impulse,time] : cases) {
         Level level;
@@ -274,6 +283,8 @@ void falls(Physics &physics) {
         physics.reset(level);
         const auto initial = origin == Straight ? employee() :
             origin == Grumbo ? animateGrumbo({},time,.3f,1,Errand::Mop,.8f,.3f,0) :
+            origin == Rising ? animate(person,{},time,.25f,-1.23f,1) :
+            origin == Walking ? animate(person,{},time,1,.5f,0,time,1) :
             animate(person,{},time,origin == Seated ? 0 : 1,.5f,0);
         const auto &dimensions = origin == Straight ? sizes : origin == Grumbo ? goblin : human;
         physics.staff(0,initial,dimensions);
