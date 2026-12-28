@@ -16,7 +16,7 @@ struct Person;
 
 enum class TouchAction {
     Dispatch, Tools, Settings, Back, Noclip, Watch, Jump, Crouch, Use, Inspect, Attention,
-    Pickup, Primary, Secondary, DoorTarget, Rotate, ReachNear, ReachFar, Camera, Recall, Count
+    Pickup, Primary, Secondary, DoorTarget, Rotate, ReachNear, ReachFar, Camera, Recall, Arrange, Count
 };
 
 inline constexpr auto touchActionCount = static_cast<unsigned>(TouchAction::Count);
@@ -37,6 +37,7 @@ struct TouchContext {
     bool doorTarget = false;
     bool attention = false;
     bool thirdPerson=false, approved=false;
+    bool throne=false;
 };
 
 // Only local actions and opening a menu are valid prompt shortcuts.

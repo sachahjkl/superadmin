@@ -250,6 +250,7 @@ struct Level {
     vector<Panel> screens;
     vector<Pose> clocks;
     int clockCase = -1;
+    int firstMonitor=-1, firstArm=-1, throne=-1;
     vector<Light> lights;
     vector<Station> stations;
     vector<Suite> suites;

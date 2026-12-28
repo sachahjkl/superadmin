@@ -104,6 +104,10 @@ private:
     Settings prefs;
     TouchControls touch;
     menus::Touch trainingTap;
+    menus::Touch deskTap;
+    int selectedMount=-1, selectedAssignment=-1;
+    bool arranging=false, deskMoving=false, readingMonitor=false;
+    double seatRepeat=0;
     TouchFrame fingers;
     Player player;
     Chase chase;
@@ -224,6 +228,13 @@ private:
     void tickLift(float dt);
     void slideLift();
     void unseat();
+    bool onThrone() const;
+    void adjustSeat(int delta);
+    void moveDesk(float dt,bool snap=false);
+    void arrange(bool active);
+    void deskInput();
+    void deskAction();
+    void deskHud() const;
     void disturbance(int i);
     bool targetingGrumbo() const;
     void inspectCurrent();

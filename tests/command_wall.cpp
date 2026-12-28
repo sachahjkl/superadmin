@@ -21,6 +21,18 @@ int main() {
     assert(wall.count()==4 && wall.number()==1);
     const int first=wall[0].assignment;
     assert(wall.subject(state,0,first)==&state.people[0]);
+    Desk desk;
+    std::swap(desk.mounts[0].feed,desk.mounts[14].feed);
+    CommandWall moved=wall;
+    moved.update(state,0,desk);
+    assert(!moved.subject(state,0,first));
+    assert(moved.subject(state,14,moved[14].assignment)==&state.people[0]);
+    moved.update(state,1,desk);
+    assert(moved.subject(state,14,moved[14].assignment)==&state.people[15]);
+    assert(moved.subject(state,0,moved[0].assignment)==&state.people[29]);
+    desk.adjust(0,3,-4,9);
+    desk.adjust(1,1,1,4);
+    assert(desk.valid() && desk.mounts[0].extension==0 && desk.mounts[1].extension==4);
     ++state.revision;
     state.people[0].activity="Editing";
     wall.update(state);

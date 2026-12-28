@@ -23,6 +23,7 @@
 #include <Jolt/RegisterTypes.h>
 
 #include "physics.hpp"
+#include "monitor_arm.hpp"
 
 #include <limits>
 #include <stdexcept>
@@ -91,6 +92,12 @@ J::RefConst<J::Shape> box(V size) {
 }
 
 J::RefConst<J::Shape> propShape(const Entity &entity, J::TempAllocator &scratch) {
+    if (entity.use==Use::Throne) {
+        J::StaticCompoundShapeSettings throne;
+        throne.AddShape(J::Vec3::sZero(),J::Quat::sIdentity(),box(entity.bounds.size));
+        throne.AddShape({0,1.04f,.36f},J::Quat::sIdentity(),box({1.05f,1.16f,.176f}));
+        return throne.Create(scratch).Get();
+    }
     if (entity.use != Use::Seat || !entity.solid || entity.parts.pieces.empty()) return box(entity.bounds.size);
     // Keep the seat and frame open so a worker can sit without intersecting the chair.
     J::StaticCompoundShapeSettings settings;
@@ -235,6 +242,7 @@ struct PropBody {
     J::BodyID id;
     float mass = 0;
     bool present = true;
+    bool monitor = false;
 };
 
 struct WorkerBody {
@@ -461,6 +469,7 @@ struct Physics::Impl {
         const int index = int(props.size());
         props.push_back({entity.bounds.pose, {}, std::max(entity.mass, 0.0f), true});
         auto &prop = props.back();
+        prop.monitor=entity.use==Use::Command;
         if (!boxSize(entity.bounds.size)) return index;
         const bool dynamic = prop.mass > 0;
         const auto layer = entity.solid ? (dynamic ? moving : fixed) : pickOnly;
@@ -733,7 +742,15 @@ Hit Physics::pick(Ray ray, float reach) const {
     const auto &body = lock.GetBody();
     const auto point = cast.GetPointOnRay(result.mFraction);
     const auto tag = body.GetUserData();
-    const auto kind = tag == 0 ? HitKind::Wall : isObject(tag) ? HitKind::Object : HitKind::Person;
+    auto kind = tag == 0 ? HitKind::Wall : isObject(tag) ? HitKind::Object : HitKind::Person;
+    if (kind==HitKind::Object && impl->props[tagIndex(tag)].monitor) {
+        // The entire moving case blocks rays. Only the exposed pixels select a feed.
+        const auto &pose=impl->props[tagIndex(tag)].rest;
+        const V local=pose.local(ov(point));
+        if (local.z<caseDepth*.5f-.0002f || std::abs(local.x)>monitorSize.x*.5f ||
+            std::abs(local.y)>monitorSize.y*.5f || Vector3DotProduct(rotate(pose.rot,front),ray.direction)<=0)
+            kind=HitKind::Wall;
+    }
     const auto bone = kind == HitKind::Person ? Bone((tag & 255) - 1) : Chest;
     return {kind, tagIndex(tag), bone, ov(point), ov(body.GetWorldSpaceSurfaceNormal(result.mSubShapeID2, point)),
             result.mFraction * reach};

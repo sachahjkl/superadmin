@@ -63,6 +63,7 @@ const Settings adjusted{1.25f, 82.0f, 0.25f, 1.5f, false, false, false, false, f
                         Settings::Layout::Touch, {false, 78}, {true, 43}};
 
 void expectSettings(const Settings &actual, const Settings &expected) {
+    assert(actual.desk==expected.desk);
     assert(actual.sensitivity == expected.sensitivity);
     assert(actual.fov == expected.fov);
     assert(actual.volume == expected.volume);
@@ -152,13 +153,17 @@ void expectFloor(const SavedFloor &actual, const SavedFloor &expected) {
 }
 
 void durable(TempState &temp) {
+    Settings arranged=adjusted;
+    arranged.desk.height=Desk::rise;
+    arranged.desk.adjust(0,2,-1,Desk::travel);
+    std::swap(arranged.desk.mounts[0].feed,arranged.desk.mounts[14].feed);
     {
         Store store;
         assert(store.lastError().empty());
         expectSettings(store.settings(), {});
         expectFloor(store.read(furnished.key), {furnished.key});
         assert(store.lastError().empty());
-        store.saveSettings(adjusted);
+        store.saveSettings(arranged);
         assert(store.lastError().empty());
         store.save(furnished);
         assert(store.lastError().empty());
@@ -170,7 +175,7 @@ void durable(TempState &temp) {
     assert((status.st_mode & 0777) == 0600);
     {
         Store store;
-        expectSettings(store.settings(), adjusted);
+        expectSettings(store.settings(), arranged);
         expectFloor(store.read(furnished.key), furnished);
         expectFloor(store.read(another.key), another);
         assert(store.lastError().empty());
@@ -181,7 +186,7 @@ void durable(TempState &temp) {
         Store store;
         expectFloor(store.read(furnished.key), {furnished.key});
         expectFloor(store.read(another.key), another);
-        expectSettings(store.settings(), adjusted);
+        expectSettings(store.settings(), arranged);
         assert(store.lastError().empty());
     }
 }
@@ -448,6 +453,12 @@ void rejectedWrites() {
         assert(store.lastError().empty());
     };
     Settings bad = adjusted;
+    bad.desk.mounts[1].feed=0;
+    rejectSetting(bad);
+    bad=adjusted;
+    bad.desk.height=Desk::rise+1;
+    rejectSetting(bad);
+    bad=adjusted;
     bad.fov = std::numeric_limits<float>::quiet_NaN();
     rejectSetting(bad);
     bad = adjusted;

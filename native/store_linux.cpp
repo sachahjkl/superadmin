@@ -160,6 +160,10 @@ constexpr char schema[] = R"sql(
     CREATE TABLE IF NOT EXISTS safety (
         building TEXT PRIMARY KEY NOT NULL, since INTEGER NOT NULL CHECK (since > 0)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS desk (
+        slot INTEGER PRIMARY KEY, feed INTEGER UNIQUE NOT NULL, x INTEGER NOT NULL,
+        y INTEGER NOT NULL, extension INTEGER NOT NULL, height INTEGER NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS floors (
         key TEXT PRIMARY KEY NOT NULL, incidents INTEGER NOT NULL, lights INTEGER NOT NULL
     ) STRICT;
@@ -291,12 +295,25 @@ Settings Store::settings() const {
         loaded.aberration.strength = query.integer(column++, 0, 100);
         loaded.vibration.strength = query.integer(column, 0, 100);
         result = loaded;
+        Statement mounts(db,"SELECT slot,feed,x,y,extension,height FROM desk ORDER BY slot");
+        Desk desk;
+        int i=0;
+        while (mounts.row()) {
+            require(mounts.integer(0,0,Desk::count-1)==i,"Invalid desk position");
+            desk.mounts[i++]={mounts.integer(1,0,Desk::count-1),mounts.integer(2,-2,2),
+                              mounts.integer(3,-2,2),mounts.integer(4,0,Desk::travel)};
+            desk.height=mounts.integer(5,0,Desk::rise);
+        }
+        require(!i || (i==Desk::count && desk.valid()),"Invalid desk layout");
+        result.desk=desk;
     });
     return result;
 }
 
 void Store::saveSettings(const Settings &settings) {
     impl->run("Save settings", [&](sqlite3 *db) {
+        require(settings.desk.valid(),"Invalid desk layout");
+        Transaction transaction(db);
         require(settings.quality >= 0 && settings.quality <= 2, "Quality is out of range");
         require(settings.resolution >= Settings::minResolution && settings.resolution <= Settings::maxResolution,
                 "Resolution is out of range");
@@ -328,6 +345,20 @@ void Store::saveSettings(const Settings &settings) {
         write.bind(index++, settings.aberration.strength);
         write.bind(index, settings.vibration.strength);
         write.run();
+        exec(db,"DELETE FROM desk");
+        Statement mount(db,"INSERT INTO desk VALUES (?,?,?,?,?,?)");
+        int slot=0;
+        for (auto m:settings.desk.mounts) {
+            mount.bind(1,slot++);
+            mount.bind(2,m.feed);
+            mount.bind(3,m.x);
+            mount.bind(4,m.y);
+            mount.bind(5,m.extension);
+            mount.bind(6,settings.desk.height);
+            mount.run();
+            mount.reset();
+        }
+        transaction.commit();
 #ifdef __EMSCRIPTEN__
         if (impl->persistent) web::publish(db, web::Furnishings);
 #endif

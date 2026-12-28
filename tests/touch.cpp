@@ -297,6 +297,12 @@ void cameraAndStamp(Vector2 screen) {
 
 void commandScreen(Vector2 screen) {
     TestControls test{screen};
+    assert(test.layout().button(A::Arrange).radius==0);
+    test.context.throne=true;
+    assert(test.layout().button(A::Jump).radius==0);
+    assert(test.layout().button(A::Arrange).radius>0);
+    test.sample({{1,test.button(A::Arrange)}});
+    assert(test.sample({}).pressed(A::Arrange));
     test.target={.object=12,.use=true,.command=true,.assignment=47};
     const auto use=test.button(A::Use);
     assert(test.layout().button(A::Inspect).radius==0);

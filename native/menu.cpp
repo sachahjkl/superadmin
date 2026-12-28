@@ -2073,7 +2073,9 @@ void Menu::Impl::settings(UI &ui, const Snapshot &snapshot, Settings &settings) 
             const float quitX = ui.touchLayout ? second : body.x + body.width - w;
             const float defaultsX = ui.touchLayout ? body.x : quitX - gap - defaultsWidth;
             if (ui.button({defaultsX, otherY, defaultsWidth, rowHeight}, "Restore defaults", "defaults")) {
+                const auto desk=settings.desk;
                 settings = {};
+                settings.desk=desk;
                 applyLayout(settings.layout);
                 return;
             }

@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "monitor_arm.hpp"
 #include "sip.hpp"
 #include <rlgl.h>
 #include <cmath>
@@ -37,7 +38,7 @@ vector<Shot> tour(const Level &level,bool panorama) {
     Pose computer=gaze(employee->seat,{.099f,1.137f,-.626f},{.012f,1.09f,-.986f});
     Pose person=gaze(station->seat,{1.44f,1.49f,-1.035f},{.01f,1.25f,-.17f});
     Pose transfer=gaze(station->seat,{1.43f,.92f,.24f},{0,.83f,-.11f});
-    const Pose wall=lookAt({0,1.39f,37},{0,3.06f,26.61f});
+    const Pose wall=lookAt({0,1.39f,37},{0,1.76f,35.11f});
     const Pose damage=gaze(employee->seat,{.72f,1.29f,.48f},{0,.97f,-.06f});
     const Pose ink=gaze(room,{-5.12f,1.62f,-6.12f},{-5.97f,1.59f,-6.12f});
     vector<Shot> shots{
@@ -96,9 +97,12 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"staff-push",transfer,68,Tool::Hands,false,false,Page::Closed,station->id,Moment::PushOff},
         {"staff-present",transfer,68,Tool::Hands,false,false,Page::Closed,station->id,Moment::Present},
         {"44-executive",lookAt({-6.3f,2.1f,42.85f},{.65f,2.26f,32.2f}),61,Tool::Hands,false},
-        {"45-throne",lookAt({2.07f,1.59f,32.03f},{-.22f,1.47f,36.98f}),51,Tool::Hands,false},
-        {"46-command",wall,60,Tool::Hands,false},
-        {"47-page",wall,60,Tool::Hands,false,true,Page::Closed,{},Moment::CommandPage},
+        {"45-throne",lookAt({3.31f,1.32f,36.16f},{0,1.66f,37}),61,Tool::Hands,false},
+        {"46-command",wall,82,Tool::Hands,false},
+        {"46-arms",lookAt({2.58f,1.97f,33.15f},{.34f,1.56f,35.15f}),49,Tool::Hands,false},
+        {"46-adjust",lookAt({0,2.21f,37},{0,1.76f,35.11f}),86,Tool::Hands,false},
+        {"46-read",lookAt({0,2.21f,37},{0,1.76f,35.11f}),25,Tool::Hands,false},
+        {"47-page",wall,82,Tool::Hands,false,true,Page::Closed,{},Moment::CommandPage},
         {"48-controls",lookAt({0,1.39f,37},{0,.85f,35.63f}),60,Tool::Hands,false},
         {"49-carpet",lookAt({4.31f,5.83f,40.5f},{-.2f,.47f,35.88f}),74,Tool::Hands,false},
         {"50-relief",lookAt({-4.92f,4.35f,.86f},{-.76f,5.02f,-5.66f}),46,Tool::Hands,false},
@@ -155,6 +159,17 @@ void Game::capture() {
         return;
     }
     const auto &s=shots[shotIndex];
+    const bool adjusting=s.name=="46-adjust" || s.name=="46-read";
+    arranging=adjusting;
+    selectedMount=adjusting ? 2 : -1;
+    readingMonitor=s.name=="46-read";
+    prefs.desk={};
+    if (adjusting || s.name=="45-throne" || s.name=="46-arms") {
+        prefs.desk.height=Desk::rise;
+        prefs.desk.adjust(2,1,-1,Desk::travel);
+        std::swap(prefs.desk.mounts[7].feed,prefs.desk.mounts[2].feed);
+    }
+    moveDesk(0,true);
     if (menu.page()!=s.menu) {
         menu.close();
         if (s.menu!=Page::Closed) menu.open(s.menu,*state,s.id);
@@ -178,7 +193,7 @@ void Game::capture() {
     effects.reset();
     cup.reset();
     cup.refill();
-    frame.wall.update(*state,s.moment==Moment::CommandPage ? 1 : 0);
+    frame.wall.update(*state,s.moment==Moment::CommandPage ? 1 : 0,prefs.desk);
     wrist=s.moment==Moment::Watch ? 1.f : 0.f;
     zoom=s.moment==Moment::Aim || s.moment==Moment::Recoil ? 1.f : 0.f;
     strikePhoto=s.moment==Moment::Overhand ? Photo::Overhand : s.moment==Moment::Slap ? Photo::Slap : Photo::Fist;
@@ -254,8 +269,8 @@ void Game::capture() {
     }
     prepareFrame(tool==Tool::Coffee ? 1.f/60.f : 0.f);
     if (thirdPerson && !frame.avatar) throw std::runtime_error("No room for the chase camera.");
-    if (!frame.avatar) frame.eye=s.eye;
-    frame.fov=s.fov;
+    if (!frame.avatar && !adjusting) frame.eye=s.eye;
+    if (!adjusting) frame.fov=s.fov;
     if (s.moment==Moment::Wave) {
         frame.pressure={frame.muzzlePoint(),s.eye.rot};
         frame.pressureDistance=3.42f;
@@ -317,11 +332,15 @@ void Game::capture() {
         s.moment==Moment::CommandPage || s.moment==Moment::Stamp) {
         const auto original=prefs.layout;
         prefs.layout=Settings::Layout::Touch;
-        touch.update({float(GetScreenWidth()),float(GetScreenHeight())},{.tool=tool,.approved=approved},{});
+        touch.update({float(GetScreenWidth()),float(GetScreenHeight())},
+                     {.tool=tool,.approved=approved,.throne=s.moment==Moment::CommandPage},{});
         hud();
         touch.draw(renderer->type());
         prefs.layout=original;
         touch.cancel();
+    } else if (adjusting) {
+        deskHud();
+        arrange(false);
     } else if (s.overlay) hud();
     if (s.menu!=Page::Closed) {
         if (s.moment==Moment::LcdTouch) settings.layout=Settings::Layout::Touch;
@@ -820,6 +839,50 @@ void Game::scenario() {
         case 12:
         case 13: {
             constexpr int slot=7;
+            if (deskMoving) return;
+            if (scenarioStep==12) {
+                for (int i=0;i<Desk::count;++i)
+                    if (renderer->painted(*floor,i)!=frame.wall[i].assignment) return;
+                press(KEY_M);
+                expect(arranging,"cannot arrange the desk");
+                const View view{frame.eye,frame.fov,float(GetScreenWidth())/GetScreenHeight()};
+                auto point=[&](int i) {
+                    return GetWorldToScreen(level.screens[level.firstMonitor+i].pose.pos,view.camera);
+                };
+                auto tap=[&](int i) {
+                    const auto p=point(i);
+                    deskTap.update(1,1,p.x,p.y);
+                    deskAction();
+                    deskTap.update(0,1,0,0);
+                    deskAction();
+                };
+                deskTap.update(0,1,0,0);
+                for (int i=0;i<Desk::count;++i) {
+                    tap(i);
+                    expect(selectedMount==i,"pointer missed a monitor");
+                    tap(i);
+                    expect(selectedMount<0,"cannot deselect a monitor");
+                }
+                tap(0);
+                tap(14);
+                expect(prefs.desk.mounts[0].feed==14 && prefs.desk.mounts[14].feed==0,"feed swap failed");
+                const auto p=point(1);
+                deskTap.update(1,1,p.x,p.y);
+                deskAction();
+                turnPage(1);
+                deskTap.update(0,1,0,0);
+                deskAction();
+                expect(selectedMount<0,"held pointer followed a page change");
+                turnPage(-1);
+                arrange(false);
+                prefs.desk.adjust(slot,2,-2,Desk::travel);
+                prefs.desk.height=Desk::rise;
+                deskMoving=true;
+                advance();
+                return;
+            }
+            expect(std::abs(player.eye().pos.y-2.21f)<.001f &&
+                   std::abs(floor->physics.object(seatIndex).pos.y-1.42f)<.001f,"throne lost eye height");
             auto screen=std::ranges::find_if(level.objects,[](const Entity &e) {
                 return e.use==Use::Command && e.value==slot;
             });
@@ -828,19 +891,20 @@ void Game::scenario() {
             look();
             expect(seated && hit.kind==HitKind::Object && hit.index==screen-level.objects.begin(),
                    "cannot see command screen from throne");
-            const int page=scenarioStep-12;
-            const size_t row=page*CommandWall::size+slot;
-            expect(frame.wall.number()==page+1 && row<state->order.size(),"wrong command page");
+            const size_t row=(frame.wall.number()-1)*CommandWall::size+slot;
+            expect(row<state->order.size(),"wrong command page");
             if (!target()) return;
             expect(target()->id==state->order[row],"command screen selected the wrong employee");
             use();
             expect(menu.page()==Page::Inspect && seated,"command screen did not open inspector from throne");
             menu.close();
-            if (!page) {
+            if (frame.wall.number()==1) {
                 press(KEY_PAGE_DOWN);
+                expect(frame.wall.number()==2,"cannot turn the monitor page");
                 expect(!target() && !interaction().use,"stale screen selected a new employee");
                 use();
                 expect(menu.page()==Page::Closed && seated,"stale screen opened inspector or left throne");
+                return;
             } else {
                 unseat();
                 executive(false);
@@ -959,7 +1023,7 @@ void Game::scenario() {
             if (!builder.flushed()) return;
             std::puts("Training workday passed: Grumbo, prop, grab, throw, note, cosmetic impact, repair, chair, "
                       "interrupt, lift, return, glass, washroom, both screens, stamps, pin, saved layout, express door, "
-                      "return view, safe arrivals, throne, command wall, sip and spill, passenger lift round trip.");
+                      "return view, safe arrivals, throne, monitor arms, sip and spill, passenger lift round trip.");
             quit=true;
             break;
     }

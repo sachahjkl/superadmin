@@ -43,19 +43,34 @@ Use low industrial light, reserve supplies and a manual operations desk to disti
 Give the trophy room an open gilt entrance and a clear aisle. Each award needs a distinct profile
 and a readable dedication. Leave the portraits and landscape in the office.
 
-## Command wall
+## Monitor arms and throne
 
-From the throne, the player can read a wall of fifteen large displays. One tile represents one
+Clamp five masts to the visitor edge of the desk. Each carries three independent arms.
+Curve the rows around the seated eye. Keep the gallery walls free for the paintings.
+Constrain fine travel so neighbouring cases cannot collide. Extend a display along its own
+sight line. Drive the arm, picture and pick surface from one pose. Raise the upholstered
+seat and eye together. Keep the pedestal on the floor and the standing return point separate.
+
+The arrangement controls operate only while seated. Pick a physical face twice to cancel,
+or pick another face to exchange feeds. Two arms can collide as they cross the middle row.
+Route each page position to a mount. Only one arm extends at a time. Keep adjustments
+with the mount. Store only this permutation, travel and seat height in local worker settings.
+Bind a tap to the rendered face and assignment at both ends. Never send a layout edit to OpenCode.
+
+The reading view narrows the field of view from the same eye. It keeps the live picture
+on the monitor. Return to the overview before choosing another display.
+
+From the throne, the player can read fifteen individual displays. One display represents one
 employee. Use the current server's ordered list across all departments. It puts requests first,
 then active work, then available employees. Expose all pages. Let the player turn pages from the
 desk or with the keyboard. Leave empty positions blank or show an explicit spare display. Do not
 invent activity or start a remote task when the player opens the room.
 
-Use the same session ID to paint a tile and open its inspector. Do not let an old display open a
+Use the same session ID to paint a display and open its inspector. Do not let an old display open a
 different person's session when a new event changes the order. Repaint changed assignments before
-accepting input on those screens. Invalidate the wall on disconnection. Read only the visible page.
-Use the normal screen pool and its bounded refresh budget. Visiting someone from the wall uses the
-normal return history. The throne and its controls are fixed, local objects.
+accepting input on those screens. Invalidate the feeds on disconnection. Read only the visible page.
+Use the normal screen pool and its bounded refresh budget. Visiting someone from a display uses the
+normal return history. The throne and its controls stay local.
 A screen is usable only through its visible face and only on the floor that painted it. The frame
 and the decorations on the desk block selection. A held tap also binds the assignment for coffee
 and inspection. Capture the connection and execution at selection, before drawing the inspector.

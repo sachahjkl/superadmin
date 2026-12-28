@@ -150,7 +150,7 @@ void copy(const string &text) {
 } // namespace device
 
 int Game::browserFrame(bool controls) {
-    if (!quit && !runFrame(controls)) {
+    if (!quit && !runFrame(controls || arranging)) {
         cursor(false);
         menu.close();
         finish();
@@ -158,7 +158,7 @@ int Game::browserFrame(bool controls) {
         disconnect();
     }
     if (quit) return builder.flushed() && service->stopped() && runtime->stopped() ? Ended : Saving;
-    if (menu.page()!=Page::Closed) return MenuOpen;
+    if (menu.page()!=Page::Closed || arranging) return MenuOpen;
     if (!floor || !renderer || arriving) return Loading;
     return prefs.touchLayout() ? Touch : Desktop;
 }

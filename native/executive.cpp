@@ -1,4 +1,5 @@
 #include "cabin.hpp"
+#include "monitor_arm.hpp"
 
 namespace office {
 namespace {
@@ -23,33 +24,42 @@ void border(Parts &parts, V centre, float width, float height, float rail, float
     }
 }
 
-void commandWall(Level &level) {
-    level.wall({}, {0,3.37f,26.21f},{18.4f,6.74f,.42f},ebony,Finish::Wood);
-    border(level.fixed,{0,3.38f,26.46f},18,6.26f,.09f,.12f,gold);
-    constexpr Vector2 size{3.44f,1.935f};
-    for (int slot=0;slot<15;++slot) {
+void monitorArray(Level &level) {
+    constexpr auto steel=rgb(0x151b26);
+    auto &p=level.fixed;
+    level.wall({},{0,3.05f,26.045f},{19.8f,6.1f,.09f},midnight,Finish::Cloth);
+    for (int i=-2;i<=2;++i) {
+        border(p,{3.77f*i,3.54f,26.112f},3.54f,4.76f,.038f,.04f,gold);
+        border(p,{3.77f*i,3.54f,26.122f},3.42f,4.64f,.012f,.02f,bronze);
+    }
+    for (int col=0;col<5;++col)
+        level.solids.push_back({{mast(col)+up*1.57f},{.078f,1.43f,.078f}});
+    level.firstMonitor=int(level.screens.size());
+    level.firstArm=int(level.objects.size());
+    for (int slot=0;slot<Desk::count;++slot) {
         Entity screen;
-        screen.key = "executive/screen/"+std::to_string(slot);
-        screen.use = Use::Command;
-        screen.label = "Command screen";
-        screen.value = slot;
-        const Pose centre{{(slot%5-2)*3.58f,3.38f+(1-slot/5)*2.075f,26.51f}};
-        // Enclose the sides and back of the command target with non-interactive geometry.
-        constexpr float rim=.055f;
-        constexpr V housing{size.x+2*rim,size.y+2*rim,.18f};
-        const Pose face=centre.at({0,0,.105f});
-        screen.bounds = {face.at({0,0,-.015f}),{size.x,size.y,.03f}};
-        level.solids.push_back({centre.at({0,0,-.0075f}),{housing.x,housing.y,.165f}});
-        for (float side : {-1.f,1.f}) {
-            level.solids.push_back({screen.bounds.pose.at({side*(size.x+rim)*.5f,0,0}),{rim,housing.y,.03f}});
-            level.solids.push_back({screen.bounds.pose.at({0,side*(size.y+rim)*.5f,0}),{size.x,rim,.03f}});
-        }
-        screen.parts.box({0,0,-.09f},housing,bronze,Finish::Metal,.023f);
-        screen.parts.box({0,0,-.008f},{3.526f,2.021f,.034f},rgb(0x10141b),Finish::Gunmetal,.009f);
-        border(screen.parts,{0,0,.01f},size.x,size.y,.008f,.004f,rgb(0x9bcee2),Finish::Light);
-        level.screens.push_back({face,size,Display::Command,{},slot});
-        const int owner = level.add(std::move(screen));
-        level.lights.push_back({centre.point({0,0,.32f}),rgb(0xb2d9ff),3.7f,.28f,owner,Source::Screen});
+        screen.key="executive/screen/"+std::to_string(slot);
+        screen.use=Use::Command;
+        screen.label="Command screen";
+        screen.value=slot;
+        const Pose face=monitorFace(slot);
+        const V housing{monitorSize.x+2*bezel,monitorSize.y+2*bezel,caseDepth};
+        screen.bounds={monitorBody(face),housing};
+        auto &body=screen.parts;
+        body.box({0,0,-.002f},{housing.x,housing.y,.034f},steel,Finish::Gunmetal,.006f);
+        border(body,{0,0,.016f},monitorSize.x,monitorSize.y,bezel,.006f,steel,Finish::Metal);
+        border(body,{0,0,.003f},housing.x-.004f,housing.y-.004f,.003f,.004f,gold);
+        body.box({.26f,-.172f,.019f},{.024f,.003f,.002f},gilt,Finish::Light);
+        body.box({0,0,-.027f},{.169f,.145f,.022f},gold,Finish::Brushed,.007f);
+        body.box({0,0,-.041f},{.154f,.129f,.015f},steel,Finish::Metal,.005f);
+        for (float x:{-.062f,.062f}) for (float y:{-.05f,.05f})
+            body.cylinder({x,y,-.05f},.007f,.007f,gilt,Finish::Metal,rx(.5f*PI),6);
+        body.cylinder({0,0,-.068f},.038f,.102f,steel,Finish::Metal,rz(.5f*PI));
+        for (float side:{-1.f,1.f})
+            body.cylinder({.052f*side,0,-.068f},.03f,.008f,gold,Finish::Metal,rz(.5f*PI));
+        level.screens.push_back({face,monitorSize,Display::Command,{},slot});
+        const int owner=level.add(std::move(screen));
+        level.lights.push_back({face.point({0,0,.14f}),rgb(0xb2d9ff),1.6f,.105f,owner,Source::Screen});
     }
 }
 
@@ -636,6 +646,63 @@ void chandelier(Level &level) {
 
 } // namespace
 
+Parts monitorStand(int column) {
+    Parts p;
+    constexpr auto steel=rgb(0x151b26);
+    for (float y:{.68f,.846f})
+        p.box(up*y,{.194f,.048f,.225f},steel,Finish::Gunmetal,.009f);
+    p.box({0,.76f,-.104f},{.194f,.20f,.032f},steel,Finish::Metal,.007f);
+    p.cylinder(up*.637f,.019f,.147f,gold,Finish::Brushed);
+    p.rod({-.067f,.58f,0},{.067f,.58f,0},.011f,gilt,Finish::Metal);
+    p.cylinder(up*1.57f,.039f,1.43f,steel,Finish::Gunmetal);
+    for (float y:{.888f,2.284f})
+        p.cylinder(up*y,.055f,.036f,gold,Finish::Metal);
+    p.rod({.046f,.82f,-.026f},{.046f,2.22f,-.026f},.009f,ebony,Finish::Rubber);
+    for (int slot=column;slot<Desk::count;slot+=5) {
+        const V joint=elbow(slot)-mast(column);
+        const V base=up*joint.y;
+        p.rod(base,joint,.034f,steel,Finish::Metal);
+        p.rod(base-up*.044f,joint-up*.044f,.007f,ebony,Finish::Rubber);
+        for (V hinge:{base,joint}) {
+            p.cylinder(hinge,.055f,.106f,steel,Finish::Gunmetal);
+            for (float side:{-1.f,1.f})
+                p.cylinder(hinge+up*(side*.049f),.056f,.012f,gold,Finish::Metal);
+            p.cylinder(hinge+up*.058f,.024f,.012f,gilt,Finish::Metal,identity,6);
+        }
+    }
+    return p;
+}
+
+Parts armSleeve() {
+    Parts p;
+    constexpr auto steel=rgb(0x171d24);
+    p.cylinder({0,.255f,0},.034f,.51f,steel,Finish::Gunmetal);
+    p.cylinder({0,.52f,0},.037f,.052f,gold,Finish::Metal);
+    p.cylinder({0,.66f,0},.026f,.24f,rgb(0xb9a376),Finish::Brushed);
+    p.cylinder({0,.774f,0},.028f,.037f,gilt,Finish::Metal);
+    p.cylinder({0,.89f,0},.021f,.22f,steel,Finish::Chrome);
+    p.box({.033f,.26f,0},{.003f,.32f,.011f},gilt,Finish::Metal);
+    V last{-.038f,0,0};
+    for (int i=1;i<=8;++i) {
+        const float u=i/8.f;
+        const V next{-.038f-.036f*std::sin(u*PI),u,0};
+        p.rod(last,next,.006f,ebony,Finish::Rubber);
+        last=next;
+    }
+    return p;
+}
+
+Parts seatColumn() {
+    Parts p;
+    for (int i=0;i<5;++i) {
+        const float radius=.199f-i*.023f;
+        p.cylinder({0,.1f+i*.2f,0},radius,.204f,i%2 ? bronze : rgb(0x1b2028),Finish::Gunmetal,identity,24);
+        p.cylinder({0,.184f+i*.2f,0},radius+.006f,.032f,gold,Finish::Metal,identity,24);
+        p.cylinder({0,.14f+i*.2f,0},radius+.001f,.01f,gilt,Finish::Brushed,identity,24);
+    }
+    return p;
+}
+
 Parts pendulum() {
     Parts p;
     p.box({0,-.775f,0},{.035f,1.55f,.033f},gilt,Finish::Metal);
@@ -660,7 +727,7 @@ void addExecutive(Level &level) {
     gallery(level,{{-10,0,36},ry(PI*.5f)},{Bay::Archives,Bay::Trophies,Bay::Landscape,Bay::Standard});
     gallery(level,{{10,0,36},ry(-PI*.5f)},{Bay::Library,Bay::Founder,Bay::Clock,Bay::Library});
     level.wall({}, {0,3.4f,25.9f},{20,6.8f,.2f},walnut,Finish::Wood);
-    commandWall(level);
+    monitorArray(level);
     trophyRoom(level);
     bunker(level);
     royalLift(level);

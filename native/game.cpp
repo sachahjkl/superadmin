@@ -109,6 +109,7 @@ void Game::observe() {
     }
     if (connectionChanged) {
         cancelLift();
+        arrange(false);
         touch.cancel();
         blockClick=true;
         aligning=false;
@@ -135,7 +136,7 @@ void Game::observe() {
         buildingKey=latest->serverKey;
     }
     state=latest;
-    if (newState) frame.wall.update(*state);
+    if (newState) frame.wall.update(*state,0,prefs.desk);
     if (state->online && newState) {
         if (lastOnline && state->attention.size()>pendingCount) {
             audio.sound(Sound::Request,.65f);
@@ -183,6 +184,7 @@ void Game::observe() {
     if (signs && !renderer) {
         if (auto resources=builder.resources()) {
             prefs=resources->settings;
+            frame.wall.update(*state,0,prefs.desk);
             catalog=std::move(resources->catalog);
             prefs.fullscreen=prefs.fullscreen || !options.windowed;
             renderer=std::make_unique<Renderer>(*signs,*resources);
@@ -277,6 +279,8 @@ void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
         cache.pop_front();
     }
     floor=std::move(next);
+    arrange(false);
+    moveDesk(0,true);
     repairTarget=-1;
     chase={};
     cup.reset();
@@ -351,6 +355,7 @@ void Game::jump(Pose pose,bool flying,Arrival mode) {
     closePassage();
     pressureWave={};
     if (sandboxWeapon(tool)) attack=muzzle=0;
+    arrange(false);
     repairTarget=-1;
     chase={};
     cup.stop();
@@ -613,18 +618,20 @@ bool Game::runFrame(bool controls) {
 #endif
     const bool ready=renderer && floor && menu.page()==Page::Closed && !arriving && !automated;
     const bool play=ready && controls && IsWindowFocused();
-    cursor(play);
+    if (!play) arrange(false);
+    cursor(play && !arranging);
     const TouchContext context{tool, floor && floor->physics.holding(), player.flying(), wrist>0,
-                               !loadedNote.empty(), !doorTarget.empty(), !state->attention.empty(), thirdPerson, approved};
+                               !loadedNote.empty(), !doorTarget.empty(), !state->attention.empty(), thirdPerson, approved,
+                               onThrone()};
 #if defined(__ANDROID__)
-    device::desktopMouse(play && !usingTouch);
+    device::desktopMouse(captured && !usingTouch);
 #endif
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
     fingers=usingTouch ? touch.update({float(GetScreenWidth()),float(GetScreenHeight())},context,
-                                      device::touches(),play && !device::cancelled()) : TouchFrame{};
+                                      device::touches(),captured && !device::cancelled()) : TouchFrame{};
     if (device::cancelled()) fingers.cancelled=true;
 #else
-    fingers=usingTouch ? touch.poll(context,play) : TouchFrame{};
+    fingers=usingTouch ? touch.poll(context,captured) : TouchFrame{};
 #endif
     if (fingers.cancelled) {
         aim={};
@@ -632,7 +639,8 @@ bool Game::runFrame(bool controls) {
         blockClick=true;
         release(false);
     }
-    if (play) input(dt);
+    if (play && arranging) deskInput();
+    else if (play) input(dt);
     else if (ready && (backPressed || IsKeyPressed(KEY_ESCAPE))) open(Page::Settings);
     else if (!automated && !floor && menu.page()==Page::Closed) {
         if (IsKeyPressed(KEY_ESCAPE) || backPressed) quit=true;
@@ -654,8 +662,11 @@ bool Game::runFrame(bool controls) {
         if (renderer && floor) {
             renderer->draw(frame,prefs,*floor,*state,effects);
             if (menu.page()==Page::Closed) {
-                hud();
-                if (usingTouch) touch.draw(renderer->type());
+                if (arranging) deskHud();
+                else {
+                    hud();
+                    if (usingTouch) touch.draw(renderer->type());
+                }
             }
         } else welcome();
         if (renderer && menu.page()!=Page::Closed && !opened) {

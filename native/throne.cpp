@@ -168,7 +168,6 @@ void chair(Parts &p) {
     for (int i=-11;i<=11;++i)
         p.ball({.043f*i,.396f,-.451f},{.022f,.022f,.014f},pale,F::Metal,identity,8);
     for (float side:{-1.f,1.f}) {
-        for (float end:{-1.f,1.f}) cabriole(p,{.446f*side,.024f,.349f*end},side,end,1,gold);
         float x=.489f*side;
         p.loft({{x,0,-.303f}},{{.43f,.079f,.071f},{.497f,.062f,.052f},
             {.607f,.036f,.039f,0,.053f},{.73f,.049f,.048f,0,.04f},
@@ -321,17 +320,20 @@ void addThrone(Level &level) {
     Parts seat;
     chair(seat);
     throne.parts.add(seat,{{0,-.6f,0}});
-    level.add(std::move(throne));
+    level.throne=level.add(std::move(throne));
+    level.fixed.cylinder({0,.057f,37},.46f,.066f,ink,F::Gunmetal,identity,32,.92f);
+    level.fixed.cylinder({0,.096f,37},.422f,.018f,gold,F::Metal,identity,32);
+    level.fixed.cylinder({0,.142f,37},.31f,.078f,bronze,F::Metal,identity,32,.69f);
+    level.fixed.cylinder({0,.187f,37},.224f,.024f,pale,F::Metal,identity,32);
     level.solids.push_back({{{0,.082f,37}},{1.05f,.116f,.83f}});
-    level.solids.push_back({{{0,1.64f,37.36f}},{1.05f,1.16f,.176f}});
     bureau(level);
     Parts light,book,duck;
     lamp(light);
     ledger(book);
     trophy(duck);
-    const Pose lampPose{{-1.54f,.82f,35.42f},ry(.36f)};
+    const Pose lampPose{{-1.95f,.82f,35.91f},ry(.36f)};
     const Pose ledgerPose{{-.754f,.831f,35.774f},ry(-.15f)};
-    const Pose trophyPose{{.862f,.831f,35.598f},ry(-.44f)};
+    const Pose trophyPose{{1.72f,.82f,35.89f},ry(-.44f)};
     level.fixed.add(light,lampPose);
     level.fixed.add(book,ledgerPose);
     level.fixed.add(duck,trophyPose);

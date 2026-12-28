@@ -48,6 +48,7 @@ Icon icon(A action, const TouchContext &context, const TouchTarget &target) {
         case A::Back: return Icon::Back;
         case A::Noclip: return Icon::Noclip;
         case A::Camera: return Icon::Camera;
+        case A::Arrange: return Icon::Tools;
         case A::Watch: return Icon::Watch;
         case A::Jump: return Icon::Jump;
         case A::Crouch: return Icon::Crouch;
@@ -95,6 +96,7 @@ void drawButton(const Type &type, const TouchButton &button, A action,
     const auto shape=icon(action,context,target);
     const bool stamp=action==A::Primary && context.tool==Tool::Baton;
     const char *label=nullptr;
+    if (action==A::Arrange) label="Arrange";
     if (stamp) label=context.approved ? "ACCEPTÉ" : "REFUSÉ";
     if (action==A::Secondary && context.tool==Tool::Baton) label="Mode";
     if (!target.count && shape==Icon::Revive) label="Revive";
@@ -160,8 +162,11 @@ TouchLayout touchLayout(Vector2 screen, const TouchContext &context, const Touch
     place(A::Noclip,-75,76,22);
     if (!context.lifting) place(A::Watch,-29,76,22);
 
-    place(A::Jump,-39,-192,29);
-    place(A::Crouch,-103,-192,29);
+    if (context.throne) place(A::Arrange,-61,-192,31);
+    else {
+        place(A::Jump,-39,-192,29);
+        place(A::Crouch,-103,-192,29);
+    }
     if (context.lifting) {
         place(A::Rotate,-39,-125,30);
         place(A::ReachNear,-103,-125,29);

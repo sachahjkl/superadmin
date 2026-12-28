@@ -1,4 +1,6 @@
 #include "physics.hpp"
+#include "monitor_arm.hpp"
+#include "visibility.hpp"
 #include <cassert>
 #include <iostream>
 #include <set>
@@ -65,6 +67,9 @@ void screens(const Level &level) {
     };
     auto expect=[&](V from,V to,const Entity &target) {
         const Hit hit=cast(from,to);
+        if (hit.kind!=HitKind::Object || &level.objects.at(hit.index)!=&target)
+            std::cerr<<"Eye "<<from.y<<" target "<<target.key<<" blocked at "<<hit.point.x<<", "
+                     <<hit.point.y<<", "<<hit.point.z<<" by "<<hit.index<<"\n";
         assert(hit.kind==HitKind::Object && &level.objects.at(hit.index)==&target);
         return hit.distance;
     };
@@ -91,39 +96,53 @@ void screens(const Level &level) {
         const Panel &panel = level.screens[slot];
         assert(tiles[slot] && panel.slot==slot && panel.content==Display::Command && panel.person.empty());
         assert(near(panel.size.x/panel.size.y,16.f/9));
-        assert(rotate(panel.pose.rot,front).z<-.999f);
+        assert(Vector3DotProduct(rotate(panel.pose.rot,front),Vector3Normalize(panel.pose.pos-eye))>.93f);
         assert(near(expect(eye,panel.pose.pos,*tiles[slot]),Vector3Distance(eye,panel.pose.pos)));
-        assert(cast(panel.pose.point({0,0,-1}),panel.pose.pos).kind==HitKind::Wall);
+        assert(cast(panel.pose.point({0,0,-.065f}),panel.pose.pos).kind==HitKind::Wall);
         for (float side : {-1.f,1.f}) {
-            const V gap=panel.pose.point({side*(panel.size.x*.5f+.07f),0,-.015f});
-            const Hit edge=cast(gap,tiles[slot]->bounds.pose.pos);
-            assert(edge.kind==HitKind::Wall && near(edge.distance,.015f));
-            for (V offset : {V{side*(panel.size.x*.5f+.025f),0,0},V{0,side*(panel.size.y*.5f+.025f),0}}) {
-                const V bezel=panel.pose.point(offset);
-                const Hit hit=cast(eye,bezel);
-                assert(hit.kind==HitKind::Wall && near(hit.distance,Vector3Distance(eye,bezel)));
+            for (V offset : {V{side*(panel.size.x*.5f+.006f),0,0},V{0,side*(panel.size.y*.5f+.006f),0}}) {
+                const V rim=panel.pose.point(offset);
+                const Hit hit=cast(eye,rim);
+                assert(hit.kind==HitKind::Wall && near(hit.distance,Vector3Distance(eye,rim)));
             }
         }
-        if (slot%5) assert(panel.pose.pos.x-level.screens[slot-1].pose.pos.x>panel.size.x);
+        if (slot%5) assert(Vector3Distance(panel.pose.pos,level.screens[slot-1].pose.pos)>panel.size.x);
         if (slot>=5) assert(level.screens[slot-5].pose.pos.y-panel.pose.pos.y>panel.size.y);
-
-        if (slot%5==2) {
-            for (int i=1;i<500;++i) {
-                const V point = Vector3Lerp(eye,panel.pose.pos,i/500.f);
-                for (const Piece &piece : level.fixed.pieces)
-                    assert(!inside({piece.pose,piece.size},point));
+    }
+    for (float rise:{0.f,Desk::rise*seatStep}) {
+        const V from=eye+up*rise;
+        physics.moveObject(level.throne,{{0,.6f+rise,37}});
+        assert(near(physics.object(level.throne).pos.y+.79f,from.y));
+        assert(physics.standing({1.12f,0,37},1.77f,.29f));
+        const Pose overview{from,rx(std::atan2(1.76f-from.y,1.89f))};
+        for (int slot=0;slot<15;++slot) {
+            for (int side:{-1,1}) {
+                Desk desk;
+                desk.adjust(slot,2*side,2*side,Desk::travel);
+                const Pose face=monitorFace(slot,monitorShift(desk.mounts[slot],slot,from.y));
+                physics.moveObject(level.firstArm+slot,monitorBody(face));
+                for (float aspect:{1.f,1.6f,2.4f}) {
+                    const View view{overview,deskFov(aspect,true),aspect};
+                    assert(view.reads(face,monitorSize,5));
+                    for (float x:{-.308f,.308f}) for (float y:{-.1785f,.1785f}) {
+                        const V corner=overview.local(face.point({x,y,0}));
+                        assert(std::abs(corner.x)<-corner.z*view.tanH);
+                        assert(std::abs(corner.y)<-corner.z*view.tanV*.71f);
+                    }
+                }
+                assert(near(expect(from,face.pos,*tiles[slot]),Vector3Distance(from,face.pos)));
+                for (int other=0;other<15;++other) {
+                    if (other==slot) continue;
+                    expect(from,level.screens[other].pose.pos,*tiles[other]);
+                }
             }
+            physics.moveObject(level.firstArm+slot,tiles[slot]->bounds.pose);
         }
     }
-    const V shade{-1.54f,1.24f,35.42f};
+    physics.moveObject(level.throne,level.objects[level.throne].bounds.pose);
+    const V shade{-1.95f,1.24f,35.91f};
     const Hit lamp=cast(eye,shade);
     assert(lamp.kind==HitKind::Wall && Vector3Distance(lamp.point,shade)<.2f);
-    // At the same height beside the throne, the shade covers the bottom centre display.
-    const V beside{-1.54f,eye.y,eye.z};
-    const V behind=level.screens[12].pose.point({-1.54f,-.89f,0});
-    const Hit blocked=cast(beside,behind);
-    assert(blocked.kind==HitKind::Wall && Vector3Distance(blocked.point,shade)<.2f);
-    expect(Vector3Lerp(beside,behind,.2f),behind,*tiles[12]);
 }
 
 void passages(const Level &level) {

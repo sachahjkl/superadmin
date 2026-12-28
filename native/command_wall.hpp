@@ -1,19 +1,20 @@
 #pragma once
 #include "office.hpp"
+#include "desk.hpp"
 
 namespace office {
 
 // A directory update can move an employee between screens during a tap.
 class CommandWall {
 public:
-    static constexpr int size=15;
+    static constexpr int size=Desk::count;
     struct Screen {
         string id;
         int assignment=0;
         int64_t run=0;
     };
 
-    void update(const Snapshot &state,int turn=0) {
+    void update(const Snapshot &state,int turn=0,const Desk &desk={}) {
         const bool changed=epoch!=state.epoch || server!=state.serverKey || online!=state.online;
         if (changed) {
             epoch=state.epoch;
@@ -24,7 +25,7 @@ public:
         pages=online ? std::max(1,int((state.order.size()+size-1)/size)) : 1;
         page=(std::min(page,pages-1)+turn+pages)%pages;
         for (int i=0;i<size;++i) {
-            const size_t index=page*size+i;
+            const size_t index=page*size+desk.mounts[i].feed;
             auto &screen=screens[i];
             const auto *person=online && index<state.order.size() ? state.find(state.order[index]) : nullptr;
             const string_view id=person ? string_view(person->id) : string_view{};

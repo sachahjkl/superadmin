@@ -1,4 +1,5 @@
 #include "renderer.hpp"
+#include "monitor_arm.hpp"
 #include "decals.hpp"
 #include "liquid.hpp"
 #include "materials.hpp"
@@ -466,7 +467,8 @@ struct Renderer::Impl {
     Character grumbo;
     std::array<Model,4> burdens;
     std::unordered_map<string,Model> props;
-    Model door, fold, lever, pendulum;
+    Model door, fold, lever, pendulum, arm, column;
+    std::array<Model,2> stands;
     HandPhotos hands;
     std::unordered_map<const Floor*,std::unique_ptr<Gallery>> worlds;
     const Floor *screenFloor=nullptr;
@@ -508,6 +510,9 @@ struct Renderer::Impl {
         pendulum.load(equipment.pendulum);
         fold.load(equipment.fold);
         lever.load(equipment.lever);
+        arm.load(equipment.arm);
+        column.load(equipment.column);
+        for (int side:{0,1}) stands[side].load(equipment.stands[side]);
         rlSetClipPlanes(nearPlane,farPlane);
     }
     ~Impl() {
@@ -570,11 +575,12 @@ struct Renderer::Impl {
     void gather(const Frame &frame,const Floor &floor,const View &view,Gallery &g,bool castShadows) {
         opaque.clear(); glass.clear(); shadows.clear();
         auto queue=[&](const Model &model,Pose pose,V centre,float radius,float limit,float glow,float accent,
-                       const Character *character=nullptr,const Employee *damaged=nullptr) {
+                       const Character *character=nullptr,const Employee *damaged=nullptr,float length=1) {
             const bool cast=castShadows && model.solid.mesh.vaoId && view.casts(centre,radius);
             const bool seen=view.sees(centre,radius,limit);
             if (!cast && !seen) return;
             Draw draw{&model,transform(pose),glow,accent,pose,character,damaged};
+            if (length!=1) draw.transform=MatrixMultiply(MatrixScale(1,length,1),draw.transform);
             if (cast) shadows.push_back(draw);
             if (!seen) return;
             if (model.solid.mesh.vaoId || !model.marks.empty()) opaque.push_back(draw);
@@ -588,6 +594,11 @@ struct Renderer::Impl {
             queue(block.model,{},block.centre,block.radius,farPlane,floor.lights ? 1.f : .07f,0);
         });
 
+        auto telescope=[&](const Model &model,V start,V end) {
+            const float length=Vector3Distance(start,end);
+            const Pose pose{start,QuaternionFromVector3ToVector3(up,Vector3Normalize(end-start))};
+            queue(model,pose,(start+end)*.5f,length*.5f+.21f,objectRange,1,0,nullptr,nullptr,length);
+        };
         auto object=[&](int i) {
             if (!floor.physics.present(i)) return;
             const auto &o=floor.objects[i];
@@ -598,13 +609,21 @@ struct Renderer::Impl {
             else if (auto it=props.find(o.prop);it!=props.end()) model=&it->second;
             if (!model) return;
             const Pose pose=floor.physics.object(i);
+            if (e.use==Use::Command) {
+                if (e.value>=5 && e.value<10) {
+                    const int col=e.value%5;
+                    queue(stands[col>=2],{mast(col)},mast(col)+up*1.5f,1.1f,objectRange,1,0);
+                }
+                telescope(arm,elbow(e.value),pose.point({0,0,-.068f}));
+            }
+            if (e.use==Use::Throne) telescope(column,{0,.19f,37},pose.point({0,-.255f,0}));
             if (e.use==Use::Clock) {
                 const Pose pivot=pendulumPose(pose,frame.time);
                 queue(pendulum,pivot,pivot.point({0,-.87f,0}),1.05f,objectRange,1,0);
             }
             const float size=Vector3Length(e.bounds.size);
             float glow=(o.switched && (e.use==Use::Lamp || e.use==Use::Lights)) ? 0.f : 1.f;
-            queue(*model,pose,pose.pos,size*.68f,std::clamp(size*42.f,10.f,objectRange),glow,
+            queue(*model,pose,pose.pos,e.use==Use::Throne ? 2.f : size*.68f,std::clamp(size*42.f,10.f,objectRange),glow,
                   frame.highlight==i ? 1.f : 0.f);
             if (e.use==Use::Shortcut) {
                 const float f=std::clamp((o.time-.14f)/.86f,0.f,1.f);
@@ -765,6 +784,8 @@ struct Renderer::Impl {
             if (count>=budget) break;
             auto light=floor.level.lights[idx];
             if (!floor.physics.present(light.owner) || floor.objects[light.owner].switched) continue;
+            if (floor.level.objects[light.owner].use==Use::Command)
+                light.pos=floor.physics.object(light.owner).point({0,0,.159f});
             if (!view.sees(light.pos,light.range,13.f)) continue;
             if (light.station>=0) {
                 const auto &station=floor.level.stations[light.station];

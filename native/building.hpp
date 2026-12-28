@@ -146,7 +146,8 @@ struct Equipment {
     std::array<Geometry,4> burdens;
     std::array<V,BoneCount> grumboSizes;
     std::unordered_map<string,Geometry> props;
-    Geometry door, fold, lever, pendulum;
+    Geometry door, fold, lever, pendulum, arm, column;
+    std::array<Geometry,2> stands;
 };
 
 struct Typeface {

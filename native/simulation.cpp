@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "monitor_arm.hpp"
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
 #include "device.hpp"
 #endif
@@ -44,6 +45,10 @@ void Game::input(float dt) {
     if (pressed(KEY_ESCAPE) || fingers.pressed(A::Settings) || backPressed) { open(Page::Settings); return; }
     if (pressed(KEY_F1)) { open(Page::Help); return; }
     if (repairTarget>=0) return;
+    if (onThrone() && !floor->physics.holding()) {
+        if (pressed(KEY_M) || fingers.pressed(A::Arrange)) { arrange(true); return; }
+        adjustSeat(int(down(KEY_UP))-int(down(KEY_DOWN)));
+    }
     if (pressed(KEY_F5) || fingers.pressed(A::Camera)) {
         thirdPerson=!thirdPerson;
         chase={};
@@ -324,6 +329,7 @@ void Game::step(Motion motion,float dt) {
 }
 
 void Game::simulate(float dt) {
+    if (deskMoving) moveDesk(dt);
     Motion motion{};
     if (captured && menu.page()==Page::Closed && !arriving) {
         motion.forward=float(down(KEY_W))-float(down(KEY_S))+fingers.move.y;
@@ -456,6 +462,20 @@ void Game::prepareFrame(float dt) {
     frame.tool=tool;
     frame.weapon={offset,rotation};
     frame.showWeapon=menu.page()==Page::Closed;
+    const float aspect=float(GetScreenWidth())/std::max(1,GetScreenHeight());
+    if (onThrone() && !aligning) frame.fov=std::max(frame.fov,deskFov(aspect,false));
+    if (arranging) {
+        frame.showWeapon=false;
+        frame.eye.rot=rx(std::atan2(1.76f-frame.eye.pos.y,1.89f));
+        frame.fov=deskFov(aspect,true);
+        if (readingMonitor) {
+            const auto &panel=floor->level.screens[floor->level.firstMonitor+selectedMount];
+            const V delta=panel.pose.pos-frame.eye.pos;
+            const float distance=Vector3Length(delta);
+            frame.eye.rot=compose(ry(std::atan2(-delta.x,-delta.z)),rx(std::asin(delta.y/distance)));
+            frame.fov=2*RAD2DEG*std::atan(std::max(.29f,.38f/aspect)/distance);
+        }
+    }
     frame.approved=approved;
     frame.repair=repairTarget>=0 ? repairTime : -1;
     const bool hadAvatar=frame.avatar.has_value();
@@ -490,6 +510,7 @@ void Game::prepareFrame(float dt) {
     frame.alarm=alarm>0 ? (.38f+.25f*std::sin(float(time)*8)) : 0;
     frame.teleport=Teleport::at(clock-teleportStart);
     frame.highlight=hit.kind==HitKind::Object && ((tool==Tool::Grab && hit.distance<19) || hit.distance<2.8f) ? hit.index : -1;
+    if (arranging) frame.highlight=selectedMount<0 ? -1 : floor->level.firstArm+selectedMount;
     if (floor->physics.holding()) {
         // The carried model has a fixed field of view. Project the cable onto its actual winch tip.
         const auto origin=frame.heldPoint(toolTip(Tool::Grab));

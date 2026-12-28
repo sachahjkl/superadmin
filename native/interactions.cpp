@@ -117,10 +117,10 @@ TouchTarget Game::interaction() const {
 }
 
 void Game::turnPage(int delta) {
-    frame.wall.update(*state,delta);
+    frame.wall.update(*state,delta,prefs.desk);
     touch.cancel();
     audio.sound(Sound::Page,.64f);
-    notify("Command wall   /   "+std::to_string(frame.wall.number())+" of "+std::to_string(frame.wall.count()));
+    notify("Monitors   /   "+std::to_string(frame.wall.number())+" of "+std::to_string(frame.wall.count()));
 }
 
 void Game::executive(bool enter) {
@@ -562,6 +562,7 @@ void Game::secondary() {
 
 void Game::unseat() {
     if (!seated) return;
+    arrange(false);
     player.warp(flightBeforeSeat ? standUp : player.arrival(floor->physics,standUp,floor->level.spawn));
     player.fly(flightBeforeSeat);
     seated=false;
@@ -706,8 +707,8 @@ void Game::use() {
             standUp=player.eye();
             flightBeforeSeat=player.flying();
             if (e.use==Use::Throne) {
-                player.warp({at.pos+up*.79f,at.rot});
-                frame.wall.update(*state);
+                player.warp({at.pos+up*.79f,rx(std::atan2(1.76f-at.pos.y-.79f,1.89f))});
+                frame.wall.update(*state,0,prefs.desk);
             } else player.warp({at.pos+up*.72f,standUp.rot});
             audio.at(Sound::Drop,at.pos,.3f);
             break;

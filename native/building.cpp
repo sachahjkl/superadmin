@@ -1,4 +1,5 @@
 #include "building.hpp"
+#include "monitor_arm.hpp"
 #include "equipment.hpp"
 #include "defibrillator.hpp"
 #include "liquid.hpp"
@@ -241,14 +242,16 @@ std::unique_ptr<Prepared> prepareLevel(const Job &job, Store &store, uint64_t si
     for (size_t i=0;i<level.clocks.size();++i)
         index.clocks.add(level.clocks[i].pos,panelRadius({.48f,.48f}),int(i));
     for (size_t i=0;i<level.screens.size();++i)
-        index.screens.add(level.screens[i].pose.pos,panelRadius(level.screens[i].size),int(i));
+        index.screens.add(level.screens[i].pose.pos,panelRadius(level.screens[i].size)+
+                          (level.screens[i].content==Display::Command ? .62f : 0),int(i));
     p->objects.reserve(level.objects.size());
     for (size_t i=0;i<level.objects.size();++i) {
         auto &e=level.objects[i];
         floor.track(int(i));
         if (e.mass<=0 && e.use!=Use::Shortcut && floor.physics.present(int(i))) {
             const float swing=e.use==Use::Clock ? clockTravel :
-                              e.use==Use::Door || e.use==Use::Lift ? e.bounds.size.x : 0;
+                              e.use==Use::Door || e.use==Use::Lift ? e.bounds.size.x :
+                              e.use==Use::Command || e.use==Use::Throne ? 1.5f : 0;
             index.objects.add(e.bounds.pose.pos,objectRadius(e)+swing,int(i));
         }
         p->objects.push_back(tessellate(e.parts));
@@ -390,6 +393,9 @@ std::unique_ptr<Resources> loadResources(Store &store) {
     equipment.door=tessellate(shortcut({},"","").parts);
     equipment.pendulum=tessellate(pendulum());
     foldingDoor(equipment);
+    equipment.arm=tessellate(armSleeve());
+    equipment.column=tessellate(seatColumn());
+    for (int side:{0,1}) equipment.stands[side]=tessellate(monitorStand(side*4));
     return result;
 }
 

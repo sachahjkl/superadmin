@@ -457,6 +457,7 @@ void Game::hud() {
         box(margin,base,len+31*s,38*s,background);
         write(type.bold,item,margin+15*s,base+7.5f*s,21*s,paper);
         string tip=executive ? "PgUp / PgDn  Change page     F6  Atrium" : "Tab  Dispatch     Q  Equipment     F1  Help";
+        if (onThrone()) tip="M  Arrange     Up / Down  Seat     PgUp / PgDn  Page";
         float tipWidth=width(type.mono,tip,15*s)+24*s;
         box(w-margin-tipWidth,h-margin-30*s,tipWidth,30*s,background);
         write(type.mono,tip,w-margin-tipWidth+12*s,h-margin-22.5f*s,15*s,paper);

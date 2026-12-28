@@ -1,5 +1,6 @@
 #pragma once
 #include "text.hpp"
+#include "desk.hpp"
 #include <array>
 #include <deque>
 
@@ -60,6 +61,7 @@ struct Settings {
         constexpr bool operator==(const LcdEffect &) const = default;
     };
     LcdEffect aberration{true, 20}, vibration{true, 15};
+    Desk desk;
 
     constexpr bool touchLayout() const {
 #if defined(__ANDROID__)
