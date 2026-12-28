@@ -1,3 +1,5 @@
+import {dictation} from "./dictation.mjs";
+
 export const Screen = Object.freeze({ ended: 0, loading: 1, menu: 2, desktop: 3, touch: 4, saving: 5 });
 
 const coarse = matchMedia("(pointer: coarse)");
@@ -18,6 +20,7 @@ export function controls(module, resume, notice) {
     const keys = new Set();
     let screen = Screen.ended;
     let touchBuffer, field, token, limit;
+    let stopSpeech;
     let locked = false;
     const captured = () => document.pointerLockElement === canvas;
     const playing = () => !editor.open && document.hasFocus() &&
@@ -76,6 +79,7 @@ export function controls(module, resume, notice) {
         if (next === screen) return;
         const before = screen;
         screen = next;
+        if (next !== Screen.menu && stopSpeech) cancelEdit();
         points.clear();
         if (screen && !touchBuffer) {
             touchBuffer = module._malloc(16 * 3 * 4);
@@ -84,14 +88,15 @@ export function controls(module, resume, notice) {
         if (captured() && next !== Screen.desktop && next !== Screen.loading) document.exitPointerLock();
         overlay.hidden = next !== Screen.desktop || captured();
         if (screen && !editor.open) canvas.focus({preventScroll: true});
-        if (before === Screen.menu && next === Screen.desktop && navigator.userActivation?.isActive) capture();
+        if (!editor.open && before === Screen.menu && next === Screen.desktop &&
+            navigator.userActivation?.isActive) capture();
     }
 
     // Install these handlers before GLFW attaches its window listeners.
     function keyboard(event) {
         if (event.type === "keyup" && keys.delete(event.code)) return;
         if (!screen || editor.open || event.target !== canvas || !overlay.hidden) {
-            if (!overlay.hidden && event.type === "keydown" && event.key === "Escape") cancel(true);
+            if (!editor.open && !overlay.hidden && event.type === "keydown" && event.key === "Escape") cancel(true);
             event.stopImmediatePropagation();
             return;
         }
@@ -164,8 +169,11 @@ export function controls(module, resume, notice) {
         }, {passive: false});
     }
 
-    function cancelEdit() {
+    function closeEdit() {
         if (!field) return;
+        stopSpeech?.();
+        stopSpeech = undefined;
+        field.readOnly = false;
         field.value = "";
         field = undefined;
         byId("limit").textContent = "";
@@ -174,7 +182,24 @@ export function controls(module, resume, notice) {
         resize();
     }
 
-    function edit(number, text, hint, multiline, maxBytes) {
+    function cancelEdit(reason) {
+        if (!field) return;
+        if (field.readOnly) {
+            if (reason) byId("limit").textContent = reason;
+            return;
+        }
+        if (!stopSpeech || !field.value) return closeEdit();
+        stopSpeech();
+        stopSpeech = undefined;
+        field.readOnly = true;
+        byId("speech").hidden = byId("discard").hidden = byId("done").hidden = true;
+        byId("close-recovery").hidden = false;
+        byId("limit").textContent = reason || "The target changed. Copy your draft before closing.";
+        field.focus();
+    }
+
+    function edit(number, text, hint, multiline, maxBytes, message) {
+        if (field) return;
         cancel();
         token = number;
         limit = maxBytes;
@@ -183,16 +208,25 @@ export function controls(module, resume, notice) {
         byId("field-title").textContent = hint || "Edit draft";
         field = byId(multiline ? "message" : "line");
         field.value = text;
+        byId("discard").hidden = byId("done").hidden = false;
+        byId("close-recovery").hidden = true;
+        byId("speech").hidden = !message;
+        if (message) {
+            const current = () => editor.open && token === number && field && !field.readOnly &&
+                screen === Screen.menu && module._sa_web_draft_current(number);
+            stopSpeech = dictation(byId("dictate"), byId("speech-status"), field, limit, current);
+        }
         editor.showModal();
         field.focus({preventScroll: true});
         field.setSelectionRange(text.length, text.length);
     }
 
     function discard() {
-        if (!field) return;
+        if (!field || field.readOnly) return;
         module._sa_web_edit(token, 0, 0);
-        cancelEdit();
+        closeEdit();
     }
+    byId("close-recovery").onclick = () => { if (field?.readOnly) closeEdit(); };
     byId("discard").onclick = discard;
     editor.oncancel = event => {
         event.preventDefault();
@@ -200,7 +234,8 @@ export function controls(module, resume, notice) {
     };
     byId("draft").onsubmit = event => {
         event.preventDefault();
-        if (!field) return;
+        if (!field || field.readOnly) return;
+        if (stopSpeech && !module._sa_web_draft_current(token)) return cancelEdit();
         const bytes = encoder.encode(field.value);
         if (bytes.length > limit) {
             byId("limit").textContent = `This draft uses ${bytes.length} bytes. The limit is ${limit}.`;
@@ -218,8 +253,8 @@ export function controls(module, resume, notice) {
         } finally {
             module._free(data);
         }
-        cancelEdit();
+        closeEdit();
     };
 
-    return {show, playing, edit, cancelEdit, cancel};
+    return {show, playing, edit, cancelEdit, closeEdit, cancel};
 }

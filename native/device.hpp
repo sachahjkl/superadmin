@@ -2,6 +2,7 @@
 
 #include "touch.hpp"
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -25,7 +26,9 @@ void beginFrame();
 std::span<const TouchPoint> touches();
 bool cancelled();
 bool backPressed();
-void edit(const std::string &key, const std::string &text, const std::string &hint, bool multiline, size_t limit);
+using DraftCheck = std::function<bool()>;
+void edit(const std::string &key, const std::string &text, const std::string &hint, bool multiline, size_t limit,
+          DraftCheck current);
 std::optional<std::string> takeEdit(const std::string &key);
 void cancelEdit();
 void copy(const std::string &text);

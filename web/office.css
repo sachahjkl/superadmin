@@ -186,6 +186,8 @@ dialog [role="alert"]:empty { display: none; }
 .actions { display: flex; justify-content: flex-end; gap: .6rem; margin-top: 1.25rem; }
 .actions button { min-width: 6rem; justify-content: center; }
 #editor { width: min(44rem, 96vw); }
+#speech { display: flex; align-items: center; gap: .75rem; margin-top: .6rem; }
+#dictate:disabled { cursor: default; }
 #canvas {
     display: block;
     position: fixed;

@@ -30,6 +30,10 @@ above Android's raw key range. Preserve the previous state for the whole transla
 
 Use the system editor for text, including composed characters. The editor only returns the draft.
 Only the player can send it. Support a touch route to every session operation.
+Offer dictation only for messages, notes and initial tasks. Warn that the speech provider can process audio.
+Each tap starts one external recognition activity. The office never opens the microphone or passes draft text.
+Android delivers the result before resume. Wait for the original editor to resume and check its session and execution.
+Append one successful result within the byte limit. Keep the original text if recognition fails or the player edits it.
 Bind a note to the employee under the crosshair when the player presses the control. If that target changes
 before release, cancel the delivery. Keep drafts when the player looks at another request or backs out of
 a session operation. An edit belongs to one field and one version of a request. Refuse overlong input

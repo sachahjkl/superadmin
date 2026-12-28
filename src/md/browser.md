@@ -12,6 +12,12 @@ OpenCode events and index menus. Keep the network worker separate and bound its 
 A service password belongs to that worker alone after launch. A hosted page has its own access
 control, independent of the selected OpenCode account.
 
+Offer one speech request per click in message, note and initial task editors. Warn about provider processing.
+The host can allow the microphone for its own origin. If browser support or permission is missing, keep typing available.
+Wait for a final transcript and a clean end. Cancel on edits, focus loss, page exit or target change.
+Check the editor and execution again before appending. Keep a disconnected draft available for copying only.
+Speech never submits a form or answers a permission request.
+
 ## Audio
 
 Open the 48 kHz context on a launch gesture. If the browser cannot start a stereo worklet,

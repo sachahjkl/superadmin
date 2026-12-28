@@ -66,6 +66,11 @@ struct Focus {
 };
 
 struct UI {
+    struct DraftTarget {
+        Runtime &runtime;
+        const Binding &binding;
+        bool targeted;
+    };
     static constexpr float width = 1200, height = 660;
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
     static constexpr bool deviceInput = true;
@@ -339,7 +344,8 @@ struct UI {
     }
 
     bool input(Rect r, Edit &edit, const string &id, const string &placeholder,
-               bool multiline = false, size_t limit = 16000, bool enabled = true);
+               bool multiline = false, size_t limit = 16000, bool enabled = true,
+               std::optional<DraftTarget> draft = {});
 };
 
 inline size_t codepoints(string_view text, size_t start, size_t end) {
@@ -355,7 +361,7 @@ inline size_t cellOffset(string_view text, Line line, size_t cells) {
 }
 
 inline bool UI::input(Rect r, Edit &edit, const string &id, const string &placeholder,
-                      bool multiline, size_t limit, bool enabled) {
+                      bool multiline, size_t limit, bool enabled, [[maybe_unused]] std::optional<DraftTarget> draft) {
     const float size = legible(16), rowHeight = size + 5;
     bool changed = false;
     const bool pointed = target(r, id, enabled, false);
@@ -369,7 +375,18 @@ inline bool UI::input(Rect r, Edit &edit, const string &id, const string &placeh
             if (changed) edit = std::move(updated);
         }
         if (pointed || (focus.id == id && enter)) {
-            device::edit(id, edit.text, placeholder, multiline, limit);
+            device::DraftCheck current;
+            if (draft) {
+                // Only the runtime outlives the editor. Freeze the execution at the opening gesture.
+                current = [&runtime = draft->runtime, owner = draft->binding, targeted = draft->targeted] {
+                    auto state = runtime.view();
+                    if (!state || runtime.closing()) return false;
+                    if (!targeted) return owner.connection(*state);
+                    auto person = owner.validate(*state);
+                    return person && !person->archived;
+                };
+            }
+            device::edit(id, edit.text, placeholder, multiline, limit, std::move(current));
             editorOpened = true;
             enter = false;
         }

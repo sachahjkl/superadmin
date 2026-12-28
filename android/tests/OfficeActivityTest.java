@@ -8,6 +8,24 @@ public final class OfficeActivityTest {
     }
 
     public static void main(String[] args) {
+        Dictation speech = new Dictation(7, "hello", 10);
+        check(!speech.receive(speech.request + 1, true, "old"));
+        check(speech.receive(speech.request, true, " 🌍 "));
+        check(!speech.receive(speech.request, true, "duplicate"));
+        check(" 🌍".equals(speech.append(7, "hello", true)));
+        check(speech.append(7, "hello", true) == null);
+
+        Dictation cancelled = new Dictation(7, "hello", 10);
+        check(!cancelled.receive(speech.request, true, "late"));
+        check(cancelled.receive(cancelled.request, false, "ok"));
+        check(cancelled.append(7, "hello", true) == null);
+        check(received(null).append(7, "hello", true) == null);
+        check(received(" ").append(7, "hello", true) == null);
+        check(received("🌍!").append(7, "hello", true) == null);
+        check(received("ok").append(8, "hello", true) == null);
+        check(received("ok").append(7, "new", true) == null);
+        check(received("ok").append(7, "hello", false) == null);
+
         Launcher.Launch online = new Launcher.Launch(1, "https://example.invalid", "fixture", true);
         Launcher.Launch training = new Launcher.Launch(2, "", "", false);
         check(online.remember && !training.remember);
@@ -31,5 +49,11 @@ public final class OfficeActivityTest {
         check(Launcher.PrivateField.byteWarning(bytes, 5) != null);
         check(Launcher.PrivateField.byteWarning(0, 0) == null);
         System.out.println("OfficeActivity checks passed");
+    }
+
+    private static Dictation received(String text) {
+        Dictation attempt = new Dictation(7, "hello", 10);
+        check(attempt.receive(attempt.request, true, text));
+        return attempt;
     }
 }

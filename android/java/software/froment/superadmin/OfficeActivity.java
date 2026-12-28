@@ -7,7 +7,10 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -15,6 +18,8 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -22,14 +27,19 @@ public final class OfficeActivity extends NativeActivity {
     static { System.loadLibrary("superadmin"); }
 
     private volatile Launcher.Launch launch;
+    private volatile Launcher.Launch refusedLaunch;
     private OfficeConnection connection;
     private AlertDialog editor;
     private EditText recoverable;
+    private Dictation dictation;
+    private boolean resumed;
+    private long editorId;
     private boolean wantsMouse;
 
     private static native boolean take(long key, byte[][] fields, long[] numbers, int timeout);
     private static native void post(long key, byte[][] fields, long[] numbers);
     private static native void edited(long id, byte[] text);
+    private static native boolean draftCurrent(long id);
     private static native void mouseCaptureLost();
 
     private void immersive(Window window) {
@@ -112,6 +122,7 @@ public final class OfficeActivity extends NativeActivity {
                 });
             }
             @Override public void refused() {
+                refusedLaunch = current;
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed() || launch != current || Launcher.active != current) return;
                     if (recoverable != null && recoverable.length() > 0) {
@@ -143,11 +154,13 @@ public final class OfficeActivity extends NativeActivity {
     }
 
     private void showEditor(AlertDialog dialog, EditText draft) {
+        dictation = null;
         if (editor != null) editor.dismiss();
         editor = dialog;
         recoverable = draft;
         dialog.setOnDismissListener(closed -> {
             if (editor != closed) return;
+            dictation = null;
             editor = null;
             recoverable = null;
         });
@@ -179,6 +192,8 @@ public final class OfficeActivity extends NativeActivity {
 
     private void closeEditor(AlertDialog dialog, EditText field) {
         if (editor != dialog || !dialog.isShowing()) return;
+        dictation = null;
+        if (recoverable != null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
         recoverable = null;
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsets insets = field.getRootWindowInsets();
@@ -208,11 +223,75 @@ public final class OfficeActivity extends NativeActivity {
         dialog.dismiss();
     }
 
+    private boolean activeDraft(long id) {
+        return resumed && !isFinishing() && !isDestroyed() && launch == Launcher.active && launch != refusedLaunch &&
+            editor != null && editor.isShowing() && recoverable != null && editorId == id && draftCurrent(id);
+    }
+
+    private void dictate(long id, EditText field, long limit) {
+        if (dictation != null || field != recoverable) return;
+        if (!activeDraft(id)) {
+            field.setError("This draft is no longer active. Copy it before closing.");
+            return;
+        }
+        dictation = new Dictation(id, field.getText().toString(), limit);
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        try {
+            startActivityForResult(intent, dictation.request);
+        } catch (RuntimeException unavailable) {
+            dictation = null;
+            field.setError("Speech recognition is unavailable. Type the message instead.");
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (dictation == null || request != dictation.request) return;
+        String text = null;
+        if (result == RESULT_OK && data != null) {
+            try {
+                java.util.List<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (results != null && !results.isEmpty()) text = results.get(0);
+            } catch (RuntimeException malformed) {
+                // A third-party recognizer can return malformed extras.
+            }
+        }
+        dictation.receive(request, result == RESULT_OK, text);
+        if (resumed) finishDictation();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    @Override protected void onPostResume() {
+        super.onPostResume();
+        resumed = true;
+        finishDictation();
+    }
+
+    private void finishDictation() {
+        Dictation attempt = dictation;
+        dictation = null;
+        if (attempt == null || !activeDraft(attempt.editor)) return;
+        String suffix = attempt.append(editorId, recoverable.getText().toString(), resumed);
+        if (suffix == null) {
+            recoverable.setError("No speech added. Check the draft, connection and length limit.");
+            return;
+        }
+        recoverable.append(suffix);
+        recoverable.setSelection(recoverable.length());
+    }
+
     private void edit(long id, byte[] value, byte[] hint, boolean multiline, long limit, boolean allowRecovery) {
+        Launcher.Launch owner = launch;
         String text = new String(value, UTF_8);
         String label = new String(hint, UTF_8);
         runOnUiThread(() -> {
-            if (isFinishing() || isDestroyed()) return;
+            if (isFinishing() || isDestroyed() || owner != launch || owner == refusedLaunch) return;
             EditText field = new Launcher.PrivateField(this);
             field.setInputType(InputType.TYPE_CLASS_TEXT |
                 (multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : InputType.TYPE_TEXT_VARIATION_NORMAL));
@@ -221,18 +300,41 @@ public final class OfficeActivity extends NativeActivity {
             field.setHint(label);
             field.setText(text);
             field.setSelection(text.length());
-            AlertDialog dialog = new AlertDialog.Builder(this).setView(field)
-                .setPositiveButton("Done", null)
-                .setNegativeButton("Cancel", null).create();
+            AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setPositiveButton("Done", null).setNegativeButton("Cancel", null);
+            if (allowRecovery) {
+                LinearLayout content = new LinearLayout(this);
+                content.setOrientation(LinearLayout.VERTICAL);
+                TextView notice = new TextView(this);
+                notice.setText("Your speech provider can process audio. Do not speak secrets.");
+                content.addView(notice);
+                content.addView(field);
+                builder.setView(content).setNeutralButton("Dictate", null);
+                field.addTextChangedListener(new TextWatcher() {
+                    public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                    public void onTextChanged(CharSequence s, int start, int before, int count) {
+                        if (field == recoverable) dictation = null;
+                    }
+                    public void afterTextChanged(Editable s) {}
+                });
+            } else builder.setView(field);
+            AlertDialog dialog = builder.create();
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE |
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             field.requestFocus();
             showEditor(dialog, allowRecovery ? field : null);
+            editorId = id;
+            if (allowRecovery) dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+                .setOnClickListener(button -> dictate(id, field, limit));
             dialog.setCanceledOnTouchOutside(false);
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(button -> closeEditor(dialog, field));
             // The default positive button dismisses the dialog even when validation fails.
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
                 if (editor != dialog || isFinishing() || isDestroyed()) return;
+                if (allowRecovery && !activeDraft(id)) {
+                    field.setError("This draft is no longer active. Copy it before closing.");
+                    return;
+                }
                 byte[] result = field.getText().toString().getBytes(UTF_8);
                 String warning = Launcher.PrivateField.byteWarning(result.length, limit);
                 if (warning != null) {
@@ -256,6 +358,7 @@ public final class OfficeActivity extends NativeActivity {
     }
 
     @Override protected void onDestroy() {
+        dictation = null;
         if (wantsMouse) {
             wantsMouse = false;
             updateMouseCapture(false);

@@ -66,10 +66,15 @@
       <h2 id="field-title"></h2>
       <input id="line" aria-labelledby="field-title" autocomplete="off" spellcheck="false">
       <textarea id="message" rows="6" aria-labelledby="field-title" autocomplete="off" spellcheck="false"></textarea>
+      <div id="speech" hidden>
+        <button type="button" id="dictate">Dictate</button>
+        <small id="speech-status" role="status"></small>
+      </div>
       <p id="limit" role="alert"></p>
       <div class="actions">
         <button type="button" id="discard">Cancel</button>
-        <button type="submit" class="primary">Done</button>
+        <button type="button" id="close-recovery" hidden>Close</button>
+        <button type="submit" class="primary" id="done">Done</button>
       </div>
     </form>
   </dialog>

@@ -31,7 +31,7 @@ async function end(message) {
     if (ended) return;
     ended = true;
     input.show(Screen.ended);
-    input.cancelEdit();
+    input.closeEdit();
     disconnect();
     password.value = "";
     server.close();
@@ -74,6 +74,7 @@ function connect(address, secret) {
         }
         if (data?.type !== "refused") return runtime._sa_web_disconnected();
         if (data.entered) {
+            input.cancelEdit("Sign-in failed. Copy your draft, then quit and sign in again.");
             inform("OpenCode denied the new connection. Copy any draft, then quit and sign in again.");
             return;
         }

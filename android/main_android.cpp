@@ -35,6 +35,7 @@ std::mutex editLock;
 std::atomic<jlong> editNumber = 0;
 std::string editKey;
 std::optional<std::string> editResult;
+office::device::DraftCheck draftCurrent;
 office::device::detail::TouchQueue samples;
 bool inputCancelled = false, cancelFrame = false;
 bool back = false, backFrame = false;
@@ -203,6 +204,12 @@ Java_software_froment_superadmin_OfficeActivity_post(JNIEnv *jni, jclass, jlong 
     sa_post(handle.get(), &p);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_software_froment_superadmin_OfficeActivity_draftCurrent(JNIEnv *, jclass, jlong id) {
+    std::lock_guard lock(editLock);
+    return id == editNumber && draftCurrent && draftCurrent();
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_software_froment_superadmin_OfficeActivity_edited(JNIEnv *jni, jclass, jlong id, jbyteArray text) {
     std::lock_guard lock(editLock);
@@ -270,14 +277,20 @@ bool backPressed() { return backFrame; }
 void cancelEdit() {
     std::lock_guard lock(editLock);
     ++editNumber;
+    draftCurrent = {};
     editKey.clear();
     editResult.reset();
 }
 
-void edit(const std::string &key, const std::string &text, const std::string &hint, bool multiline, size_t limit) {
+void edit(const std::string &key, const std::string &text, const std::string &hint, bool multiline, size_t limit,
+          DraftCheck current) {
     cancelEdit();
     editKey = key;
-    const bool recoverable = key == "prompt" || key == "compose" || key == "spawn.task";
+    const bool recoverable = bool(current);
+    {
+        std::lock_guard lock(editLock);
+        draftCurrent = std::move(current);
+    }
     auto value = bytes(text);
     auto label = bytes(hint);
     env->CallVoidMethod(activity, editMethod, editNumber.load(), value, label,
@@ -289,6 +302,7 @@ void edit(const std::string &key, const std::string &text, const std::string &hi
 std::optional<std::string> takeEdit(const std::string &key) {
     if (editKey != key) return {};
     std::lock_guard lock(editLock);
+    if (editResult && draftCurrent && !draftCurrent()) editResult.reset();
     return std::exchange(editResult, {});
 }
 

@@ -62,6 +62,7 @@ uint32_t editNumber = 0;
 string editKey;
 std::optional<string> draft;
 bool editing = false;
+device::DraftCheck draftCurrent;
 size_t editLimit = 0;
 enum Screen { Ended, Loading, MenuOpen, Desktop, Touch, Saving };
 int screen = Loading;
@@ -124,20 +125,23 @@ void cancelEdit() {
     ++editNumber;
     if (editing) EM_ASM({ Module['office'].cancelEdit(); });
     editing=false;
+    draftCurrent={};
     editKey.clear();
     draft.reset();
 }
-void edit(const string &key,const string &text,const string &hint,bool multiline,size_t limit) {
+void edit(const string &key,const string &text,const string &hint,bool multiline,size_t limit,DraftCheck current) {
     cancelEdit();
+    draftCurrent=std::move(current);
     editing=true;
     editLimit=limit;
     editKey=key;
     EM_ASM({
-        Module['office'].edit($0, UTF8ToString($1), UTF8ToString($2), !!$3, $4);
-    }, editNumber,text.c_str(),hint.c_str(),int(multiline),limit);
+        Module['office'].edit($0, UTF8ToString($1), UTF8ToString($2), !!$3, $4, !!$5);
+    }, editNumber,text.c_str(),hint.c_str(),int(multiline),limit,int(bool(draftCurrent)));
 }
 std::optional<string> takeEdit(const string &key) {
     if (editKey!=key) return {};
+    if (draft && draftCurrent && !draftCurrent()) draft.reset();
     return std::exchange(draft,{});
 }
 void copy(const string &text) {
@@ -208,6 +212,7 @@ int sa_web_frame(double now,int controls) {
             nextFrame=std::max(nextFrame+interval,now+.25*interval);
         } else nextFrame=now;
         screen=game->browserFrame(controls!=0);
+        if (editing && draftCurrent && !draftCurrent()) device::cancelEdit();
         return screen;
     } catch (const std::exception &error) {
         report(error.what());
@@ -242,6 +247,10 @@ void sa_web_mouse(int buttons,int down,float dx,float dy,float wheel) {
 void sa_web_cancel(int back) {
     cancelNext=true;
     backNext|=back!=0;
+}
+
+EMSCRIPTEN_KEEPALIVE int sa_web_draft_current(uint32_t number) {
+    return editing && number==editNumber && draftCurrent && draftCurrent();
 }
 
 void sa_web_edit(uint32_t number,const char *result,size_t length) {

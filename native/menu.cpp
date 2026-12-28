@@ -401,7 +401,12 @@ struct Menu::Impl {
 };
 
 Menu::Menu() : impl(std::make_unique<Impl>()) {}
-Menu::~Menu() = default;
+Menu::~Menu() {
+#if defined(__ANDROID__)
+    // Drop the editor's runtime reference before the training office is destroyed.
+    device::cancelEdit();
+#endif
+}
 Page Menu::page() const { return impl->current; }
 bool Menu::ready() const { return !impl->submitted.state || bool(impl->projection); }
 void Menu::open(Page page, const Snapshot &snapshot, const string &id) {
@@ -862,7 +867,8 @@ void Menu::Impl::inspect(UI &ui, Runtime &runtime, const std::shared_ptr<const S
         document(ui, {inner.x, bodyY, inner.width, editorY - bodyY - 10}, "No messages yet.", person);
         const bool canWrite = valid && !person->archived;
         ui.input({inner.x, editorY, inner.width, editorHeight}, draft, "prompt", person->archived ?
-                 "Restore the session to send a message." : "Write a message…", true, 16000, canWrite);
+                 "Restore the session to send a message." : "Write a message…", true, 16000, canWrite,
+                 UI::DraftTarget{runtime, binding, true});
         const bool hasTask = canWrite && !blank(draft.text);
         const bool shortcut = !UI::deviceInput && focus.id == "prompt" && ui.ctrl && ui.enter;
         if (ui.button({right - 204, actionsY, 100, buttonHeight}, "Queue", "queue", hasTask, true) ||
@@ -1524,7 +1530,8 @@ void Menu::Impl::spawn(UI &ui, Runtime &runtime, const std::shared_ptr<const Sna
     ui.one(ui.type.bold, "Title", {43, 285, 704, 24}, 15, muted);
     ui.input({43, 310, 708, editHeight}, title, "spawn.title", "Optional display title", false, 320);
     ui.one(ui.type.bold, "First task", {43, 360, 704, 26}, 15, muted);
-    ui.input({43, 388, 708, 109}, draft, "spawn.task", "Optional", true);
+    ui.input({43, 388, 708, 109}, draft, "spawn.task", "Optional", true, 16000, connected && (!child || parent),
+             UI::DraftTarget{runtime, binding, child});
 
     const string directory = child && person ? person->directory : folder.text;
     const bool canCreate = connected && (child ? parent : absoluteDirectory(directory));
@@ -1711,7 +1718,7 @@ void Menu::Impl::compose(UI &ui, Runtime &runtime, const Snapshot &snapshot, con
     ui.one(ui.type.regular, explanation, {43, top, 1104, 31}, 18, muted);
     if (focus.id.empty() && valid) focus.id = "compose";
     ui.input({43, top + 44, 1114, 446 - top}, draft, "compose", note ? "Enter the note…" : "Enter an instruction…",
-             true, 16000, valid);
+             true, 16000, valid, UI::DraftTarget{runtime, binding, !note});
     if (ui.button({43, 511, 220, ui.touchLayout ? 55.f : 43.f}, note ? "Prepare note" : steer ? "Send steer" : "Queue task", "compose.submit",
                   valid && !blank(draft.text), true) ||
         (!UI::deviceInput && valid && !blank(draft.text) && focus.id == "compose" && ui.ctrl && ui.enter)) {
