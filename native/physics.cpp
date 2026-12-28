@@ -17,6 +17,7 @@
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -253,18 +254,128 @@ struct HeldBody {
 
 constexpr std::array<float, BoneCount> boneMass = {10, 18, 5, 2.7f, 1.7f, 2.7f, 1.7f, 6, 4, 6, 4};
 
-struct Joint {
-    Bone parent, child;
-    float bend, side, twist;
+struct JointProfile {
+    // Degrees about local X. A zero side range selects a hinge.
+    float rest, centre, bend, side, twist;
+    float stiffness, damping, torque;
+
+    J::MotorSettings motor(float scale = 1) const {
+        J::MotorSettings settings(J::ESpringMode::StiffnessAndDamping, stiffness * scale, damping * scale);
+        settings.SetTorqueLimit(torque * scale);
+        return settings;
+    }
 };
 
-constexpr Joint links[] = {
-    {Hips, Chest, 0.35f, 0.35f, 0.3f}, {Chest, Head, 0.55f, 0.55f, 0.65f},
-    {Chest, LArm, 1.3f, 1.3f, 0.85f}, {LArm, LForearm, 1.2f, 0.25f, 0.25f},
-    {Chest, RArm, 1.3f, 1.3f, 0.85f}, {RArm, RForearm, 1.2f, 0.25f, 0.25f},
-    {Hips, LThigh, 1.05f, 0.65f, 0.45f}, {LThigh, LShin, 1.05f, 0.15f, 0.18f},
-    {Hips, RThigh, 1.05f, 0.65f, 0.45f}, {RThigh, RShin, 1.05f, 0.15f, 0.18f},
+struct Joint : JointProfile {
+    Bone parent, child;
 };
+
+constexpr JointProfile spine{-7, -10, 42, 30, 38, 17, 3.2f, 32};
+constexpr JointProfile neck{-6, 0, 60, 42, 85, 1.7f, .34f, 6};
+constexpr JointProfile shoulder{18, 35, 95, 105, 115, 4, .75f, 12};
+constexpr JointProfile elbow{38, 0, 150, 0, 0, 2.6f, .32f, 7};
+constexpr JointProfile hip{24, 50, 72, 48, 42, 8, 1.8f, 24};
+constexpr JointProfile knee{32, 0, 140, 0, 0, 5, .85f, 16};
+constexpr Joint links[] = {
+    {spine, Hips, Chest}, {neck, Chest, Head},
+    {shoulder, Chest, LArm}, {elbow, LArm, LForearm},
+    {shoulder, Chest, RArm}, {elbow, RArm, RForearm},
+    {hip, Hips, LThigh}, {knee, LThigh, LShin},
+    {hip, Hips, RThigh}, {knee, RThigh, RShin},
+};
+static_assert(std::size(links) == BoneCount - 1);
+
+J::TwoBodyConstraint *connect(J::BodyInterface &bodies, const WorkerBody &worker, const Joint &link) {
+    const auto parent = worker.ids[link.parent], child = worker.ids[link.child];
+    const auto upper = jq(worker.animation[link.parent].rot);
+    const auto lower = jq(worker.animation[link.child].rot);
+    const auto axis = lower * J::Vec3::sAxisY();
+    const float end = worker.sizes[link.child].y * (link.child >= LArm ? .5f : -.5f);
+    const auto anchor = jv(worker.animation[link.child].pos) + end * axis;
+    if (!link.side) {
+        J::HingeConstraintSettings settings;
+        settings.mPoint1 = settings.mPoint2 = anchor;
+        // The animation solves two segments with independent roll. Their common
+        // normal preserves both rotations without a corrective impulse.
+        const auto proximal = upper * J::Vec3::sAxisY();
+        const auto normal = proximal.Cross(axis);
+        const auto straight = upper * J::Vec3::sAxisX() * (link.child >= LShin ? -1.f : 1.f);
+        settings.mHingeAxis1 = settings.mHingeAxis2 = normal.LengthSq() < 1.e-8f ? straight : normal.Normalized();
+        settings.mNormalAxis1 = proximal;
+        settings.mNormalAxis2 = axis;
+        settings.mLimitsMin = 0;
+        settings.mLimitsMax = link.bend * DEG2RAD;
+        settings.mMotorSettings = link.motor();
+        auto joint = static_cast<J::HingeConstraint *>(bodies.CreateConstraint(&settings, parent, child));
+        joint->SetTargetAngle(link.rest * DEG2RAD);
+        joint->SetMotorState(J::EMotorState::Position);
+        return joint;
+    }
+
+    J::SwingTwistConstraintSettings settings;
+    settings.mPosition1 = settings.mPosition2 = anchor;
+    auto centre = upper * J::Quat::sRotation(J::Vec3::sAxisX(), link.centre * DEG2RAD);
+    // Leave room for the raised hand without allowing an equal swing across the chest.
+    if (link.child == LArm || link.child == RArm)
+        centre = centre * J::Quat::sRotation(J::Vec3::sAxisZ(), (link.child == LArm ? -30 : 30) * DEG2RAD);
+    settings.mTwistAxis1 = centre * J::Vec3::sAxisY();
+    settings.mTwistAxis2 = axis;
+    settings.mPlaneAxis1 = centre * J::Vec3::sAxisX();
+    settings.mPlaneAxis2 = lower * J::Vec3::sAxisX();
+    settings.mNormalHalfConeAngle = link.bend * DEG2RAD;
+    settings.mPlaneHalfConeAngle = link.side * DEG2RAD;
+    settings.mTwistMinAngle = -link.twist * DEG2RAD;
+    settings.mTwistMaxAngle = link.twist * DEG2RAD;
+    settings.mSwingMotorSettings = link.motor();
+    settings.mTwistMotorSettings = link.motor(.5f);
+    auto joint = static_cast<J::SwingTwistConstraint *>(bodies.CreateConstraint(&settings, parent, child));
+    joint->SetTargetOrientationBS(J::Quat::sRotation(J::Vec3::sAxisX(), link.rest * DEG2RAD));
+    joint->SetSwingMotorState(J::EMotorState::Position);
+    joint->SetTwistMotorState(J::EMotorState::Position);
+    return joint;
+}
+
+float resistance(float fraction) {
+    const float edge = std::clamp(4 * fraction - 3, 0.f, 1.f);
+    return 1 + 4 * edge * edge;
+}
+
+void damp(WorkerBody &worker) {
+    // A hit can wake a single limb before Jolt activates the whole island.
+    const auto *hips = worker.joints.front()->GetBody1();
+    if (!hips->IsActive() && std::none_of(worker.joints.begin(), worker.joints.end(),
+            [](const auto &joint) { return joint->GetBody2()->IsActive(); })) return;
+
+    auto fastBody = [](const J::Body *body) {
+        return body->GetLinearVelocity().LengthSq() > 7*7 || body->GetAngularVelocity().LengthSq() > 20*20;
+    };
+    bool fast = fastBody(hips);
+    for (size_t i = 0; i < worker.joints.size(); ++i) {
+        const auto &link = links[i];
+        auto joint = worker.joints[i].GetPtr();
+        fast = fast || fastBody(joint->GetBody2());
+        if (!link.side) {
+            auto hinge = static_cast<J::HingeConstraint *>(joint);
+            const float fraction = hinge->GetCurrentAngle() / (link.bend * DEG2RAD);
+            hinge->GetMotorSettings().mSpringSettings.mDamping =
+                link.damping * resistance(std::abs(2 * fraction - 1));
+        } else {
+            auto ball = static_cast<J::SwingTwistConstraint *>(joint);
+            J::Quat swing, twist;
+            ball->GetRotationInConstraintSpace().GetSwingTwist(swing, twist);
+            // Jolt clips the swing quaternion to an ellipse in half-angle space.
+            const float y = swing.GetY() / std::sin(.5f * ball->GetPlaneHalfConeAngle());
+            const float z = swing.GetZ() / std::sin(.5f * ball->GetNormalHalfConeAngle());
+            const float roll = std::abs(twist.GetX()) / std::sin(.5f * ball->GetTwistMaxAngle());
+            ball->GetSwingMotorSettings().mSpringSettings.mDamping = link.damping * resistance(std::sqrt(y*y + z*z));
+            ball->GetTwistMotorSettings().mSpringSettings.mDamping = .5f * link.damping * resistance(roll);
+        }
+    }
+    // Jolt takes the maximum across the island. Only fast impacts need
+    // extra iterations to keep the anchors together.
+    worker.joints.front()->SetNumPositionStepsOverride(fast ? 18 : 4);
+    worker.joints.front()->SetNumVelocityStepsOverride(fast ? 16 : 0);
+}
 
 J::uint capacity(const Level &level) {
     // The local caretaker has a physical slot after the last workstation.
@@ -287,6 +398,7 @@ struct Physics::Impl {
     J::PhysicsSystem world;
     vector<PropBody> props;
     vector<WorkerBody> workers;
+    vector<int> ragdolls;
     uint64_t falls = 0;
     HeldBody held;
     std::unique_ptr<J::CharacterVirtual> player;
@@ -304,6 +416,7 @@ struct Physics::Impl {
         props.reserve(level.objects.size());
         for (const auto &entity : level.objects) add(entity);
         workers.resize(level.stations.size()+1);
+        ragdolls.reserve(workers.size());
         impacts.seats.resize(level.stations.size());
         for (size_t i = 0; i < level.stations.size(); ++i) {
             const int chair = level.stations[i].chair;
@@ -396,27 +509,13 @@ struct Physics::Impl {
         if (worker.fallen) return true;
 
         auto &bodyInterface = world.GetBodyInterfaceNoLock();
-        for (size_t i = 0; i < worker.joints.size(); ++i) {
-            const auto link = links[i];
-            const Pose child = worker.animation[link.child];
-            // Animated limb poses point local +Y at the proximal joint.
-            const float end = worker.sizes[link.child].y * (link.child >= LArm ? 0.5f : -0.5f);
-            const auto rotation = jq(child.rot);
-            J::SwingTwistConstraintSettings settings;
-            settings.mPosition1 = settings.mPosition2 = jv(child.pos) + rotation * J::Vec3(0, end, 0);
-            settings.mTwistAxis1 = settings.mTwistAxis2 = rotation * J::Vec3::sAxisY();
-            settings.mPlaneAxis1 = settings.mPlaneAxis2 = rotation * J::Vec3::sAxisX();
-            settings.mNormalHalfConeAngle = link.side;
-            settings.mPlaneHalfConeAngle = link.bend;
-            settings.mTwistMinAngle = -link.twist;
-            settings.mTwistMaxAngle = link.twist;
-            settings.mMaxFrictionTorque = 1.5f;
-            worker.joints[i] = bodyInterface.CreateConstraint(&settings, worker.ids[link.parent], worker.ids[link.child]);
-        }
+        for (size_t i = 0; i < worker.joints.size(); ++i)
+            worker.joints[i] = connect(bodyInterface, worker, links[i]);
         for (auto id : worker.ids)
             bodies().SetMotionType(id, J::EMotionType::Dynamic, J::EActivation::Activate);
         for (auto &joint : worker.joints) world.AddConstraint(joint);
         worker.fallen = true;
+        ragdolls.push_back(index);
         ++falls;
         return true;
     }
@@ -586,6 +685,7 @@ void Physics::step(float dt) {
     for (int i = 0; i < steps; ++i) {
         impl->impacts.advance(dt / steps);
         impl->pull();
+        for (int index : impl->ragdolls) damp(impl->workers[index]);
         const auto error = impl->world.Update(dt / steps, 1, &impl->scratch, &impl->jobs);
         if (error != J::EPhysicsUpdateError::None)
             throw std::runtime_error("Office physics collision capacity exhausted");
@@ -793,6 +893,7 @@ void Physics::recover(int index) {
                                              J::Vec3::sZero(), J::Vec3::sZero());
     }
     worker.fallen = false;
+    std::erase(impl->ragdolls, index);
 }
 
 void Physics::push(const Hit &hit, V impulse) {

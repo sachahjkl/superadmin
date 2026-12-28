@@ -1,4 +1,5 @@
 #include "physics.hpp"
+#include "grumbo_model.hpp"
 
 #include <cassert>
 #include <future>
@@ -188,6 +189,139 @@ void ragdoll(Physics &physics) {
     assert(physics.pick({{1,1.22f,0},front}, 6).kind == HitKind::Person);
 }
 
+void handoff(Physics &physics) {
+    Person person;
+    const auto human = makeStaff(person).sizes;
+    const auto goblin = makeGrumbo().sizes;
+    physics.reset({});
+    for (int action = 0; action < 12; ++action) {
+        float speed = 0, turn = 0;
+        for (int sample = 0; sample < 24; ++sample) {
+            const float stand = float(sample % 3)/2, recoil = float(sample % 2);
+            const float look = sample < 12 ? -1.23f : 1.23f;
+            person.duty = Duty(action % 8);
+            const auto pose = action < 8 ? animate(person,{},sample*.31,stand,look,recoil) :
+                animateGrumbo({},sample*.31f,sample*.21f,stand,Errand(action-8),1,look,recoil);
+            physics.staff(0,pose,action < 8 ? human : goblin);
+            physics.topple(0,Head,{});
+            physics.step(tick);
+            const auto next = physics.pose(0);
+            for (int i = 0; i < BoneCount; ++i) {
+                speed = std::max(speed,Vector3Distance(next[i].pos,pose[i].pos)/tick);
+                const auto q = compose(QuaternionInvert(pose[i].rot),next[i].rot);
+                turn = std::max(turn,2*std::acos(std::min(1.f,std::abs(q.w))));
+            }
+            physics.recover(0);
+        }
+        assert(speed < .3f && turn < .02f);
+    }
+}
+
+V relativeUp(const Skeleton &pose, int parent, Bone child) {
+    return rotate(QuaternionInvert(pose[parent].rot),rotate(pose[child].rot,up));
+}
+
+void freeFall(Physics &physics) {
+    physics.reset({});
+    const auto initial = employee();
+    physics.staff(0,initial,sizes);
+    physics.topple(0,Chest,{});
+    advance(physics,180);
+    const auto relaxed = physics.pose(0);
+    auto check = [&](Bone parent, Bone child, float degrees) {
+        const V axis = relativeUp(relaxed,parent,child);
+        assert(std::abs(std::atan2(axis.z,axis.y)*RAD2DEG - degrees) < 3);
+    };
+    check(Hips,Chest,-7);
+    check(Chest,Head,-6);
+    check(Chest,LArm,18);
+    check(LArm,LForearm,38);
+    check(Hips,LThigh,24);
+    check(LThigh,LShin,-32);
+
+    // Internal torques must not change the horizontal impulse.
+    physics.topple(0,RForearm,{12,0,0});
+    physics.step(tick);
+    const auto next = physics.pose(0);
+    constexpr float masses[] = {10,18,5,2.7f,1.7f,2.7f,1.7f,6,4,6,4};
+    float momentum = 0;
+    for (int i = 0; i < BoneCount; ++i) {
+        momentum += masses[i]*(next[i].pos.x-relaxed[i].pos.x)/tick;
+    }
+    assert(std::abs(momentum-12) < .05f);
+}
+
+void falls(Physics &physics) {
+    Person person;
+    person.duty = Duty::Working;
+    const auto human = makeStaff(person).sizes;
+    const auto goblin = makeGrumbo().sizes;
+    enum Origin { Straight, Seated, Walking, Held, Grumbo };
+    struct Fall { Origin origin; Bone hit; V impulse; float time; };
+    constexpr Fall cases[] = {
+        {Straight,Chest,{0,0,-45},0}, {Seated,Chest,{0,0,32},.41f},
+        {Walking,Chest,{36,0,0},.82f}, {Held,Chest,{0,0,32},1.23f},
+        {Grumbo,Chest,{0,0,32},1}, {Walking,RForearm,{0,11,-58},2.05f},
+        {Walking,LShin,{0,0,-86},2.46f}, {Walking,LForearm,{0,53,-137},2.87f},
+    };
+    for (auto [origin,hit,impulse,time] : cases) {
+        Level level;
+        level.solids.push_back(bounds({0,-0.1f,0}, {20,0.2f,20}));
+        if (origin == Seated) {
+            for (float height : {0.15f,0.395f})
+                level.objects.push_back(prop("seat", {0,height,0.08f}, {.55f,.19f,.44f}, 6));
+        }
+        physics.reset(level);
+        const auto initial = origin == Straight ? employee() :
+            origin == Grumbo ? animateGrumbo({},time,.3f,1,Errand::Mop,.8f,.3f,0) :
+            animate(person,{},time,origin == Seated ? 0 : 1,.5f,0);
+        const auto &dimensions = origin == Straight ? sizes : origin == Grumbo ? goblin : human;
+        physics.staff(0,initial,dimensions);
+        physics.topple(0,hit,impulse);
+        auto prior = initial;
+        float early = 0, late = 0;
+        for (int frame = 0; frame < 960; ++frame) {
+            if (origin == Held && frame == 30) physics.topple(0,RShin,{0,0,-12});
+            if (origin == Held && frame == 80) {
+                assert(physics.grab({HitKind::Person,0,LForearm,prior[LForearm].pos}));
+                physics.drag({-.5f,1.3f,.5f});
+            }
+            if (origin == Held && frame == 160) physics.release({});
+            physics.step(tick);
+            const auto pose = physics.pose(0);
+            for (int i = 0; i < BoneCount; ++i) {
+                const float speed = Vector3Distance(prior[i].pos,pose[i].pos)/tick;
+                assert(speed < 50 && pose[i].pos.y > -.05f && pose[i].pos.y < 3);
+                if (frame < 120) early += speed*speed;
+                if (frame >= 840) late += speed*speed;
+                const Q q = compose(QuaternionInvert(prior[i].rot),pose[i].rot);
+                assert(std::abs(q.w) > .86f);
+            }
+            for (Bone end : {LForearm,RForearm,LShin,RShin}) {
+                const int start = end-1;
+                const V b = relativeUp(pose,start,end);
+                const V axis = origin == Straight ? V{end >= LShin ? -1.f : 1.f,0,0} :
+                    Vector3Normalize(Vector3CrossProduct(up,relativeUp(initial,start,end)));
+                assert(std::abs(Vector3DotProduct(axis,b)) < .12f);
+                const V local{0,dimensions[end].y*.5f,0};
+                const V anchor = initial[start].local(initial[end].point(local));
+                assert(Vector3Distance(pose[start].point(anchor),pose[end].point(local)) < .02f);
+                const float bend = std::atan2(Vector3DotProduct(axis,Vector3CrossProduct(up,b)),b.y);
+                assert(bend > -.05f && bend < (end >= LShin ? 140 : 150)*DEG2RAD + .07f);
+            }
+            prior = pose;
+        }
+        assert(early > 100 && late < early*1.e-6f);
+        if (origin == Held) {
+            physics.topple(0,LForearm,{0,20,0});
+            physics.step(tick);
+            assert(physics.pose(0)[LForearm].pos.y > prior[LForearm].pos.y + .005f);
+        }
+        assert(physics.fallCount() == 1 && !physics.holding());
+        physics.recover(0);
+    }
+}
+
 void compoundChair(Physics &physics) {
     Entity chair = prop("open chair", {4,0.5f,-3}, {0.6f,1,0.6f}, 5);
     chair.use = Use::Seat;
@@ -267,5 +401,8 @@ int main() {
     assert(physics.present(1) && !physics.fallen(0) && !physics.present(3));
     assert(physics.contacts().empty());
     visibility(physics);
+    falls(physics);
+    handoff(physics);
+    freeFall(physics);
     std::cout << "Physics tests passed\n";
 }

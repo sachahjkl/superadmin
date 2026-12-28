@@ -1,5 +1,43 @@
 # Field repairs
 
+## Passive joints
+
+Keep the animated anchors at handoff. Measure elbow and knee flexion from straight in the plane
+of the two segments. A straight arm bends forward and a straight leg bends back. Use trunk axes
+for the other joints. A seated worker and a standing worker share the same relaxed posture.
+Let contacts and gravity overcome the weak pull. Increase viscous damping near each hard stop.
+Jolt solves the capped torques with contacts at 120 Hz. Changing damping must never wake a body.
+
+[Margison](https://www.youtube.com/watch?v=yY6vck8SuCY) and
+[NASA](https://www.nasa.gov/image-article/neutral-body-posture-specifications/) inform the relaxed curl.
+These are game settings. K is in N·m/rad, D in N·m·s/rad and the torque cap in N·m per axis.
+Positive rest angles mean forward flexion except at the knee.
+
+| Joint | Rest (degrees) | K | D | Cap |
+| --- | ---: | ---: | ---: | ---: |
+| Spine | 7 | 17 | 3.2 | 32 |
+| Neck | 6 | 1.7 | 0.34 | 6 |
+| Shoulder | 18 | 4 | 0.75 | 12 |
+| Elbow | 38 | 2.6 | 0.32 | 7 |
+| Hip | 24 | 8 | 1.8 | 24 |
+| Knee | 32 | 5 | 0.85 | 16 |
+
+Halve K, D and the cap for axial rotation. Above 75% of the distance from the centre to a stop,
+raise D quadratically to five times its base value. Measure swing and twist in Jolt's half-angle
+coordinates. Keep K constant to avoid storing extra energy at a stop. A fast limb can pull the
+anchors apart in one tick. Give its island more solver iterations above 7 m/s or 20 rad/s.
+
+- [Upper limb simulation, table 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC5541859/):
+  shoulder flexion 10.80/0.756 and elbow 8.67/0.607 give scales for K/D. Use about a third of K.
+- [Neck model, table 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC6023174/):
+  eight springs in series give about 1.72/0.172 for slow bending. Double D for the single head body.
+- [Pendulum test, table 2](https://pmc.ncbi.nlm.nih.gov/articles/PMC1693559/):
+  scaling 1.32/0.014 by 1.70⁵ gives 18.74/0.199. Effective stiffness can include gravity.
+  Use about a quarter of K because Jolt applies gravity separately. Tune D for contact and settling.
+  The spine and hip values and all caps come from game tuning.
+
+## Impact and recovery
+
 A shot reveals a machine under the uniform. Preserve the employee's silhouette and face away from
 the impact. Fit a broken synthetic shell, bright metal, wiring and contacts at the point of impact.
 Keep the opening on the struck body part when it rotates or falls. A brief electrical discharge and
