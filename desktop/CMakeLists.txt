@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 project(Superadmin VERSION 0.1.0 LANGUAGES C CXX ASM)
+if(APPLE)
+    enable_language(OBJC OBJCXX)
+endif()
 
 set(SA_INPUTS "$ENV{SA_INPUTS}" CACHE PATH "Directory prepared by the desktop-inputs package")
 set(SA_BUILD "4" CACHE STRING "Release sequence")

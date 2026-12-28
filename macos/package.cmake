@@ -1,5 +1,3 @@
-enable_language(OBJCXX)
-
 include(FetchContent)
 if(POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
