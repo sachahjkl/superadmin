@@ -1,6 +1,8 @@
 #pragma once
 
 #include "index.hpp"
+#include <locale>
+#include <sstream>
 #include <unordered_set>
 
 namespace office::menus {
@@ -66,10 +68,14 @@ struct FormDraft {
             } else if (field.type == "boolean") values[field.key] = value.edit.text == "true";
             else if (forms::numeric(field)) {
                 const auto &text = value.edit.text;
+                std::istringstream input(text);
+                input.imbue(std::locale::classic());
                 double number;
-                const auto end = text.data() + text.size();
-                const auto parsed = std::from_chars(text.data() + text.starts_with('+'), end, number);
-                if (parsed.ec == std::errc{} && parsed.ptr == end && std::isfinite(number)) values[field.key] = number;
+                // The Apple SDK only provides from_chars for integers. Reject silent underflow to zero.
+                const bool nonzero = text.find_first_of("123456789") < text.find_first_of("eE");
+                if (text.find_first_not_of("0123456789.eE+-") == string::npos &&
+                    (input >> std::noskipws >> number) && input.eof() && std::isfinite(number) && (number != 0 || !nonzero))
+                    values[field.key] = number;
                 else values[field.key] = text;
             } else values[field.key] = value.edit.text;
         }

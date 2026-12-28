@@ -248,6 +248,29 @@ void values() {
     assert(!absoluteDirectory("/with\nnewline"));
 }
 
+void numericDrafts() {
+    Request request;
+    Field field;
+    field.key = "count";
+    field.type = "number";
+    request.fields.push_back(field);
+    FormDraft draft;
+    draft.start(request);
+    auto check = [&](const char *text) {
+        draft.fields.front().edit.set(text);
+        draft.fields.front().supplied = true;
+        draft.validate(request);
+        return draft.check.problem.empty();
+    };
+    assert(check("+.75") && draft.check.answer.at("count") == .75);
+    assert(check("-1.25e+2") && draft.check.answer.at("count") == -125);
+    assert(check("0") && check("-0.00e3"));
+    for (const char *text : {"", " ", " 3", "7 ", "3.5x", "1,5", "1e", "0x12", "+-3", "inf", "NaN", "1e999", "1e-999"}) {
+        assert(!check(text));
+        assert(draft.check.answer.empty());
+    }
+}
+
 void visibleAnswers() {
     Field gate, hidden, following, selected, matches;
     gate.key = "gate";
@@ -610,6 +633,7 @@ int main() {
     equipmentSelection();
     conversationRows();
     values();
+    numericDrafts();
     visibleAnswers();
     formatsAndURLs();
     boundTarget();

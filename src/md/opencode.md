@@ -30,7 +30,9 @@ Test with generated people and isolated OpenCode services. A training office mus
 send its actions to live sessions. The live game must not create training records on any server.
 
 When OpenCode requests a form, keep the types and bounds of its fields. A hidden answer cannot authorize
-another action. Validate visible fields before sending them. Always show the destination of an external form.
+another action. Validate visible fields before sending them. Read decimal answers with the same decimal
+point on every platform. Reject partial numbers and values outside the range of a double.
+Always show the destination of an external form.
 An external form needs the player's explicit action. Do not fetch it in the background. Keep the session open
 while the player reviews it. Report a failed command with an actionable explanation instead of the HTTP code alone.
 
