@@ -33,7 +33,7 @@ struct Camera {
     V centre;
     float scale,base,halfWidth;
 
-    Camera(const Geometry &model,PreviewView view) {
+    Camera(const Geometry &model,PreviewView view,PreviewStyle style) {
         rotation=compose(rz(view.roll*DEG2RAD),compose(rx(view.pitch*DEG2RAD),ry(view.yaw*DEG2RAD)));
         V low{100,100,100},high=low*(-1.f);
         for (auto mesh:{&model.opaque,&model.glass}) {
@@ -44,7 +44,9 @@ struct Camera {
             }
         }
         centre=(low+high)*.5f;
-        scale=side*.896f/std::max(high.x-low.x,high.y-low.y);
+        // Action cells need room for the bottom of the shadow and a clear mipmap gutter.
+        const float span=style==PreviewStyle::Action ? .80f : .896f;
+        scale=side*span/std::max(high.x-low.x,high.y-low.y);
         base=tile*.5f+(high.y-low.y)*scale/(2*samples);
         halfWidth=(high.x-low.x)*scale/(2*samples);
     }
@@ -149,14 +151,59 @@ V shade(const Pixel &p,float ambient) {
     return (p.color*diffuse+light)*ambient;
 }
 
+unsigned char byte(float channel) {
+    return (unsigned char)std::clamp(channel+.5f,0.f,255.f);
+}
+
+// Build both contours from the same silhouette. The display then samples a single
+// texture, even when the icon spans only a few dozen pixels on a phone.
+void outline(Image &out,int left,int top) {
+    auto pixel=[&](int x,int y) { return &out.rgba[4*((top+y)*out.width+left+x)]; };
+    auto inside=[&](int x,int y) {
+        return unsigned(x)<tile && unsigned(y)<tile && pixel(x,y)[3]>=96;
+    };
+    constexpr int reach=16;
+    vector<int> squared(tile*tile,reach*reach);
+    for (int y=0;y<tile;++y) for (int x=0;x<tile;++x) {
+        if (!inside(x,y)) continue;
+        squared[y*tile+x]=0;
+        if (inside(x-1,y) && inside(x+1,y) && inside(x,y-1) && inside(x,y+1)) continue;
+        for (int j=std::max(0,y-reach);j<=std::min(tile-1,y+reach);++j) {
+            for (int i=std::max(0,x-reach);i<=std::min(tile-1,x+reach);++i) {
+                int &d=squared[j*tile+i];
+                d=std::min(d,(i-x)*(i-x)+(j-y)*(j-y));
+            }
+        }
+    }
+    for (int y=0;y<tile;++y) for (int x=0;x<tile;++x) {
+        const int d=squared[y*tile+x];
+        if (!d) continue;
+        const float distance=std::sqrt(float(d));
+        const float light=std::clamp(5.f-distance,0.f,1.f);
+        const float dark=std::clamp(10.5f-distance,0.f,1.f);
+        const float drop=y>=5 ? std::sqrt(float(squared[(y-5)*tile+x])) : reach;
+        const float soft=std::clamp((reach-drop)/10.f,0.f,1.f);
+        const float shadow=.82f*soft*soft*(3-2*soft);
+        const float opacity=dark+(1-dark)*shadow;
+        if (opacity==0) continue;
+        const V rim=Vector3Lerp({14,18,24},{242,246,247},light);
+        auto *p=pixel(x,y);
+        const float alpha=p[3]/255.f;
+        const float total=alpha+(1-alpha)*opacity;
+        const V object{float(p[0]),float(p[1]),float(p[2])};
+        const V colour=Vector3Lerp(rim,object,alpha/total);
+        p[0]=byte(colour.x); p[1]=byte(colour.y); p[2]=byte(colour.z); p[3]=byte(255*total);
+    }
+}
+
 } // namespace
 
-void renderPreview(Image &out,int index,const Parts &parts,PreviewView view,const Image &logo) {
+void renderPreview(Image &out,int index,const Parts &parts,PreviewView view,const Image &logo,PreviewStyle style) {
     const int stride=out.width/tile;
     if (!stride || index<0 || index>=stride*(out.height/tile) ||
         out.rgba.size()!=size_t(out.width)*out.height*4) return;
     const Geometry model=tessellate(parts);
-    const Camera camera(model,view);
+    const Camera camera(model,view,style);
     vector<Pixel> solid(side*side),glass;
     rasterize(solid,model.opaque,camera);
     for (auto &mark:model.marks) printCup(solid,camera,mark,logo);
@@ -164,7 +211,6 @@ void renderPreview(Image &out,int index,const Parts &parts,PreviewView view,cons
         glass.resize(side*side);
         rasterize(glass,model.glass,camera);
     }
-    const auto byte=[](float channel) { return (unsigned char)std::clamp(channel+.5f,0.f,255.f); };
     for (int y=0;y<tile;++y) for (int x=0;x<tile;++x) {
         V color{};
         float alpha=0;
@@ -180,7 +226,7 @@ void renderPreview(Image &out,int index,const Parts &parts,PreviewView view,cons
         if (alpha) color=color*(1/alpha);
         alpha/=samples*samples;
         const float dx=(x-tile*.5f)/(camera.halfWidth*.91f),dy=(y-camera.base)/10;
-        const float shadow=.32f*lobe(1-dx*dx-dy*dy,2);
+        const float shadow=style==PreviewStyle::Model ? .32f*lobe(1-dx*dx-dy*dy,2) : 0;
         // Composite the shadow in premultiplied space, then store straight RGBA.
         const float opacity=alpha+shadow*(1-alpha);
         if (opacity==0) continue;
@@ -189,6 +235,11 @@ void renderPreview(Image &out,int index,const Parts &parts,PreviewView view,cons
         auto *dest=&out.rgba[4*(v*out.width+u)];
         dest[0]=byte(color.x); dest[1]=byte(color.y); dest[2]=byte(color.z); dest[3]=byte(255*opacity);
     }
+    if (style==PreviewStyle::Action) outline(out,index%stride*tile,index/stride*tile);
+}
+
+void renderToolIcon(Image &out,int index,Tool tool,const Image &logo) {
+    renderPreview(out,index,makeTool(tool,false),views[int(tool)-1],logo);
 }
 
 Image previewAtlas(const Image &froment) {
@@ -197,7 +248,7 @@ Image previewAtlas(const Image &froment) {
     int index=0;
     auto add=[&](const Parts &parts) {
         if (index>=int(std::size(views))) return;
-        renderPreview(out,index,parts,views[index],froment);
+        renderPreview(out,index,parts,views[index],froment,PreviewStyle::Model);
         ++index;
     };
     for (int i=1;i<int(Tool::Count);++i) add(makeTool(Tool(i),false));

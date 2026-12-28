@@ -69,6 +69,7 @@ public final class OfficeConnection {
     private final String origin;
     private final String authorization;
     private final Mailbox mailbox;
+    private final ConnectionFactory factory;
     private final Object state = new Object();
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Thread streamWorker = new Thread(this::streamLoop, "office-stream");
@@ -79,8 +80,7 @@ public final class OfficeConnection {
     private boolean started;
     private boolean connected;
     private boolean ready;
-    private HttpURLConnection streamCall;
-    private final Set<HttpURLConnection> requests = new HashSet<>();
+    private final Set<HttpURLConnection> calls = new LinkedHashSet<>();
     private boolean accepted;
 
     /** Returns the normalized URL origin, or an empty string if the address is invalid. */
@@ -106,9 +106,18 @@ public final class OfficeConnection {
         }
     }
 
+    interface ConnectionFactory {
+        HttpURLConnection open(URL url) throws IOException;
+    }
+
     public OfficeConnection(String origin, String password, Mailbox mailbox) {
+        this(origin, password, mailbox, url -> (HttpURLConnection) url.openConnection(Proxy.NO_PROXY));
+    }
+
+    OfficeConnection(String origin, String password, Mailbox mailbox, ConnectionFactory factory) {
         this.origin = origin(origin);
         this.mailbox = mailbox;
+        this.factory = factory;
         authorization = password == null || password.isEmpty() ? ""
                 : "Basic " + Base64.getEncoder().encodeToString(utf8("opencode:" + password));
     }
@@ -122,12 +131,16 @@ public final class OfficeConnection {
         }
     }
 
-    private void cancelRequests() {
-        HttpURLConnection[] calls;
-        synchronized (state) {
-            calls = requests.toArray(new HttpURLConnection[0]);
-        }
-        for (HttpURLConnection call : calls) call.disconnect();
+    // The caller holds state. Removal grants exclusive ownership of disconnect().
+    private HttpURLConnection[] takeCalls() {
+        HttpURLConnection[] pending = calls.toArray(new HttpURLConnection[0]);
+        calls.clear();
+        return pending;
+    }
+
+    private static void disconnect(HttpURLConnection[] pending) {
+        // Cancel requests before the stream, whose read can block for longer.
+        for (int i = pending.length - 1; i >= 0; --i) pending[i].disconnect();
     }
 
     public void close() {
@@ -136,12 +149,11 @@ public final class OfficeConnection {
         requestWorker.interrupt();
         // Socket cancellation can wait on the network implementation. Leave it off the UI thread.
         new Thread(() -> {
-            HttpURLConnection stream;
+            HttpURLConnection[] pending;
             synchronized (state) {
-                stream = streamCall;
+                pending = takeCalls();
             }
-            cancelRequests();
-            if (stream != null) stream.disconnect();
+            disconnect(pending);
         }, "office-cancel").start();
     }
 
@@ -177,14 +189,13 @@ public final class OfficeConnection {
     }
 
     private void stopInventory(long expected, String reason) {
-        HttpURLConnection stream;
+        HttpURLConnection[] pending;
         synchronized (state) {
             if (!current(expected)) return;
             offline(reason, 502);
-            stream = streamCall;
+            pending = takeCalls();
         }
-        cancelRequests();
-        if (stream != null) stream.disconnect();
+        disconnect(pending);
     }
 
     private void streamLoop() {
@@ -206,16 +217,15 @@ public final class OfficeConnection {
     }
 
     private void streamOnce() {
-        HttpURLConnection connection = null;
         InputStream input = null;
         long observed = 0;
         int code = 0;
         String problem = null;
         try {
-            connection = open("GET", EVENT_PATH, "text/event-stream", 35_000);
+            HttpURLConnection connection = open("GET", EVENT_PATH, "text/event-stream", 35_000);
             synchronized (state) {
                 if (closed.get()) return;
-                streamCall = connection;
+                calls.add(connection);
             }
             code = connection.getResponseCode();
             if (code == 401 || code == 403) {
@@ -265,13 +275,13 @@ public final class OfficeConnection {
         } catch (IOException | JSONException ignored) {
             // HTTP and JSON errors can contain credentials or server data.
         } finally {
+            HttpURLConnection[] pending;
             synchronized (state) {
                 if (!closed.get() && (observed == 0 || current(observed)))
                     offline(problem == null ? streamFailure(code, observed) : problem, code);
-                streamCall = null;
+                pending = takeCalls();
             }
-            cancelRequests();
-            if (connection != null) connection.disconnect();
+            disconnect(pending);
             if (input != null) {
                 try {
                     input.close();
@@ -347,8 +357,7 @@ public final class OfficeConnection {
     private HttpURLConnection open(String method, String path, String accept, int readTimeout)
             throws IOException {
         // Paths are local API paths built from constants and encoded parameters.
-        HttpURLConnection connection =
-                (HttpURLConnection) new URL(origin + path).openConnection(Proxy.NO_PROXY);
+        HttpURLConnection connection = factory.open(new URL(origin + path));
         connection.setRequestMethod(method);
         connection.setConnectTimeout(8_000);
         connection.setReadTimeout(readTimeout);
@@ -390,7 +399,7 @@ public final class OfficeConnection {
             }
             synchronized (state) {
                 if (!current(expected) || (write && !ready)) throw new Stale();
-                requests.add(connection);
+                calls.add(connection);
             }
             if (body != null) {
                 try (OutputStream output = connection.getOutputStream()) {
@@ -411,10 +420,11 @@ public final class OfficeConnection {
                 return response;
             }
         } finally {
+            boolean owned;
             synchronized (state) {
-                requests.remove(connection);
+                owned = calls.remove(connection);
             }
-            if (!reusable) connection.disconnect();
+            if (owned && !reusable) connection.disconnect();
         }
     }
 

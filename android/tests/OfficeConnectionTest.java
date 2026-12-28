@@ -6,13 +6,18 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
+import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -33,9 +38,16 @@ public final class OfficeConnectionTest {
             + "\"time\":{\"archived\":42}}";
 
     public static void main(String[] args) throws Exception {
+        // A worker can fail even after the last mailbox assertion.
+        Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> {
+            System.err.println("Uncaught exception in " + thread.getName());
+            failure.printStackTrace();
+            System.exit(1);
+        });
         origins();
         eventFraming();
         commands();
+        closeDuringInventory();
         exchange();
         loadedLocations();
         for (int status : new int[]{401, 403}) {
@@ -117,6 +129,67 @@ public final class OfficeConnectionTest {
         check(OfficeConnection.imageSignature(new byte[] {(byte) 0xff, (byte) 0xd8, (byte) 0xff},
                 "image/jpeg"), "JPEG magic");
         check(!OfficeConnection.imageSignature(bytes("error page"), "image/png"), "invalid image");
+    }
+
+    private static void closeDuringInventory() throws Exception {
+        BlockedCall stream = new BlockedCall("/api/event");
+        BlockedCall project = new BlockedCall("/api/project");
+        OfficeConnection client = new OfficeConnection("http://127.0.0.1", "", new Mailbox(), url -> {
+            if (url.getPath().equals("/api/event")) return stream;
+            check(url.getPath().equals("/api/project"), "unexpected inventory request");
+            return project;
+        });
+        try {
+            client.start();
+            check(stream.reading.await(3, TimeUnit.SECONDS), "stream read started");
+            check(project.reading.await(3, TimeUnit.SECONDS), "inventory read started");
+        } finally {
+            client.close();
+        }
+        client.close();
+        stream.checkStopped();
+        project.checkStopped();
+    }
+
+    private static final class BlockedCall extends HttpURLConnection {
+        final CountDownLatch reading = new CountDownLatch(1);
+        final CompletableFuture<Void> cancelled = new CompletableFuture<>();
+        final AtomicInteger disconnects = new AtomicInteger();
+        Thread reader;
+
+        BlockedCall(String path) throws IOException {
+            super(new URL("http://127.0.0.1" + path));
+        }
+
+        @Override public void connect() {}
+        @Override public boolean usingProxy() { return false; }
+        @Override public int getResponseCode() { return 200; }
+        @Override public String getContentType() { return "text/event-stream"; }
+
+        @Override public InputStream getInputStream() {
+            String hello = url.getPath().equals("/api/event")
+                    ? "data: {\"type\":\"server.connected\",\"id\":\"start\",\"data\":{}}\n\n" : "";
+            return new SequenceInputStream(new ByteArrayInputStream(bytes(hello)), new InputStream() {
+                @Override public int read() throws IOException {
+                    reader = Thread.currentThread();
+                    reading.countDown();
+                    // Like a socket read, wait for disconnect even if the worker is interrupted.
+                    cancelled.orTimeout(5, TimeUnit.SECONDS).join();
+                    throw new IOException("cancelled");
+                }
+            });
+        }
+
+        @Override public void disconnect() {
+            disconnects.incrementAndGet();
+            cancelled.complete(null);
+        }
+
+        void checkStopped() throws InterruptedException {
+            reader.join(3000);
+            check(!reader.isAlive(), url.getPath() + " reader did not stop");
+            check(disconnects.get() == 1, url.getPath() + " must disconnect exactly once");
+        }
     }
 
     private static void exchange() throws Exception {

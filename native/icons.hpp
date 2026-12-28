@@ -9,7 +9,7 @@ enum class Icon {
     Inspect, Use, Pickup, Sit, Revive, Shot, Aim, Push, Throw,
     Deliver, Note, Remove, Offer, Rotate, Near, Far, DoorTarget, Hook,
     Hire, Folder, Chat, Approve, Inbox, Power, Help, Restore, Hands,
-    Camera, Count
+    Camera, Door, Mug, Stamp, Count
 };
 
 struct Icons {
@@ -18,9 +18,9 @@ struct Icons {
     void draw(Icon name,Rectangle bounds,Color tint=WHITE) const {
         tile(actions,int(name),6,bounds,tint);
     }
-    void tool(Tool item,Rectangle bounds,Color tint=WHITE) const {
-        if (item==Tool::Hands) draw(Icon::Hands,bounds,tint);
-        else tile(models,int(item)-1,6,bounds,tint);
+    void tool(Tool item,Rectangle bounds) const {
+        if (item==Tool::Hands) draw(Icon::Hands,bounds);
+        else tile(models,int(item)-1,6,bounds,WHITE);
     }
     void prop(size_t index,Rectangle bounds) const {
         tile(models,int(Tool::Count)-1+int(index),6,bounds,WHITE);

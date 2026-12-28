@@ -35,5 +35,5 @@ int main(int argc,char **argv) {
     const auto *bytes=static_cast<unsigned char *>(input.data);
     office::Image logo{input.width,input.height,{bytes,bytes+size_t(input.width)*input.height*4}};
     UnloadImage(input);
-    return save(office::previewAtlas(logo),argv[2]) && save(office::actionAtlas(),argv[3]) ? 0 : 1;
+    return save(office::previewAtlas(logo),argv[2]) && save(office::actionAtlas(logo),argv[3]) ? 0 : 1;
 }

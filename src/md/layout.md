@@ -36,7 +36,11 @@ then show the newest active error before routine notices. Keep notices clear of 
 
 ## Touch controls
 
-Show the rendered objects directly over the office. Use a short shadow that follows each silhouette.
+Show the rendered objects directly over the office. A pale inner outline separates each icon from
+dark furniture. A charcoal outer outline keeps the same silhouette legible over windows and signs.
+Cast a soft shadow below it. Bake all three into the action atlas so each control needs one draw and
+keeps its contrast on small screens. Reserve the unoutlined models for the equipment shelves.
+Give the mug, stamp and door tool their own action cells. Keep the existing launcher cell numbers.
 Leave the circular hit areas invisible and retain their full size. Pressing a button lowers its icon.
 A small light identifies a latched control. Keep the movement stick hollow so the floor remains visible.
 

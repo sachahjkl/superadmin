@@ -7,7 +7,7 @@
 
 namespace office {
 
-inline Image actionAtlas() {
+inline Image actionAtlas(const Image &logo) {
     Image out{6*256,7*256,{}};
     out.rgba.resize(out.width*out.height*4);
     navigation::render(out);
@@ -15,6 +15,9 @@ inline Image actionAtlas() {
     equipmentIcons::render(out);
     desktop::render(out);
     cameraIcon::render(out);
+    renderToolIcon(out,int(Icon::Door),Tool::Door,logo);
+    renderToolIcon(out,int(Icon::Mug),Tool::Coffee,logo);
+    renderToolIcon(out,int(Icon::Stamp),Tool::Baton,logo);
     return out;
 }
 

@@ -65,6 +65,9 @@ Icon icon(A action, const TouchContext &context, TouchTarget target) {
             switch (context.tool) {
                 case Tool::Pistol: return Icon::Shot;
                 case Tool::Grab: return Icon::Hook;
+                case Tool::Door: return Icon::Door;
+                case Tool::Coffee: return Icon::Mug;
+                case Tool::Baton: return Icon::Stamp;
                 default: return target.deliver ? Icon::Deliver : Icon::Hands;
             }
         case A::Secondary:
@@ -99,18 +102,9 @@ void drawButton(const Type &type, const TouchButton &button, A action,
     if (shape==Icon::Hook && context.lifting) label="Drop";
     if (shape==Icon::Throw) label="Throw";
     const float face=y+(down ? .065f : -.035f)*r;
-    const float side=(label ? 1.21f : 1.55f)*r*(down ? .92f : 1.f);
+    const float side=(label ? 1.34f : 1.73f)*r*(down ? .92f : 1.f);
     const Rectangle bounds{x-side*.5f,face-side*.5f-(label ? .20f*r : 0),side,side};
-    auto sprite=[&](Rectangle rect,Color tint) {
-        if (action==A::Primary && (context.tool==Tool::Door || context.tool==Tool::Coffee || context.tool==Tool::Baton))
-            type.icons.tool(context.tool,rect,tint);
-        else type.icons.draw(shape,rect,tint);
-    };
-    // Offset the silhouette, leaving the rest of the touch target transparent.
-    Rectangle shadow=bounds;
-    shadow.y+=std::max(1.f,(down ? .025f : .07f)*r);
-    sprite(shadow,rgb(0x080a0c,142));
-    sprite(bounds,WHITE);
+    type.icons.draw(shape,bounds);
     if (active) {
         const Vector2 light{x+.55f*r,face-.52f*r};
         DrawCircleV(light,.14f*r,rgb(0x1e1b14,210));
@@ -347,10 +341,10 @@ void TouchControls::draw(const Type &type) const {
     const bool moving=std::ranges::any_of(fingers,[](const Finger &finger) { return finger.role==Role::Move; });
     const Vector2 centre=moving ? stickCentre : Vector2{77*s,screen.y-76*s};
     auto ring=[&](Vector2 at,float radius,float thickness,Color colour) {
-        DrawRing({at.x,at.y+s},(radius-thickness-.4f)*s,(radius+.4f)*s,0,360,56,rgb(0x101419,115));
+        DrawRing({at.x,at.y+.35f*s},(radius-thickness-1.f)*s,(radius+.85f)*s,0,360,56,rgb(0x101419,198));
         DrawRing(at,(radius-thickness)*s,radius*s,0,360,56,colour);
     };
-    ring(centre,stickRadius,1.3f,rgb(0xf5f7fb,moving ? 174 : 110));
+    ring(centre,stickRadius,1.3f,rgb(0xf5f7fb,moving ? 219 : 163));
     ring(Vector2Add(centre,stickOffset),17,2,frame.sprint ? rgb(0xffbf55) : rgb(0xffffff,moving ? 235 : 180));
 
     for (unsigned i=0;i<touchActionCount;++i) {

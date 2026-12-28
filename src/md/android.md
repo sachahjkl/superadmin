@@ -49,6 +49,9 @@ Reuse the [packet boundary](transport.md) and the C++ projection that owns sessi
 and decisions. Use one reader for the event stream and one serial worker for commands.
 During the inventory, let up to six workers read the loaded locations. Bind each command to the
 current connection epoch. Invalidate commands across disconnects. Never retry a write.
+Give each HTTP call one owner for teardown. Under the state lock, remove the call on completion
+or take all remaining calls when the epoch ends. This keeps cancellation away from the next epoch.
+Only the worker that removed a call can disconnect it. Release the lock first because socket cleanup can block.
 Send authentication only to the selected origin. Disable redirects. Accept HTTP and HTTPS, including
 single-label Tailscale names. The player chooses the network that protects HTTP traffic.
 Keep credentials outside the scene. Distinguish a name lookup failure from a rejected password without showing raw network errors.
