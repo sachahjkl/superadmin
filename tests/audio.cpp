@@ -188,7 +188,7 @@ void recordings(const Bank &bank) {
     assert(energy(portal,75,165) > 2*energy(portal,75,165,true));
     assert(energy(portal,490,580,true) > 2*energy(portal,490,580));
 
-    for (auto sound : {Sound::Step, Sound::Key, Sound::Metal, Sound::Slap, Sound::Pump}) {
+    for (auto sound : {Sound::Step, Sound::Key, Sound::Metal, Sound::Slap}) {
         Mixer mixer(bank);
         mixer.start({sound});
         const auto first = record(mixer,1700);
@@ -198,6 +198,39 @@ void recordings(const Bank &bank) {
         for (size_t i = 0; i < second.size(); ++i)
             delta += std::abs(first[i].left - second[i].left);
         assert(delta > 1);
+    }
+}
+
+void repeatedShots(const Bank &bank) {
+    const Volumes levels{.ambience=0};
+    for (auto sound : {Sound::Gun, Sound::Pump, Sound::Impulse}) {
+        Mixer mixer(bank,levels);
+        std::array<double,8> attack, body, tail, brightness;
+        Samples previous;
+        for (size_t shot = 0; shot < attack.size(); ++shot) {
+            mixer.start({sound});
+            auto samples = record(mixer,2000,levels);
+            assert(energy(samples,1900,2000) == 0);
+            attack[shot] = energy(samples,0,40);
+            body[shot] = energy(samples,40,160);
+            tail[shot] = energy(samples,160,360);
+
+            // First differences emphasize high frequencies. Normalize by the signal energy.
+            double changes = 0, delta = 0;
+            for (unsigned i = 1; i < 160*ms; ++i) {
+                const double change = samples[i].left - samples[i-1].left;
+                changes += change * change;
+                if (shot) delta += std::abs(samples[i].left - previous[i].left);
+            }
+            brightness[shot] = changes / (160*ms * energy(samples,0,160));
+            if (shot) assert(delta > 1);
+            previous = std::move(samples);
+        }
+        for (const auto &values : {attack, body, tail, brightness}) {
+            const auto [low, high] = std::ranges::minmax(values);
+            assert(low > 1e-8);
+            assert(10 * std::log10(high / low) < .5);
+        }
     }
 }
 
@@ -420,6 +453,7 @@ int main() {
     stop=false;
     assert(bank.load(stop));
     recordings(bank);
+    repeatedShots(bank);
     positioning(bank);
     rooms(bank);
     mixdown(bank);

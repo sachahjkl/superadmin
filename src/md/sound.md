@@ -10,6 +10,11 @@ Use different takes for repeated steps, key presses and impacts. Preserve the re
 Build unusual effects from layers. The cannon winds up before it fires. The shotgun cycles its
 action during the hand movement. Start a discharge only when the paddles reach the employee.
 
+Keep the same attack and decay for every shot from a given weapon. Alternating recordings of
+different weapons and rooms makes one gun sound like two. Use the same mix of recordings on
+each shot. Vary playback speed by at most 0.6% on either side of the nominal rate. Keep the
+mechanism and the casing separate so they still follow the pump and the point of contact.
+
 Decode once on the mixer worker. The game sends short events and the current listener pose.
 The device callback and the Web Audio worklet only copy finished frames. Keep the queue bounded.
 A delayed device cannot slow the simulation. No mixer work depends on the number of sessions.

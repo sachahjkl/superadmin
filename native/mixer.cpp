@@ -16,7 +16,8 @@ struct Source {
 };
 
 constexpr Source sources[] = {
-    {"pistol",2}, {"shotgun",2}, {"rack"}, {"casing",2}, {"glass",2}, {"metal",2},
+    {"pistol-1"}, {"pistol-2"}, {"shotgun-1"}, {"shotgun-2"}, {"rack"},
+    {"casing-1"}, {"casing-2"}, {"glass",2}, {"metal",2},
     {"ricochet"}, {"electric"}, {"blast"},
     {"shoe",5}, {"carpet",4}, {"land"}, {"cloth"}, {"punch",2}, {"slap",2}, {"fall"},
     {"wood",3}, {"plastic",2}, {"scrape"}, {"grasp"},
@@ -318,6 +319,10 @@ struct Mixer::Impl {
 
     void start(Event event) {
         const auto play = [&](Track track, float level, Layer layer = {}) { launch(event, track, level, layer); };
+        const auto weapon = [&](Track track, float level, Layer layer = {}) {
+            layer.variation = .006f;
+            launch(event, track, level, layer);
+        };
         switch (event.sound) {
         case Sound::Step: play("shoe", .66f); break;
         case Sound::Carpet: play("carpet", .31f); break;
@@ -333,15 +338,21 @@ struct Mixer::Impl {
             break;
         case Sound::Slap: play("slap", .94f, {.variation=.069f, .envelope=impact}); break;
         case Sound::Gun:
-            play("pistol", .94f, {.variation=.018f, .envelope=impact});
-            play("relay", .21f, {.rate=1.29f, .delay=28});
+            // Keep the close crack up front. Fade in only the room sound from the second take.
+            weapon("pistol-1", .91f, {.envelope=impact});
+            weapon("pistol-2", .095f, {.envelope={52,120,.72f,55}});
+            weapon("relay", .21f, {.rate=1.29f, .delay=28});
             break;
         case Sound::Pump:
-            play("shotgun", .97f, {.rate=.93f, .variation=.02f, .envelope=impact});
-            play("blast", .44f, {.rate=.73f, .delay=6, .envelope=impact});
+            weapon("shotgun-1", .76f, {.rate=.93f, .envelope=impact});
+            weapon("shotgun-2", .24f, {.rate=.93f, .envelope=impact});
+            weapon("blast", .42f, {.rate=.73f, .delay=6, .envelope=impact});
             break;
-        case Sound::Rack: play("rack", .67f, {.rate=1.08f, .envelope=machinery}); break;
-        case Sound::Casing: play("casing", .51f, {.variation=.075f}); break;
+        case Sound::Rack: weapon("rack", .67f, {.rate=1.08f, .envelope=machinery}); break;
+        case Sound::Casing:
+            weapon("casing-1", .46f);
+            weapon("casing-2", .12f, {.duration=165, .envelope=impact});
+            break;
         case Sound::Ricochet: play("ricochet", .48f, {.variation=.12f}); break;
         case Sound::Shatter: play("glass", .88f, {.envelope=impact}); break;
         case Sound::Thud: play("fall", .69f, {.variation=.083f, .envelope=impact}); break;
@@ -430,13 +441,13 @@ struct Mixer::Impl {
             play("chime", .17f, {.rate=1.37f, .delay=150, .duration=685, .envelope=sustained});
             break;
         case Sound::Charge:
-            play("charge", .47f, {.rate=1.36f, .offset=610, .duration=330, .envelope={16,100,1,18}});
+            weapon("charge", .47f, {.rate=1.36f, .offset=610, .duration=330, .envelope={16,100,1,18}});
             play("reverse", .32f, {.rate=1.23f, .variation=0, .offset=2094, .envelope={31,180,1,12}});
             break;
         case Sound::Impulse:
-            play("blast", .90f, {.rate=.69f, .envelope=impact});
-            play("electric", .47f, {.rate=.76f, .delay=16});
-            play("whoosh", .46f, {.rate=.69f, .delay=37});
+            weapon("blast", .90f, {.rate=.69f, .envelope=impact});
+            weapon("electric", .47f, {.rate=.76f, .delay=16});
+            weapon("whoosh", .46f, {.rate=.69f, .delay=37});
             break;
         case Sound::Count: break;
         }
