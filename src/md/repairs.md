@@ -18,6 +18,19 @@ charge, contact and return sequence. Keep the same target throughout. A restart 
 interrupt a turn, deliver a note or change the selected session. Cancel the gesture on a change of floor.
 Keep the pistol's existing lock and interrupt checks separate from the repair.
 
+## Shot and collision feedback
+
+The eyes choose a destination. The barrel can still meet an obstacle beside the sight line.
+Test the short path from the eyes to the barrel and the path from the barrel to that destination.
+An obstruction gets the local impact. It cannot inherit permission to interrupt the selected employee.
+At point-blank range skip a backwards trace.
+
+Keep the flash on the moving barrel through recoil, including the avatar's hand. Project a held
+weapon through its own field of view. Leave smoke, the casing and a brief streak in world space.
+Use the same contact for the physical impulse, sound and visible damage. Project chips onto the
+visible surface near the contact. Attach damage to the prop so that moving or removing it leaves
+no suspended mark. A hard collision can throw dust or sparks once. It cannot make a bullet hole.
+
 A desk includes its own task chair. When the employee returns, place that chair upright at its original
 position and clear its momentum. Record the correction in the same store as furniture edits. Use the
 station's chair index and its original home pose. Keep this pose separate from the last saved position.

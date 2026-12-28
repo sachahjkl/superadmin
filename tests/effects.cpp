@@ -1,4 +1,6 @@
 #include "effects.hpp"
+#include "renderer.hpp"
+#include "shot.hpp"
 #include "decals.hpp"
 #include "visibility.hpp"
 #include "building.hpp"
@@ -36,10 +38,7 @@ void lifecycle() {
         check(effects.count() > 0,"An effect creates no entries.");
         effects.draw({},0);
         effects.update(4);
-        const size_t marks = kind == Effect::Impact ? 1 : 0;
-        check(effects.count() == marks,"A transient effect outlives its expected duration.");
-        effects.update(60);
-        check(effects.count() == 0,"A surface mark did not expire.");
+        check(effects.count() == 0,"A transient effect outlives its expected duration.");
     }
 
     effects.trace(beam,.125f);
@@ -71,10 +70,11 @@ void lifecycle() {
 }
 
 void capacity() {
+    Floor floor;
     Effects effects;
     const auto flood = [&] {
         for (int i = 0; i < 2000; ++i) {
-            effects.emit(Effect::Impact,point+V{float(i)*.01f,0,0},wallNormal);
+            effects.impact({HitKind::Wall,-1,Chest,point+V{float(i)*.01f,0,0},wallNormal},floor);
             effects.trace(beam,.5f);
         }
     };
@@ -137,6 +137,83 @@ void invalidInputs() {
     check(effects.count() == 3,"Invalid time changed live entries.");
     effects.update(std::numeric_limits<float>::max());
     check(effects.count() == 0,"A large finite time did not expire the effects.");
+}
+
+void trajectories() {
+    const Pose eye{{0,1.4f,0}};
+    const V tip=eye.point({.3f,-.2f,-.54f});
+    Physics physics;
+    Level level;
+    level.solids.push_back({{{0,1,-4}},{8,2,.1f}});
+    physics.reset(level);
+    const auto sight=physics.pick({eye.pos,front},70.f);
+    const auto first=shotPath(physics,eye,tip,sight);
+    check(first.clear && first.contact.kind==HitKind::Wall && Vector3Distance(sight.point,first.end)<.001f,
+          "The barrel missed the sight line on an open shot.");
+    Entity shield;
+    shield.bounds={{{.251f,1.24f,-1.1f}},{.184f,.38f,.06f}};
+    const int index=physics.addObject(shield);
+    check(physics.pick({eye.pos,front},70.f).kind==HitKind::Wall,"The side obstacle covered the crosshair.");
+    const auto stopped=shotPath(physics,eye,tip,sight);
+    check(stopped.clear && stopped.contact.kind==HitKind::Object && stopped.contact.index==index &&
+          stopped.end.z>-1.13f && stopped.contact.normal.z>.99f,"A shot passed through the side obstacle.");
+    physics.moveObject(index,{{.15f,1.3f,-.27f}});
+    const auto blocked=shotPath(physics,eye,tip,sight);
+    check(!blocked.clear && blocked.contact.index==index && blocked.contact.kind==HitKind::Object,
+          "A buried muzzle fired past a close obstacle.");
+    physics.moveObject(index,{{0,1.4f,-.23f}});
+    const auto close=shotPath(physics,eye,tip,physics.pick({eye.pos,front},70));
+    check(!close.clear && Vector3Distance(close.origin,close.end)<.001f,"A close hit made a backwards streak.");
+    const Hit target{HitKind::Person,2,Chest};
+    ShotPath deflected{{},{},{HitKind::Person,3,Head},true};
+    check(!deflected.selected(target),"A local obstruction inherited the interruption.");
+    deflected.contact.index=2;
+    check(deflected.selected(target) && !deflected.selected(sight),"Selection lost its target.");
+
+    Frame frame;
+    frame.eye={{3,1,7},compose(ry(.82f),rx(-.34f))};
+    frame.weapon={{.04f,-.03f,0},rx(.08f)};
+    const auto point=toolTip(Tool::Pistol);
+    const auto local=frame.weapon.point(point);
+    for (float fov:{42.f,65.f,94.f,118.f}) {
+        frame.fov=fov;
+        const V v=frame.eye.local(frame.heldPoint(point));
+        const float carry=std::tan(equipment::field*.5f*DEG2RAD);
+        const float scene=std::tan(fov*.5f*DEG2RAD);
+        check(std::abs(v.z-local.z)<1e-5f && std::abs(v.x/scene-local.x/carry)<1e-5f &&
+              std::abs(v.y/scene-local.y/carry)<1e-5f,"Zoom moved the flash off the barrel.");
+    }
+    frame.avatar.emplace();
+    frame.avatar->tool={{.27f,1.43f,.38f},ry(.36f)};
+    check(Vector3Distance(frame.heldPoint(point),frame.avatar->tool.point(point))<1e-5f,
+          "A chase shot originated from the camera.");
+}
+
+void impacts() {
+    Floor floor;
+    Effects effects;
+    Entity chair;
+    chair.use=Use::Seat;
+    chair.mass=12;
+    chair.bounds={{point},{.4f,.55f,.34f}};
+    const auto index=floor.level.add(chair);
+    check(index==floor.physics.addObject(chair),"The fixture lost its object index.");
+    effects.impact({},floor);
+    effects.impact({HitKind::Person,0,Head,point,up},floor);
+    effects.collision(chair,point,up,1.f);
+    check(!effects.count(),"A miss, employee or resting chair left an impact.");
+    effects.collision(chair,point,up,9.f);
+    check(effects.count()>3 && effects.count()<=8,"The hard contact lost its bounded spark burst.");
+    effects.update(2);
+    check(!effects.count(),"A collision left a bullet hole.");
+    effects.impact({HitKind::Object,index,Chest,point+wallNormal*.17f,wallNormal},floor);
+    effects.update(2);
+    floor.physics.moveObject(index,{{.5f,.5f,-3},ry(1.37f)});
+    effects.follow(floor);
+    check(effects.count()==1,"A moving chair lost its dent.");
+    floor.physics.removeObject(index);
+    effects.follow(floor);
+    check(!effects.count(),"A dent remained in the air.");
 }
 
 void surfaces() {
@@ -285,6 +362,8 @@ int main(int argc, char **argv) {
     lifecycle();
     capacity();
     invalidInputs();
+    trajectories();
+    impacts();
     surfaces();
     if (argc == 2 && string_view(argv[1]) == "--graphics") graphics();
     std::cout << "Effects checks passed.\n";

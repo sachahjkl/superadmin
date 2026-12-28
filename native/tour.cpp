@@ -101,6 +101,9 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"57-spill",office,67,Tool::Coffee,true,false,Page::Closed,{},Moment::Spill},
         {"58-third",lookAt({-1.6f,1.62f,4.63f},{.53f,1.04f,-4.68f}),69,Tool::Grab,true,false,Page::Closed,{},Moment::Chase},
         {"59-ink",ink,53,Tool::Baton,true,true,Page::Closed,{},Moment::Stamp},
+        {"pistol-fire",ink.at({0,0,1.2f}),69,Tool::Pistol,true,false,Page::Closed,{},Moment::HipFire},
+        {"pistol-outside",ink.at({0,0,1.2f}),69,Tool::Pistol,true,false,Page::Closed,{},Moment::OutsideFire},
+        {"pistol-impact",ink,51,Tool::Pistol,true,false,Page::Closed,{},Moment::Spall},
         {"60-chair",lookAt({1.57f,1.62f,10.02f},{.44f,.56f,8.33f}),68,Tool::Hands,true,true,Page::Closed,{},Moment::Chair},
         {"61-damage",damage,49,Tool::Pistol,false,true,Page::Closed,{},Moment::Damage},
         {"62-paddles",damage,65,Tool::Pistol,true,false,Page::Closed,{},Moment::Repair},
@@ -154,7 +157,19 @@ void Game::capture() {
     }
     if (s.moment==Moment::Spill) cup.jolt(1);
     muzzle=s.moment==Moment::Recoil ? .96f : 0.f;
-    thirdPerson=s.moment==Moment::Chase;
+    thirdPerson=s.moment==Moment::Chase || s.moment==Moment::OutsideFire;
+    if (s.moment==Moment::HipFire || s.moment==Moment::OutsideFire || s.moment==Moment::Spall) {
+        if (hit.kind!=HitKind::Wall) throw std::runtime_error("Missing surface for a pistol shot.");
+        prepareFrame(0);
+        frame.fov=s.fov;
+        shoot();
+        const float elapsed=s.moment==Moment::Spall ? .102f : .012f;
+        effects.update(elapsed);
+        muzzle=std::max(0.f,muzzle-elapsed*17);
+        attack-=elapsed;
+        recoil=0;
+        player.warp(s.eye);
+    }
     approved=s.moment==Moment::Stamp;
     if (approved) {
         if (hit.kind!=HitKind::Wall) throw std::runtime_error("No wall for the ink samples.");

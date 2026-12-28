@@ -44,8 +44,7 @@ void Coffee::jolt(float strength) {
 
 V Drop::centre(SpillView view) const {
     if (!launch) return position;
-    const float scale=std::tan(view.fov*.5f*DEG2RAD)/std::tan(equipment::field*.5f*DEG2RAD);
-    return view.eye.point({launch->x*scale,launch->y*scale,launch->z});
+    return equipment::project(view.eye,view.fov,*launch);
 }
 
 void Coffee::spill(Pose vessel,Vector2 edge,float speed,Audio &audio,std::optional<SpillView> view) {

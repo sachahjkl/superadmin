@@ -1,5 +1,7 @@
 #include "game.hpp"
 #include "sip.hpp"
+#include "shot.hpp"
+#include "equipment.hpp"
 #include <cmath>
 #include <stdexcept>
 
@@ -315,33 +317,43 @@ void Game::placeDoor() {
 void Game::shoot() {
     const auto eye=player.eye(prefs.bob);
     const auto d=direction(eye);
-    auto barrel=eye.point(frame.weapon.point(toolTip(Tool::Pistol)));
+    const auto port=equipment::viewFrame(Tool::Pistol).point({.017f,.032f,.001f});
+    const auto hand=[&](V point) {
+        if (frame.tool!=tool) return equipment::project(eye,prefs.fov,point);
+        if (frame.avatar) return frame.avatar->tool.point(point);
+        return equipment::project(eye,frame.fov,frame.weapon.point(point));
+    };
+    const auto path=shotPath(floor->physics,eye,hand(toolTip(Tool::Pistol)),hit);
+    const auto &contact=path.contact;
     attack=.235f;
     cooldown=.285f;
-    muzzle=1;
-    recoil+=.043f;
+    muzzle=path.clear ? 1.f : 0.f;
+    recoil+=.038f;
     player.kick(.038f);
-    effects.emit(Effect::Shot,barrel,d,.85f);
-    effects.emit(Effect::Casing,eye.point({.16f,-.11f,-.32f}),rotate(eye.rot,{.79f,.6f,.13f}));
-    effects.trace({barrel,hit.kind==HitKind::Miss ? barrel+d*55 : hit.point,rgb(0xffbf67,190),.005f},.075f);
+    if (path.clear) {
+        effects.emit(Effect::Shot,path.origin,Vector3Normalize(path.end-path.origin),.85f);
+        effects.trace({path.origin,path.end,rgb(0xffdf98,157),.0021f,true},.046f);
+    }
+    effects.emit(Effect::Casing,hand(port),rotate(eye.rot,{.79f,.6f,.13f}));
     audio.sound(Sound::Gun);
-    if (hit.kind==HitKind::Miss) return;
-    if (hit.kind==HitKind::Person) {
-        const Person *p=target();
-        floor->physics.topple(hit.index,hit.bone,d*58+up*11);
-        if (!targetingGrumbo()) {
-            auto &staff=floor->staff[hit.index];
+    if (contact.kind==HitKind::Miss) return;
+    if (contact.kind==HitKind::Person) {
+        const Person *p=path.selected(hit) ? target() : nullptr;
+        const int index=contact.index;
+        const bool caretaker=index==floor->grumbo.index;
+        floor->physics.topple(index,contact.bone,d*58+up*11);
+        auto &staff=floor->staff[index];
+        if (!caretaker) {
             // The last physics step can move a fallen body beyond the displayed pose.
-            staff.damage.hit(hit.bone,floor->physics.pose(hit.index),hit.point,hit.normal);
-            audio.at(Sound::ShortCircuit,hit.point,.79f);
+            staff.damage.hit(contact.bone,floor->physics.pose(index),contact.point,contact.normal);
+            audio.at(Sound::ShortCircuit,contact.point,.79f);
         }
-        floor->staff[hit.index].down=6;
-        effects.emit(Effect::Paper,hit.point,up,.7f);
-        audio.at(Sound::Thud,hit.point,.63f);
+        staff.down=caretaker ? 2.8f : 6.f;
+        audio.at(Sound::Thud,contact.point,.63f);
         ++floor->incidents;
         changed=true;
-        if (targetingGrumbo()) {
-            floor->staff[hit.index].down=2.8f;
+        if (caretaker) {
+            effects.emit(Effect::Confetti,contact.point,up,.52f);
             notify("Grumbo: Trick shot! Ten points!");
         } else if (p && p->running && aim.matches(*state,*p) && aligning) {
             aim.interrupted=true;
@@ -352,16 +364,16 @@ void Game::shoot() {
         }
         return;
     }
-    if (hit.kind==HitKind::Object) {
-        const auto &e=floor->level.objects[hit.index];
-        if (e.use==Use::Glass) { breakGlass(hit.index,hit.point,hit.normal); return; }
+    if (contact.kind==HitKind::Object) {
+        const auto &e=floor->level.objects[contact.index];
+        if (e.use==Use::Glass) { breakGlass(contact.index,contact.point,contact.normal); return; }
         if (e.mass>0) {
-            floor->physics.push(hit,d*std::clamp(e.mass*8.f,.015f,31.f));
-            disturbance(hit.index);
+            floor->physics.push(contact,d*std::clamp(e.mass*8.f,.015f,31.f));
+            disturbance(contact.index);
         }
     }
-    effects.emit(hit.kind==HitKind::Wall ? Effect::Impact : Effect::Spark,hit.point,hit.normal,.78f);
-    audio.at(Sound::Hit,hit.point,.47f);
+    effects.impact(contact,*floor);
+    audio.at(Sound::Hit,contact.point,.47f);
 }
 
 void Game::strike() {

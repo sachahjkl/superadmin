@@ -602,7 +602,7 @@ struct Renderer::Impl {
             directions[count]={axis.x,axis.y,axis.z,cone};
             power[count++]={color.r/255.f,color.g/255.f,color.b/255.f,energy};
         };
-        if (frame.muzzle>.01f) add(view.eye.point({.16f,-.05f,-.68f}),5,rgb(0xff9f43),frame.muzzle*3.1f);
+        if (frame.muzzle>.01f) add(frame.heldPoint(toolTip(frame.tool)),3.6f,rgb(0xffa354),frame.muzzle*2.15f);
         // Physics can change the traversal order between ticks. Keep the first five lamp IDs.
         std::array<int,5> lamps;
         lamps.fill(-1);
@@ -672,7 +672,7 @@ struct Renderer::Impl {
         material.set("power",state.online ? (floor.lights ? 1.f : .36f) : .42f);
         float emergency=state.online ? frame.alarm : .25f+.18f*std::sin(float(frame.time)*3.2f);
         material.set("emergency",emergency);
-        material.set("flash",frame.muzzle);
+        material.set("flash",frame.muzzle*.42f);
         material.bind("diffuseAtlas",surfaces[0],7);
         material.bind("bumpAtlas",surfaces[1],8);
         if (settings.shadows) {
@@ -1054,6 +1054,12 @@ struct Renderer::Impl {
                 effects.discharge(frame.eye,hole,employee->bones[hole.bone]);
         }
         effects.draw(frame.eye,float(frame.time),settings.effects);
+        if (settings.effects && frame.muzzle>.01f && (frame.avatar || frame.showWeapon)) {
+            const V tip=toolTip(frame.tool);
+            const V axis=rotate(equipment::viewFrame(frame.tool).rot,front);
+            const V barrel=frame.heldPoint(tip);
+            effects.flash(frame.eye,barrel,frame.heldPoint(tip+axis*.1f)-barrel,frame.muzzle);
+        }
         rlDrawRenderBatchActive();
         EndMode3D();
         EndTextureMode();

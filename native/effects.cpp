@@ -67,12 +67,6 @@ struct Particle {
     ShapeFX shape;
 };
 
-struct Mark {
-    V pos, normal;
-    float age, life, size, angle;
-    Color color;
-    Tile tile;
-};
 
 struct Trace {
     Beam beam;
@@ -161,6 +155,15 @@ struct Decal {
         return true;
     }
 };
+
+bool hardSurface(const Entity &object) {
+    switch (object.use) {
+        case Use::Seat: case Use::Lamp: case Use::Fan: case Use::Vending: case Use::Equipment:
+        case Use::Copier: case Use::Lift: case Use::Screen: case Use::Command: case Use::Radio:
+        case Use::Intercom: case Use::Dryer: case Use::Bell: case Use::Bin: return true;
+        default: return false;
+    }
+}
 
 struct Burst {
     ShapeFX shape;
@@ -257,9 +260,13 @@ Texture2D makeAtlas() {
                     }
                     case Tile::Hole: {
                         const float angle = std::atan2(v,u);
-                        const float torn = radius+.11f*std::cos(5*angle)+.065f*std::sin(9*angle);
-                        if (torn > .28f) color = rgb(0xb9a894);
-                        alpha = unit((.7f-torn)*4)*mix(.48f,1,grit);
+                        const float chip = radius-.06f*std::cos(5*angle)-.04f*std::sin(9*angle)-.08f*grit;
+                        const float bevel=unit(1-std::abs(chip-.32f)*10);
+                        const float split=square(unit(.56f*std::sin(13*angle+radius*2)+
+                                                      .44f*std::sin(18*angle)+.12f));
+                        color=chip<.23f ? rgb(0x231e19) : v>.15f ? rgb(0xb9a892) : rgb(0x5d5044);
+                        alpha=unit((.32f-chip)*13)+bevel*mix(.56f,.92f,grit)
+                            +unit((.85f-chip)*2.5f)*(split*.72f+grit*.14f);
                         break;
                     }
                     case Tile::Approved: case Tile::Refused:
@@ -320,6 +327,13 @@ struct Painter {
     void billboard(Tile tile, V pos, float w, float h, float angle, Color color) const {
         const float c = std::cos(angle), s = std::sin(angle);
         card(tile,pos,(right*c+vertical*s)*w,(vertical*c-right*s)*h,color);
+    }
+
+    void flare(V from,V to,float width,Color color) const {
+        const V axis=to-from;
+        const V centre=(from+to)*.5f;
+        const V side=direction(Vector3CrossProduct(axis,eye.pos-centre),right);
+        card(Tile::Glow,centre,side*width,axis*.79f,color);
     }
 
     void strip(V from, V to, float width, Color color, float tail = 1) const {
@@ -434,7 +448,8 @@ void paintParticle(const Painter &paint, const Particle &p, V pos) {
         case ShapeFX::Sheet:
         case ShapeFX::Brass:
         case ShapeFX::Ribbon: {
-            const Q turn = compose(ry(angle*.87f),rx(angle));
+            const Q turn = p.shape==ShapeFX::Brass
+                ? compose(ry(.65f*std::sin(angle)),rz(angle*1.21f)) : compose(ry(angle*.87f),rx(angle));
             const V length = rotate(turn,{p.size,0,0});
             const V y = rotate(turn,{0,p.size,0});
             const V z = rotate(turn,{0,0,1});
@@ -444,13 +459,27 @@ void paintParticle(const Painter &paint, const Particle &p, V pos) {
             if (p.shape == ShapeFX::Sheet) {
                 paint.card(Tile::Paper,pos,x*.72f,y,color);
             } else if (p.shape == ShapeFX::Brass) {
-                const V a = y*.38f, b = z*(p.size*.38f);
-                paint.card(Tile::Solid,pos+a,length*-1,b,shade);
-                paint.card(Tile::Solid,pos+b,length,a,color);
-                paint.card(Tile::Solid,pos-b,length*-1,a,shade);
-                paint.card(Tile::Solid,pos-a,length,b,color);
-                paint.card(Tile::Solid,pos+length,a,b,multiply(color,rgb(0x8c6339)));
-                paint.card(Tile::Solid,pos-length,a*-1,b,shade);
+                const V base=pos-length, mouth=pos+length;
+                const Color dark=multiply(color,rgb(0x443425));
+                const Color bright=rgb(0xffe09b,color.a);
+                const auto edge=[&](float a) { return (y*std::cos(a)+z*(p.size*std::sin(a)))*.41f; };
+                V a=edge(0);
+                for (int i=1;i<=10;++i) {
+                    const V b=edge(i*PI*.2f);
+                    const V n=Vector3Normalize(a+b);
+                    const float light=Vector3DotProduct(n,rotate(paint.eye.rot,{-.36f,.72f,.55f}));
+                    const Color side=light>.78f ? bright : light>.25f ? color : light>-.46f ? shade : dark;
+                    paint.quad(Tile::Solid,base+a,base+b,mouth+b,mouth+a,side,side);
+                    paint.quad(Tile::Solid,mouth+a,mouth+b,mouth+b*.73f,mouth+a*.73f,bright,color);
+                    paint.quad(Tile::Solid,mouth+a*.73f,mouth+b*.73f,mouth,mouth,dark,dark);
+                    paint.quad(Tile::Solid,base+b,base+a,base,base,shade,color);
+                    a=b;
+                }
+            } else if (p.shape == ShapeFX::Chip) {
+                const V a=pos-x*.68f-y*.21f,b=pos+x*.45f-y*.52f,c=pos+x*.75f+y*.14f,d=pos-x*.32f+y*.53f;
+                const Color dark=multiply(shade,rgb(0x948677));
+                paint.quad(Tile::Solid,a,b,c,d,dark,shade);
+                paint.quad(Tile::Solid,d,c,c+y*.17f,d+y*.27f,shade,color);
             } else if (p.shape == ShapeFX::Ribbon) {
                 paint.card(Tile::Solid,pos,x*.3f,y,shade);
             } else {
@@ -494,7 +523,7 @@ void paintParticle(const Painter &paint, const Particle &p, V pos) {
 
 struct Effects::Impl {
     Pool<Particle,particleLimit> particles;
-    Pool<Mark,markLimit> marks;
+    Pool<Decal,markLimit> marks;
     Pool<Trace,beamLimit> beams;
     Pool<Decal,32> stamps;
     Pool<Decal,64> stains;
@@ -564,6 +593,37 @@ void Effects::stain(const Hit &hit, const Floor &floor, float size) {
     if (mark.attach(hit,floor,{},impl->random()*tau,size,aspect)) impl->stains.push(mark);
 }
 
+void Effects::impact(const Hit &hit,const Floor &floor,float scale) {
+    if ((hit.kind!=HitKind::Wall && hit.kind!=HitKind::Object) || !std::isfinite(scale) || scale<=0) return;
+    if (hit.kind==HitKind::Object && size_t(hit.index)>=floor.level.objects.size()) return;
+    scale=std::clamp(scale,.35f,1.5f);
+    Decal mark{hit.kind,hit.index,hit.bone,{},{},Tile::Hole,0,mix(32,46,impl->random())};
+    if (!mark.attach(hit,floor,{},impl->random()*tau,.042f*scale,.85f+.15f*impl->random())) return;
+    impl->marks.push(mark);
+    const bool hard=hit.kind==HitKind::Object && hardSurface(floor.level.objects[hit.index]);
+    if (hard) {
+        emit(Effect::Spark,hit.point,hit.normal,scale);
+        impl->burst({ShapeFX::Cloud,2,.29f,.055f,.53f,.52f,.45f,.73f,rgb(0xb7bdc3,94)},
+                    hit.point,Plane(direction(hit.normal)),scale,WHITE);
+    } else {
+        emit(Effect::Impact,hit.point,hit.normal,scale);
+    }
+}
+
+void Effects::collision(const Entity &object,V point,V normal,float speed) {
+    if (object.mass<=0 || speed<4.5f || !std::isfinite(speed) || !validPoint(point)) return;
+    const auto plane=Plane(direction(normal));
+    const float energy=std::clamp(object.mass*speed/62.f,0.f,1.f);
+    if (energy<.11f) return;
+    const V origin=point+plane.normal*.006f;
+    impl->burst({ShapeFX::Cloud,3,.31f,.066f,.32f,.57f,.34f,1.2f,rgb(0xc8bdac,94)},
+                origin,plane,energy,WHITE);
+    if (hardSurface(object) && speed>7) {
+        impl->burst({ShapeFX::Spark,5,.16f,.0036f,1.18f,2.4f,-7,1.4f,rgb(0xffc069)},
+                    origin,plane,energy,WHITE);
+    }
+}
+
 void Effects::follow(const Floor &floor) {
     const auto refresh = [&](auto &pool) {
         for (size_t i = 0; i < pool.size;) {
@@ -571,6 +631,7 @@ void Effects::follow(const Floor &floor) {
             else pool.entries[i] = pool.entries[--pool.size];
         }
     };
+    refresh(impl->marks);
     refresh(impl->stamps);
     refresh(impl->stains);
 }
@@ -586,14 +647,13 @@ void Effects::emit(Effect effect, V pos, V normal, float scale, Color tint) {
     };
     switch (effect) {
         case Effect::Impact:
-            burst({ShapeFX::Chip,9,.59f,.024f,2.3f,1.9f,-7,.6f,rgb(0xaaa18d)});
-            burst({ShapeFX::Cloud,5,.64f,.11f,.36f,.42f,.15f,1.1f,rgb(0xc8bcad,114)});
-            burst({ShapeFX::Spark,5,.18f,.008f,3.8f,2.8f,-5,.9f,rgb(0xffce81)});
-            impl->marks.push({surface,plane.normal,0,38,.037f*scale,impl->random()*tau,
-                              multiply(rgb(0x403833,205),tint),Tile::Hole});
+            burst({ShapeFX::Chip,13,.35f,.0065f,1.48f,1.95f,-9.6f,1.13f,rgb(0xd0c2ae)});
+            burst({ShapeFX::Cloud,5,.47f,.094f,.52f,.65f,.29f,1.35f,rgb(0xc8bcad,128)});
+            burst({ShapeFX::Cloud,2,.16f,.072f,1.9f,.19f,.01f,1.47f,rgb(0xe4dbce,137)});
             break;
         case Effect::Spark:
-            burst({ShapeFX::Spark,12,.42f,.011f,3.5f,2.8f,-8,.55f,rgb(0xffba57)});
+            burst({ShapeFX::Spark,9,.21f,.0047f,3.45f,3.15f,-8,.85f,rgb(0xffb543)});
+            burst({ShapeFX::Spark,5,.094f,.0062f,1.93f,2.1f,-4,.71f,rgb(0xffefb7)});
             break;
         case Effect::Dust:
             burst({ShapeFX::Cloud,8,1.17f,.17f,.49f,.65f,.14f,1.05f,rgb(0xc6b8a0,133)});
@@ -628,12 +688,11 @@ void Effects::emit(Effect effect, V pos, V normal, float scale, Color tint) {
             burst({ShapeFX::Cloud,2,.32f,.039f,.08f,.31f,-.21f,1.2f,rgb(0xbcb2a0,85)});
             break;
         case Effect::Shot:
-            form(ShapeFX::Flash,.072f,.095f,rgb(0xffe1ad),7);
-            burst({ShapeFX::Spark,5,.12f,.006f,4.0f,1.35f,-2,.8f,rgb(0xffc163)});
-            burst({ShapeFX::Cloud,3,.43f,.049f,.43f,.28f,.12f,.94f,rgb(0xcbc7c2,92)});
+            burst({ShapeFX::Spark,3,.081f,.0028f,4.0f,.87f,-2,.8f,rgb(0xffca79)});
+            burst({ShapeFX::Cloud,4,.34f,.038f,.85f,.18f,.76f,1.66f,rgb(0xcbc7c2,76)});
             break;
         case Effect::Casing:
-            burst({ShapeFX::Brass,1,.98f,.018f,1.7f,.52f,-8.6f,.2f,rgb(0xe6b95d)});
+            burst({ShapeFX::Brass,1,.68f,.012f,2.3f,.33f,-9.8f,.2f,rgb(0xe6b95d)});
             break;
         case Effect::Arrival:
             form(ShapeFX::Ring,.79f,.84f,rgb(0xb8ffe1,212));
@@ -694,6 +753,40 @@ size_t Effects::count() const {
            +impl->stamps.size+impl->stains.size;
 }
 
+void Effects::flash(Pose eye,V barrel,V axis,float strength) const {
+    if (strength<=.01f || !IsWindowReady() || !validPoint(barrel)) return;
+    if (!impl->atlas.id) impl->atlas=makeAtlas();
+    if (!impl->atlas.id) return;
+    const Painter paint{eye,rotate(eye.rot,{1,0,0}),rotate(eye.rot,up),rotate(eye.rot,front)};
+    const Plane bore(direction(axis,paint.forward));
+    const V root=barrel+bore.normal*.004f;
+    const float power=unit(strength);
+    const float reach=.054f+.13f*power;
+    const V plume=root+bore.normal*reach;
+    const V centre=root+bore.normal*(reach*.38f);
+    rlDisableDepthMask();
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlBegin(RL_QUADS);
+    rlSetTexture(impl->atlas.id);
+    // Air and hot gas surround a much smaller white core. Break up the edge along the bore.
+    const float radius=.067f+.069f*power;
+    paint.billboard(Tile::Glow,centre,radius,radius,0,opacity(rgb(0xff6a17,162),power));
+    paint.flare(root,plume,.035f*power,opacity(rgb(0xff9135,212),power));
+    for (int i=0;i<7;++i) {
+        const float a=2.4f*i+power*.69f;
+        const V side=bore.right*std::cos(a)+bore.vertical*std::sin(a);
+        const V tip=root+(plume-root)*(.21f+.085f*i)+side*(radius*(.21f+.076f*(i%4)));
+        const V mid=Vector3Lerp(root,tip,.55f)+side*.004f;
+        paint.flare(root,mid,.013f*power,opacity(rgb(0xffd26a,205),power));
+        paint.flare(mid,tip,.007f*power,opacity(rgb(0xff8627,166),power));
+    }
+    paint.billboard(Tile::Glow,centre,.043f*power,.043f*power,0,opacity(rgb(0xfff0b4),power));
+    paint.flare(root,centre,.015f*power,opacity(rgb(0xfffbdc),power));
+    rlEnd();
+    EndBlendMode();
+    rlEnableDepthMask();
+}
+
 void Effects::discharge(Pose eye, const RobotOpening &damage, Pose bone) const {
     if (damage.age>=RobotDamage::duration || !IsWindowReady()) return;
     const V centre=bone.point(damage.point);
@@ -748,7 +841,7 @@ void Effects::discharge(Pose eye, const RobotOpening &damage, Pose bone) const {
 }
 
 void Effects::project(const View &view, RenderTexture scene, Shader shader) const {
-    if ((!impl->stamps.size && !impl->stains.size) || !IsWindowReady()) return;
+    if ((!impl->marks.size && !impl->stamps.size && !impl->stains.size) || !IsWindowReady()) return;
     if (!impl->atlas.id) impl->atlas = makeAtlas();
     if (!impl->atlas.id) return;
 
@@ -770,7 +863,7 @@ void Effects::project(const View &view, RenderTexture scene, Shader shader) cons
             // Acoustic panels extend 44.5 mm beyond the wall collider.
             constexpr float reach = .055f;
             const float radius = std::sqrt(Vector3LengthSqr(x)+Vector3LengthSqr(y)+reach*reach);
-            if (!view.sees(p,radius)) continue;
+            if (!view.sees(p,radius,mark.tile==Tile::Hole ? 23.f : farPlane)) continue;
             const V normal = Vector3Normalize(Vector3CrossProduct(x,y));
             if (Vector3DotProduct(normal,view.eye.pos-p) <= 0) continue;
             if (!active) {
@@ -796,6 +889,7 @@ void Effects::project(const View &view, RenderTexture scene, Shader shader) cons
             rlDrawRenderBatchActive();
         }
     };
+    projectPool(impl->marks);
     projectPool(impl->stamps);
     projectPool(impl->stains);
     if (!active) return;
@@ -821,18 +915,14 @@ void Effects::draw(Pose eye, float, bool transients) const {
         rlDrawRenderBatchActive();
     }
     if (!transients) return;
-    enum class Layer { Mark, Particle, Beam };
+    enum class Layer { Particle, Beam };
     struct Draw { V pos; float depth; size_t index; Layer layer; };
-    std::array<Draw,particleLimit+markLimit+beamLimit> queue;
+    std::array<Draw,particleLimit+beamLimit> queue;
     size_t used = 0;
     const auto submit = [&](V pos, size_t index, Layer layer) {
         const float depth = Vector3DotProduct(pos-eye.pos,paint.forward);
         queue[used++] = {pos,depth,index,layer};
     };
-    for (size_t i = 0; i < impl->marks.size; ++i) {
-        const Mark &mark = impl->marks.entries[i];
-        if (Vector3DotProduct(mark.normal,eye.pos-mark.pos) > 0) submit(mark.pos,i,Layer::Mark);
-    }
     for (size_t i = 0; i < impl->particles.size; ++i) {
         submit(location(impl->particles.entries[i]),i,Layer::Particle);
     }
@@ -841,29 +931,29 @@ void Effects::draw(Pose eye, float, bool transients) const {
         submit((beam.from+beam.to)*.5f,i,Layer::Beam);
     }
     if (!used) return;
-    // Keep scene depth intact for occlusion. Sort blended geometry before emitting the batch.
+    // Transparent corners must not hide a second particle or a spark.
+    rlDisableDepthMask();
     std::sort(queue.begin(),queue.begin()+used,[](const Draw &a, const Draw &b) { return a.depth > b.depth; });
     rlBegin(RL_QUADS);
     rlSetTexture(impl->atlas.id);
     for (size_t i = 0; i < used; ++i) {
         const Draw &draw = queue[i];
         switch (draw.layer) {
-            case Layer::Mark: {
-                const Mark &mark = impl->marks.entries[draw.index];
-                const Plane plane(mark.normal);
-                const float c = std::cos(mark.angle), s = std::sin(mark.angle);
-                const V x = plane.right*c+plane.vertical*s, y = plane.vertical*c-plane.right*s;
-                paint.card(mark.tile,mark.pos,x*mark.size,y*mark.size,
-                           opacity(mark.color,(.68f+.32f*unit(mark.age*22))*unit((mark.life-mark.age)/9)));
-                break;
-            }
             case Layer::Particle:
                 paintParticle(paint,impl->particles.entries[draw.index],draw.pos);
                 break;
             case Layer::Beam: {
                 const Trace &trace = impl->beams.entries[draw.index];
                 Beam beam = trace.beam;
-                beam.color = opacity(beam.color,1-trace.age/trace.life);
+                const float f=unit(trace.age/trace.life);
+                if (beam.travelling) {
+                    const V travel=beam.to-beam.from;
+                    const float head=std::min(1.f,.31f+1.25f*f);
+                    const float tail=std::max(.08f,head-.22f+.16f*f);
+                    beam.to=beam.from+travel*head;
+                    beam.from+=travel*tail;
+                }
+                beam.color = opacity(beam.color,1-f);
                 paint.strip(beam.from,beam.to,beam.width,beam.color);
                 break;
             }
@@ -871,6 +961,7 @@ void Effects::draw(Pose eye, float, bool transients) const {
     }
     rlEnd();
     rlDrawRenderBatchActive();
+    rlEnableDepthMask();
 }
 
 } // namespace office

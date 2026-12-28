@@ -5,6 +5,7 @@
 #include "avatar.hpp"
 #include "coffee.hpp"
 #include "defibrillator.hpp"
+#include "equipment.hpp"
 
 namespace office {
 
@@ -30,6 +31,11 @@ struct Frame {
     V surface{0,0,.042f};
     float wave = 0;
     std::span<const Drop> drops;
+
+    V heldPoint(V point) const {
+        if (avatar) return avatar->tool.point(point);
+        return equipment::project(eye,fov,weapon.point(point)-up*(wrist*.88f));
+    }
 };
 
 struct Signs {

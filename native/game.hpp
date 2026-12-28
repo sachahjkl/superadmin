@@ -55,7 +55,7 @@ struct Lock {
 enum class Moment {
     Rest, Welcome, Watch, Aim, Recoil, Jab, Overhand, Slap, Raise, Sip, Lower, Spill,
     Profile, Turn, Carry, Laugh, Bending, Reach, Touch, Chair, Chase, CommandPage,
-    Stamp, Damage, Repair, Shock
+    Stamp, Damage, Repair, Shock, HipFire, OutsideFire, Spall
 };
 struct Shot {
     string name;

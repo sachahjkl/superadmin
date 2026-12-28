@@ -254,6 +254,8 @@ void Game::step(Motion motion,float dt) {
     physics.step(dt);
     for (const auto &c:physics.contacts()) {
         if (c.speed>4.5f && c.previousSpeed<=4.5f) {
+            if (c.object>=0 && c.employee<0 && physics.present(c.object) && Vector3DistanceSqr(eye.pos,c.point)<14*14)
+                effects.collision(floor->level.objects[c.object],c.point,c.normal*(-1.f),c.speed);
             for (int index:{c.object,c.other}) {
                 if (index<0 || !physics.present(index)) continue;
                 auto &e=floor->level.objects[index];
@@ -313,7 +315,6 @@ void Game::simulate(float dt) {
         audio.sound(Sound::Gulp,.91f);
         notify("Coffee break  /  Sprint boost");
     }
-    reduce(muzzle,dt*11.f);
     reduce(warp,dt*2.8f);
     reduce(cooldown,dt);
     reduce(alarm,dt);
@@ -376,9 +377,11 @@ void Game::prepareFrame(float dt) {
         rotation=compose(rotation,QuaternionSlerp(identity,QuaternionInvert(sight.rot),zoom));
         const auto centre=rotate(rotation,sight.pos);
         offset=offset+(V{0,-.052f,-.453f}-centre)*zoom;
-        float impulse=attack/.235f;
-        offset.z+=.047f*impulse;
-        rotation=compose(rotation,rx(impulse*impulse*.165f));
+        // Pivot at the grip. Rotating around the camera lifts the entire forearm.
+        const float phase=1.f-std::clamp(attack/.235f,0.f,1.f);
+        const float impulse=std::min(1.f,phase*8.f)*(1-phase)*(1-phase);
+        rotation=compose(rx(.17f*impulse),rotation);
+        offset+=centre-rotate(rotation,sight.pos)+V{0,.011f,.039f}*impulse;
     } else if (tool==Tool::Baton) {
         float extension=std::sin(std::min(1.f,attack/.33f)*PI);
         offset=offset+V{-.15f,.088f,-.268f}*extension;
@@ -415,7 +418,8 @@ void Game::prepareFrame(float dt) {
     if (thirdPerson && !seated && repairTarget<0 && wrist==0 && !aligning && frame.showWeapon) {
         if (auto outside=chase.view(floor->physics,frame.eye,hit,dt)) {
             const float sip=tool==Tool::Coffee && attack>0 ? std::sin(PI*attack/sipDuration) : 0;
-            const float use=tool==Tool::Baton ? std::sin(PI*std::min(1.f,attack/.33f)) : 0;
+            const float use=tool==Tool::Baton ? std::sin(PI*std::min(1.f,attack/.33f)) :
+                            tool==Tool::Pistol ? attack/.235f : 0;
             frame.avatar=avatar::animate({player.eye(),gait,swing,float(player.crouched()),float(time),seated,
                                           tool,frame.strike,sip,use,strikePhoto==Photo::Slap});
             frame.eye=*outside;
@@ -435,16 +439,15 @@ void Game::prepareFrame(float dt) {
         frame.wave=cup.waves();
     } else cup.stop();
     frame.drops=cup.drops();
+    // Even a long frame must show the first instant of the flash.
     frame.muzzle=muzzle;
+    reduce(muzzle,dt*17.f);
     frame.alarm=alarm>0 ? (.38f+.25f*std::sin(float(time)*8)) : 0;
     frame.warp=warp;
     frame.highlight=hit.kind==HitKind::Object && ((tool==Tool::Grab && hit.distance<19) || hit.distance<2.8f) ? hit.index : -1;
     if (floor->physics.holding()) {
         // The carried model has a fixed field of view. Project the cable onto its actual winch tip.
-        auto tip=frame.weapon.point(toolTip(Tool::Grab));
-        const float scale=std::tan(frame.fov*.5f*DEG2RAD)/std::tan(equipment::field*.5f*DEG2RAD);
-        const auto origin=frame.avatar ? frame.avatar->tool.point(toolTip(Tool::Grab)) :
-                           frame.eye.point({tip.x*scale,tip.y*scale,tip.z});
+        const auto origin=frame.heldPoint(toolTip(Tool::Grab));
         Pose end=slotHeld<0 ? floor->physics.object(held.index) : floor->physics.pose(slotHeld)[held.bone];
         effects.cable(origin,end.point(heldPoint));
     } else effects.clearCable();
