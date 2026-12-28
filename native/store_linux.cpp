@@ -181,6 +181,18 @@ void addLayoutSetting(sqlite3 *db) {
     if (!column.row()) exec(db, "ALTER TABLE settings ADD COLUMN layout INTEGER NOT NULL DEFAULT 0");
 }
 
+void addLcdSettings(sqlite3 *db) {
+    Statement column(db, "SELECT 1 FROM pragma_table_info('settings') WHERE name = 'aberration'");
+    if (column.row()) return;
+    constexpr Settings defaults;
+    const string sql =
+        "ALTER TABLE settings ADD COLUMN aberration INTEGER NOT NULL DEFAULT " + std::to_string(defaults.aberration.enabled) +
+        "; ALTER TABLE settings ADD COLUMN vibration INTEGER NOT NULL DEFAULT " + std::to_string(defaults.vibration.enabled) +
+        "; ALTER TABLE settings ADD COLUMN aberration_strength INTEGER NOT NULL DEFAULT " + std::to_string(defaults.aberration.strength) +
+        "; ALTER TABLE settings ADD COLUMN vibration_strength INTEGER NOT NULL DEFAULT " + std::to_string(defaults.vibration.strength);
+    exec(db, sql.c_str());
+}
+
 } // namespace
 
 struct Store::Impl {
@@ -217,6 +229,7 @@ struct Store::Impl {
             exec(raw, schema);
             addGraphicsSettings(raw);
             addLayoutSetting(raw);
+            addLcdSettings(raw);
             transaction.commit();
         } catch (const std::runtime_error &failure) {
 #ifdef __EMSCRIPTEN__
@@ -247,7 +260,8 @@ Settings Store::settings() const {
     impl->run("Read settings", [&](sqlite3 *db) {
         Statement query(db, R"sql(
             SELECT sensitivity, fov, volume, brightness, bob, effects, lcd, hints, shadows, invert, fullscreen,
-                   occlusion, quality, resolution, frame_limit, layout
+                   occlusion, quality, resolution, frame_limit, layout, aberration, vibration,
+                   aberration_strength, vibration_strength
             FROM settings WHERE id = 1
         )sql");
         if (!query.row()) return;
@@ -261,7 +275,11 @@ Settings Store::settings() const {
         loaded.resolution = query.integer(column++, Settings::minResolution, Settings::maxResolution);
         loaded.frameLimit = query.integer(column++, 0, Settings::frameLimits.back());
         require(Settings::validFrameLimit(loaded.frameLimit), "Invalid stored frame limit");
-        loaded.layout = Settings::Layout(query.integer(column, int(Settings::Layout::Auto), int(Settings::Layout::Touch)));
+        loaded.layout = Settings::Layout(query.integer(column++, int(Settings::Layout::Auto), int(Settings::Layout::Touch)));
+        loaded.aberration.enabled = query.flag(column++);
+        loaded.vibration.enabled = query.flag(column++);
+        loaded.aberration.strength = query.integer(column++, 0, 100);
+        loaded.vibration.strength = query.integer(column, 0, 100);
         result = loaded;
     });
     return result;
@@ -275,11 +293,14 @@ void Store::saveSettings(const Settings &settings) {
         require(Settings::validFrameLimit(settings.frameLimit), "Invalid frame limit");
         const int layout = int(settings.layout);
         require(layout >= int(Settings::Layout::Auto) && layout <= int(Settings::Layout::Touch), "Invalid layout");
+        for (auto effect : {settings.aberration, settings.vibration})
+            require(effect.strength >= 0 && effect.strength <= 100, "LCD strength is out of range");
         Statement write(db, R"sql(
             REPLACE INTO settings
             (id, sensitivity, fov, volume, brightness, bob, effects, lcd, hints, shadows, invert, fullscreen,
-                 occlusion, quality, resolution, frame_limit, layout)
-            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 occlusion, quality, resolution, frame_limit, layout, aberration, vibration,
+                 aberration_strength, vibration_strength)
+            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         )sql");
         int index = 1;
         for (const auto &number : settingNumbers) {
@@ -291,7 +312,11 @@ void Store::saveSettings(const Settings &settings) {
         write.bind(index++, settings.quality);
         write.bind(index++, settings.resolution);
         write.bind(index++, settings.frameLimit);
-        write.bind(index, layout);
+        write.bind(index++, layout);
+        write.bind(index++, int(settings.aberration.enabled));
+        write.bind(index++, int(settings.vibration.enabled));
+        write.bind(index++, settings.aberration.strength);
+        write.bind(index, settings.vibration.strength);
         write.run();
 #ifdef __EMSCRIPTEN__
         if (impl->persistent) web::publish(db, web::Furnishings);

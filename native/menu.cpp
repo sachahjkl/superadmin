@@ -96,6 +96,7 @@ struct Menu::Impl {
     bool captured = false, inspected = false, child = false;
     bool follow = true, landmarks = false, reset = false, spawnProps = false, setPins = false;
     int settingsTab = 0;
+    bool lcdPage = false;
     Filter filter = Filter::All;
     Pane pane = Pane::Replies;
     List picker = List::None;
@@ -134,6 +135,7 @@ struct Menu::Impl {
         presses.cancel();
         focus.reset();
         settingsTab = 0;
+        lcdPage = false;
         setPins = false;
         reveal = follow = true;
         boardTop = documentTop = pickerTop = inboxTop = reviewNext = 0;
@@ -151,6 +153,7 @@ struct Menu::Impl {
         child = !id.empty();
         reset = spawnProps = setPins = false;
         settingsTab = 0;
+        lcdPage = false;
         follow = true;
         pane = Pane::Replies;
         confirm = Confirm::None;
@@ -197,6 +200,11 @@ struct Menu::Impl {
     }
 
     void goBack() {
+        if (current == Page::Settings && lcdPage) {
+            lcdPage = false;
+            focus.id = "lcd.open";
+            return;
+        }
         if (current == Page::Inspect && pane == Pane::Requests && inspector.form.review != Document::None) {
             inspector.form.review = Document::None;
             clearInput();
@@ -417,6 +425,11 @@ void Menu::open(Page page, const Snapshot &snapshot, const string &id) {
 }
 void Menu::close() { impl->close(); }
 
+void Menu::showLcdSettings(Settings::Layout layout) {
+    impl->applyLayout(layout);
+    impl->lcdPage = true;
+}
+
 Decision Menu::draw(const Type &type, Runtime &runtime, const std::shared_ptr<const Snapshot> &snapshot,
                     const Level *level, const string &worldFocus, Settings &settings, const Toast *notice) {
     auto &menu = *impl;
@@ -431,7 +444,7 @@ Decision Menu::draw(const Type &type, Runtime &runtime, const std::shared_ptr<co
     }
 #endif
     if (IsKeyPressed(KEY_ESCAPE) || (page == Page::Dispatch && IsKeyPressed(KEY_TAB))) {
-        if (menu.back == Page::Inspect) menu.goBack();
+        if (menu.back == Page::Inspect || menu.lcdPage) menu.goBack();
         else menu.close();
         return {};
     }
@@ -1880,7 +1893,10 @@ void Menu::Impl::settings(UI &ui, const Snapshot &snapshot, Settings &settings) 
         constexpr std::array groups{"Graphics", "Controls", "Office"};
         for (size_t i = 0; i < groups.size(); ++i) {
             if (ui.button({24 + 386.f * i, 108, 380, 49}, groups[i], "settings.tab." + std::to_string(i),
-                          true, false, settingsTab == int(i))) settingsTab = int(i);
+                          true, false, settingsTab == int(i))) {
+                settingsTab = int(i);
+                lcdPage = false;
+            }
         }
     }
 
@@ -1919,7 +1935,24 @@ void Menu::Impl::settings(UI &ui, const Snapshot &snapshot, Settings &settings) 
                value ? paper : muted);
     };
 
-    if (!ui.touchLayout || settingsTab == 0) {
+    if (lcdPage) {
+        ui.panel(graphics);
+        const Rect body = inset(graphics, 17);
+        const float step = rowHeight + gap;
+        float y = body.y;
+        if (ui.button({body.x, y, body.width, rowHeight}, "Back to Graphics", "lcd.back")) goBack();
+        y += step;
+        toggle({body.x, y, body.width, rowHeight}, "LCD subpixel pattern", "lcd", settings.lcd);
+        const auto effect = [&](const char *name, const char *id, const char *strength, Settings::LcdEffect &value) {
+            y += step + (ui.touchLayout ? 8 : 18);
+            toggle({body.x, y, body.width, rowHeight}, name, id, value.enabled);
+            y += step;
+            value.strength = int(slider({body.x, y, body.width, rowHeight}, "Strength", strength,
+                                        value.strength, 0, 100, 1, 0, "%"));
+        };
+        effect("Chromatic aberration", "aberration", "aberration.strength", settings.aberration);
+        effect("Image vibration", "vibration", "vibration.strength", settings.vibration);
+    } else if (!ui.touchLayout || settingsTab == 0) {
         ui.panel(graphics);
         const Rect body = inset(graphics, 17);
         const float step = rowHeight + gap;
@@ -1971,7 +2004,10 @@ void Menu::Impl::settings(UI &ui, const Snapshot &snapshot, Settings &settings) 
         toggle({body.x + half + gap, y, half, rowHeight}, "Ambient occlusion", "occlusion", settings.occlusion);
         y += step;
         toggle({body.x, y, half, rowHeight}, "Effects", "effects", settings.effects);
-        toggle({body.x + half + gap, y, half, rowHeight}, "LCD pattern", "lcd", settings.lcd);
+        if (ui.button({body.x + half + gap, y, half, rowHeight}, "LCD settings", "lcd.open")) {
+            lcdPage = true;
+            focus.id = "lcd.back";
+        }
     }
 
     if (!ui.touchLayout || settingsTab == 1) {

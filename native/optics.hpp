@@ -24,6 +24,9 @@ out vec4 finalColor;
 uniform sampler2D texture0;
 uniform float clockTime;
 uniform int gridEnabled;
+uniform float renderScale;
+uniform float aberration;
+uniform vec2 vibration;
 uniform float lost;
 void main() {
     vec2 uv=fragTexCoord;
@@ -33,8 +36,20 @@ void main() {
     vec2 grid=fract(pixel);
     vec2 weight=1.-smoothstep(vec2(.19),vec2(.65),deriv);
     weight*=float(gridEnabled);
-    vec2 sampleUV=uv-(grid-.5)*weight*.17/count;
-    vec3 screen=texture(texture0,sampleUV).rgb;
+    // Bound displacement by the narrowest footprint, even on a tilted panel.
+    vec2 du=dFdx(uv), dv=dFdy(uv);
+    vec2 dx=du*count, dy=dv*count;
+    float span=sqrt(dot(dx,dx)+dot(dy,dy));
+    float narrow=abs(dx.x*dy.y-dx.y*dy.x)/max(span,.00001);
+    float gain=min(1.,1.414*narrow*renderScale)*(1.-smoothstep(1.6,3.8,span));
+    vec2 margin=.5/count;
+    vec2 sampleUV=uv+(gain*vibration-(grid-.5)*weight*.17)/count;
+    vec3 screen=textureGrad(texture0,clamp(sampleUV,margin,1.-margin),du,dv).rgb;
+    if (aberration*gain>0.) {
+        vec2 shift=vec2(.82*aberration*gain/count.x,0.);
+        screen.r=textureGrad(texture0,clamp(sampleUV+shift,margin,1.-margin),du,dv).r;
+        screen.b=textureGrad(texture0,clamp(sampleUV-shift,margin,1.-margin),du,dv).b;
+    }
     vec3 phases=vec3(.16667,.5,.83333);
     vec3 rgbStripe=cos((grid.x-phases)*6.2831853);
     float falloff=smoothstep(.57,.98,abs(grid.y-.5)*2.);

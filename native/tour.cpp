@@ -45,6 +45,9 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"02-atrium",atrium,73,Tool::Hands,true,true},
         {"03-desk",close,61,Tool::Pistol,false},
         {"04-lcd",computer,54,Tool::Hands,false},
+        {"04-lcd-off",computer,54,Tool::Hands,false,false,Page::Closed,{},Moment::LcdOff},
+        {"04-lcd-colour",computer,54,Tool::Hands,false,false,Page::Closed,{},Moment::LcdColour},
+        {"04-lcd-motion",computer,54,Tool::Hands,false,false,Page::Closed,{},Moment::LcdMotion},
         {"05-employee",person,54,Tool::Coffee,true},
         {"06-entrance",gaze(room,{1.54f,1.68f,5.25f},{-.82f,1.56f,-1.38f}),67,Tool::Door},
         {"07-directory",lookAt({-2.85f,1.59f,7.01f},{-3.63f,1.31f,5.58f}),62,Tool::Hands,false},
@@ -57,6 +60,8 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"14-request",person,60,Tool::Hands,false,false,Page::Inspect,"ses_training12"},
         {"15-tools",office,65,Tool::Hands,false,false,Page::Tools,"ses_training01"},
         {"16-settings",office,65,Tool::Hands,false,false,Page::Settings},
+        {"16-lcd",office,65,Tool::Hands,false,false,Page::Settings,{},Moment::LcdSettings},
+        {"16-lcd-touch",office,65,Tool::Hands,false,false,Page::Settings,{},Moment::LcdTouch},
         {"17-casio",office,59,Tool::Hands,true,false,Page::Closed,{},Moment::Watch},
         {"18-work",gaze(employee->seat,{.274f,1.15f,-.511f},{.545f,1.09f,-.958f}),50,Tool::Hands,false},
         {"19-pair",gaze(employee->seat,{.25f,1.29f,-.26f},{.263f,1.067f,-.987f}),56,Tool::Hands,false},
@@ -234,6 +239,10 @@ void Game::capture() {
     auto settings=prefs;
     settings.applyPreset(s.preset);
     settings.occlusion=s.occlusion;
+    if (s.moment==Moment::LcdOff || s.moment==Moment::LcdColour || s.moment==Moment::LcdMotion) {
+        settings.aberration={s.moment==Moment::LcdColour,100};
+        settings.vibration={s.moment==Moment::LcdMotion,100};
+    }
     if (s.moment==Moment::Welcome) welcome();
     else renderer->draw(frame,settings,*floor,*state,effects);
     bones=previousBones;
@@ -250,7 +259,9 @@ void Game::capture() {
         touch.cancel();
     } else if (s.overlay) hud();
     if (s.menu!=Page::Closed) {
-        menu.draw(renderer->type(),*service,state,&floor->level,s.id,prefs);
+        if (s.moment==Moment::LcdTouch) settings.layout=Settings::Layout::Touch;
+        if (s.moment==Moment::LcdSettings || s.moment==Moment::LcdTouch) menu.showLcdSettings(settings.layout);
+        menu.draw(renderer->type(),*service,state,&floor->level,s.id,settings);
         if (!menu.ready()) {
             if (clock>nextStamp+8) throw std::runtime_error("The training panel did not finish loading.");
             return;

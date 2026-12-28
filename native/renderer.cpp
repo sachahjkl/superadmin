@@ -931,6 +931,12 @@ struct Renderer::Impl {
         lcd.begin();
         lcd.set("clockTime",float(frame.time));
         lcd.set("gridEnabled",int(settings.lcd));
+        lcd.set("renderScale",settings.resolution*.01f);
+        lcd.set("aberration",settings.aberration.amount());
+        const double t=frame.time;
+        const float amplitude=settings.vibration.amount();
+        lcd.set("vibration",Vector2{amplitude*float(.31*std::cos(34*t)+.13*std::sin(53*t)),
+                                    amplitude*float(.18*std::cos(43*t))});
         lcd.set("lost",state.online ? 0.f : 1.f);
         painted.fill(-1);
         for (int n=0;n<slots.visible;++n) {

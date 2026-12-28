@@ -53,6 +53,13 @@ struct Settings {
     int frameLimit = defaultFrameLimit;
     bool occlusion = defaultGraphics.occlusion;
     Layout layout = Layout::Auto;
+    struct LcdEffect {
+        bool enabled;
+        int strength;
+        constexpr float amount() const { return enabled ? strength * .01f : 0.f; }
+        constexpr bool operator==(const LcdEffect &) const = default;
+    };
+    LcdEffect aberration{true, 20}, vibration{true, 15};
 
     constexpr bool touchLayout() const {
 #if defined(__ANDROID__)
@@ -114,6 +121,7 @@ public:
     Page page() const;
     bool ready() const;
     void open(Page page, const Snapshot &snapshot, const string &id);
+    void showLcdSettings(Settings::Layout layout);
     void close();
     Decision draw(const Type &type, Runtime &runtime, const std::shared_ptr<const Snapshot> &snapshot,
                   const Level *level, const string &focus, Settings &settings, const Toast *notice = nullptr);

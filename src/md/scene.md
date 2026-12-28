@@ -36,6 +36,11 @@ the desks below that roof. Limit the second shadow pass to the occupied storey. 
 The executive gallery has a higher ceiling. Include its chandelier and pilasters below the coffers.
 Keep text and the dispatch board out of the optical effects pass. A nearby panel resolves into an LCD: its
 pixel grid fades with distance before the grid can beat against the player's display.
+Sample the finished desk, wall and register images in the LCD shader. Keep the glass, grid and bezel still.
+Limit colour separation and vibration in both source texels and output pixels. Fade both when the view
+compresses either axis. Clamp samples inside the panel so the opposite edge cannot enter the image.
+Give the LCD its own page inside Graphics. Each effect remembers its strength when switched off.
+Zero strength also disables the effect. Presets leave all three LCD controls alone.
 The office windows look out over a business park. Use the viewing angle and floor height to give the view
 depth without adding a second city to the simulation. Keep the sky brighter than the buildings. Prevent white
 panes and repeated hard silhouettes in contact shadows. A wall clock and a wristwatch must agree.

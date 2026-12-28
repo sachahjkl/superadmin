@@ -60,7 +60,7 @@ const SavedFloor furnished{
 
 const SavedFloor another{"floor/second", {{"floor mat", "", "", {{1, 0, 2}, identity}}}, 3, true};
 const Settings adjusted{1.25f, 82.0f, 0.25f, 1.5f, false, false, false, false, false, true, true, 1, 83, 0, false,
-                        Settings::Layout::Touch};
+                        Settings::Layout::Touch, {false, 78}, {true, 43}};
 
 void expectSettings(const Settings &actual, const Settings &expected) {
     assert(actual.sensitivity == expected.sensitivity);
@@ -79,6 +79,8 @@ void expectSettings(const Settings &actual, const Settings &expected) {
     assert(actual.frameLimit == expected.frameLimit);
     assert(actual.occlusion == expected.occlusion);
     assert(actual.layout == expected.layout);
+    assert(actual.aberration == expected.aberration);
+    assert(actual.vibration == expected.vibration);
 }
 
 void presets() {
@@ -305,6 +307,51 @@ void legacySettings(TempState &temp) {
     assert(reopened.lastError().empty());
 }
 
+void lcdSettings(TempState &temp) {
+    temp.use("lcd");
+    {
+        Store store;
+        store.saveSettings(adjusted);
+        store.save(furnished);
+        assert(store.lastError().empty());
+    }
+    {
+        sqlite3 *raw = nullptr;
+        const int code = sqlite3_open(temp.database.c_str(), &raw);
+        std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database(raw, sqlite3_close);
+        setup(code == SQLITE_OK, "Open isolated database for LCD migration");
+        setup(sqlite3_exec(raw, "ALTER TABLE settings DROP COLUMN aberration;"
+                                "ALTER TABLE settings DROP COLUMN vibration;"
+                                "ALTER TABLE settings DROP COLUMN aberration_strength;"
+                                "ALTER TABLE settings DROP COLUMN vibration_strength;",
+                           nullptr, nullptr, nullptr) == SQLITE_OK, "Restore pre-LCD settings");
+    }
+    Settings expected = adjusted;
+    expected.aberration = Settings{}.aberration;
+    expected.vibration = Settings{}.vibration;
+    {
+        Store store;
+        expectSettings(store.settings(), expected);
+        expectFloor(store.read(furnished.key), furnished);
+        assert(!expected.lcd && !expected.effects);
+        assert(expected.aberration.amount() > 0 && expected.vibration.amount() > 0);
+        expected.aberration.enabled = false;
+        assert(expected.aberration.amount() == 0 && expected.vibration.amount() > 0);
+        expected.aberration = {true, 100};
+        expected.vibration.strength = 0;
+        assert(expected.aberration.amount() == 1 && expected.vibration.amount() == 0);
+        expected.aberration.strength = 0;
+        assert(expected.aberration.amount() == 0);
+        expected.vibration = {false, 100};
+        assert(expected.vibration.amount() == 0);
+        store.saveSettings(expected);
+        assert(store.lastError().empty());
+    }
+    Store reopened;
+    expectSettings(reopened.settings(), expected);
+    expectFloor(reopened.read(furnished.key), furnished);
+}
+
 void layouts(TempState &temp) {
     temp.use("layouts");
     Settings settings = adjusted;
@@ -422,6 +469,12 @@ void rejectedWrites() {
     rejectSetting(bad);
     bad.layout = static_cast<Settings::Layout>(3);
     rejectSetting(bad);
+    bad = adjusted;
+    bad.aberration.strength = -1;
+    rejectSetting(bad);
+    bad = adjusted;
+    bad.vibration.strength = 101;
+    rejectSetting(bad);
 }
 
 void corruptReads(TempState &temp) {
@@ -449,7 +502,9 @@ void corruptReads(TempState &temp) {
 
     for (const char *sql : {"UPDATE settings SET quality = -1", "UPDATE settings SET resolution = 101",
                             "UPDATE settings SET frame_limit = 45", "UPDATE settings SET occlusion = 2",
-                            "UPDATE settings SET layout = -1", "UPDATE settings SET layout = 3"}) {
+                            "UPDATE settings SET layout = -1", "UPDATE settings SET layout = 3",
+                            "UPDATE settings SET aberration = 2", "UPDATE settings SET vibration = -1",
+                            "UPDATE settings SET aberration_strength = 101", "UPDATE settings SET vibration_strength = -1"}) {
         store.saveSettings(adjusted);
         assert(store.lastError().empty());
         setup(sqlite3_exec(raw, sql, nullptr, nullptr, nullptr) == SQLITE_OK, "Inject invalid setting");
@@ -518,6 +573,7 @@ int main() {
     ephemeral(temp);
     homeFallback(temp);
     legacySettings(temp);
+    lcdSettings(temp);
     layouts(temp);
     rejectedWrites();
     corruptReads(temp);
