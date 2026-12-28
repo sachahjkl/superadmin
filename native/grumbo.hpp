@@ -16,7 +16,7 @@ struct Grumbo {
     float yaw = 0, look = 0, walk = 0, distance = 0, work = 0, remaining = 0;
     float probe = 0, blocked = 0, stride = 0, swish = 0, laugh = 0, hurry = 0, retort = 0;
     unsigned pranks = 0, completed = 0;
-    bool working = false, detour = false;
+    bool working = false;
 
     const char *task() const;
     const char *tease(Floor &floor, V eye, Effects &effects, Audio &audio);

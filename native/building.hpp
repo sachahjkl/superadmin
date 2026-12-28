@@ -1,5 +1,7 @@
 #pragma once
 #include "physics.hpp"
+#include "detour.hpp"
+#include "keyboard.hpp"
 #include "avatar.hpp"
 #include "menu.hpp"
 #include "hands.hpp"
@@ -57,7 +59,7 @@ struct PropState {
     bool switched = false, changed = false;
     Pose home;
     float time = 0;
-    bool spilled = false;
+    float fill = .042f;
 };
 inline const Person *shortcutDestination(const Snapshot &state,const string &id) {
     const auto *p=state.find(id);
@@ -65,10 +67,17 @@ inline const Person *shortcutDestination(const Snapshot &state,const string &id)
 }
 
 enum class WalkPhase { Desk, Leave, Aisle, Pause, Back, Sit };
+struct Recovery {
+    Skeleton fallen;
+    float progress = 0;
+};
+
 struct Employee {
     std::array<V,BoneCount> sizes;
     Skeleton bones;
     RobotDamage damage;
+    std::optional<Recovery> recovery;
+    std::optional<Detour> detour;
     float stand = 0, flinch = 0, down = 0;
     float chairOffset = 0, gesture = 1;
     std::array<Q,6> previousGesture{};
@@ -86,7 +95,8 @@ struct Employee {
     bool observed = false, connected = false, wasRunning = false, delegated = false;
 
     bool typing() const {
-        return initialized && connected && last==Duty::Working && !wasFallen && stand==0 && gesture==1 && flinch==0;
+        return initialized && connected && last==Duty::Working && !wasFallen && !recovery &&
+               stand==0 && gesture==1 && flinch==0;
     }
 
     std::optional<V> keyPress(Bone hand, const Pose &previous, float seatY) const {
@@ -102,7 +112,7 @@ struct Employee {
             const V lowest = little.y < edge.y ? little : edge;
             return ring.y < lowest.y ? ring : lowest;
         };
-        const float top = seatY+.765f;
+        const float top = seatY+keyTop;
         const V point = pad(bones[hand]);
         if (point.y <= top && pad(previous).y > top) return point;
         return {};
@@ -181,8 +191,9 @@ struct Typeface {
 
 inline constexpr std::array pictureFiles{
     "badges.png","copies.png","coffee.png","meeting.png","rug.png","founder.jpg","landscape.png","portrait.png",
-    "courtyard.png"
+    "courtyard.png","curves.png","hilbert.png","syntax.png","dijkstra.png"
 };
+static_assert(pictureFiles.size()==9+posterCount);
 
 struct Artwork {
     std::array<Typeface,3> fonts;

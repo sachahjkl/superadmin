@@ -1,5 +1,6 @@
 #include "previews.hpp"
 #include "../native/scene.hpp"
+#include "../native/mug.hpp"
 
 namespace office {
 namespace {
@@ -253,7 +254,11 @@ Image previewAtlas(const Image &froment) {
         ++index;
     };
     for (int i=1;i<int(Tool::Count);++i) add(makeTool(Tool(i),false));
-    for (auto &name:propNames()) add(makeProp(name,"",{}).parts);
+    for (auto &name:propNames()) {
+        auto item=makeProp(name,"",{});
+        if (item.use==Use::Coffee) ceramic::coffeeSurface(item.parts,ceramic::desk,20,4);
+        add(item.parts);
+    }
     return out;
 }
 } // namespace office

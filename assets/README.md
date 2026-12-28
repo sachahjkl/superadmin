@@ -9,6 +9,13 @@ The lit signs use `neon.css` to apply white lettering and a soft halo. Both vers
 `panorama.jpg` joins four views of the training office. Regenerate it with
 `./build/admintool panorama assets/panorama.jpg` after building the game.
 The office posters in `notices/`, the paintings and the rug in `executive/` were made for this game.
+The four technical posters use original diagrams and examples. Their sources are:
+
+- `curves.svg`: Eric Lengyel, [GPU-Centered Font Rendering Directly from Glyph Outlines](https://jcgt.org/published/0006/02/02/), 2017.
+- `hilbert.svg`: David Hilbert, [the construction of the space-filling curve](https://doi.org/10.1007/BF01199431), 1891.
+- `syntax.svg`: Aho, Lam, Sethi and Ullman, *Compilateurs*, second edition. The example uses a postorder traversal.
+- `dijkstra.svg`: E. W. Dijkstra, [A note on two problems in connexion with graphs](https://doi.org/10.1007/BF01386390), 1959.
+
 The owner supplied the photograph for `executive/founder.jpg` and retains its rights. The painted
 costume and background replace the room and clothing in the photograph. Keep the original private.
 `executive/portrait.svg` is the portrait of Grumbo in the company archives.

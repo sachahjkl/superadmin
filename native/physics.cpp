@@ -2,6 +2,7 @@
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyActivationListener.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
@@ -243,6 +244,8 @@ struct PropBody {
     float mass = 0;
     bool present = true;
     bool monitor = false;
+    bool mug = false;
+    size_t slot = 0;
 };
 
 struct WorkerBody {
@@ -251,6 +254,7 @@ struct WorkerBody {
     std::array<J::BodyID, BoneCount> ids;
     std::array<J::Ref<J::TwoBodyConstraint>, BoneCount - 1> joints;
     bool fallen = false;
+    float tension = 0;
 };
 
 struct HeldBody {
@@ -267,10 +271,13 @@ struct JointProfile {
     float rest, centre, bend, side, twist;
     float stiffness, damping, torque;
 
-    J::MotorSettings motor(float scale = 1) const {
-        J::MotorSettings settings(J::ESpringMode::StiffnessAndDamping, stiffness * scale, damping * scale);
-        settings.SetTorqueLimit(torque * scale);
-        return settings;
+    void tune(J::MotorSettings &motor,float pull,float fraction,float scale=1) const {
+        const float edge=std::clamp((fraction-.60f)/.40f,0.f,1.f);
+        const float brake=edge*edge;
+        // Give the damper enough torque to brake before Jolt reaches the hard stop.
+        motor.mSpringSettings={J::ESpringMode::StiffnessAndDamping,
+                               stiffness*scale*pull,damping*scale*(1+18*brake)};
+        motor.SetTorqueLimit(torque*scale*(1+1.5f*brake));
     }
 };
 
@@ -278,12 +285,12 @@ struct Joint : JointProfile {
     Bone parent, child;
 };
 
-constexpr JointProfile spine{-7, -10, 42, 30, 38, 17, 3.2f, 32};
-constexpr JointProfile neck{-6, 0, 60, 42, 85, 1.7f, .34f, 6};
-constexpr JointProfile shoulder{18, 35, 95, 105, 115, 4, .75f, 12};
-constexpr JointProfile elbow{38, 0, 150, 0, 0, 2.6f, .32f, 7};
-constexpr JointProfile hip{24, 50, 72, 48, 42, 8, 1.8f, 24};
-constexpr JointProfile knee{32, 0, 140, 0, 0, 5, .85f, 16};
+constexpr JointProfile spine{-7, -10, 42, 30, 38, 120, 10.6f, 122};
+constexpr JointProfile neck{-6, 0, 60, 42, 85, 15, 1.30f, 26};
+constexpr JointProfile shoulder{18, 35, 95, 105, 115, 20, 2.0f, 37};
+constexpr JointProfile elbow{38, 0, 150, 0, 0, 13, .86f, 22};
+constexpr JointProfile hip{24, 50, 72, 48, 42, 48, 5.3f, 82};
+constexpr JointProfile knee{32, 0, 140, 0, 0, 36, 2.8f, 60};
 constexpr Joint links[] = {
     {spine, Hips, Chest}, {neck, Chest, Head},
     {shoulder, Chest, LArm}, {elbow, LArm, LForearm},
@@ -313,7 +320,6 @@ J::TwoBodyConstraint *connect(J::BodyInterface &bodies, const WorkerBody &worker
         settings.mNormalAxis2 = axis;
         settings.mLimitsMin = 0;
         settings.mLimitsMax = link.bend * DEG2RAD;
-        settings.mMotorSettings = link.motor();
         auto joint = static_cast<J::HingeConstraint *>(bodies.CreateConstraint(&settings, parent, child));
         joint->SetTargetAngle(link.rest * DEG2RAD);
         joint->SetMotorState(J::EMotorState::Position);
@@ -334,8 +340,6 @@ J::TwoBodyConstraint *connect(J::BodyInterface &bodies, const WorkerBody &worker
     settings.mPlaneHalfConeAngle = link.side * DEG2RAD;
     settings.mTwistMinAngle = -link.twist * DEG2RAD;
     settings.mTwistMaxAngle = link.twist * DEG2RAD;
-    settings.mSwingMotorSettings = link.motor();
-    settings.mTwistMotorSettings = link.motor(.5f);
     auto joint = static_cast<J::SwingTwistConstraint *>(bodies.CreateConstraint(&settings, parent, child));
     joint->SetTargetOrientationBS(J::Quat::sRotation(J::Vec3::sAxisX(), link.rest * DEG2RAD));
     joint->SetSwingMotorState(J::EMotorState::Position);
@@ -343,12 +347,7 @@ J::TwoBodyConstraint *connect(J::BodyInterface &bodies, const WorkerBody &worker
     return joint;
 }
 
-float resistance(float fraction) {
-    const float edge = std::clamp(4 * fraction - 3, 0.f, 1.f);
-    return 1 + 4 * edge * edge;
-}
-
-void damp(WorkerBody &worker) {
+void resist(WorkerBody &worker,float dt) {
     // A hit can wake a single limb before Jolt activates the whole island.
     const auto *hips = worker.joints.front()->GetBody1();
     if (!hips->IsActive() && std::none_of(worker.joints.begin(), worker.joints.end(),
@@ -357,6 +356,9 @@ void damp(WorkerBody &worker) {
     auto fastBody = [](const J::Body *body) {
         return body->GetLinearVelocity().LengthSq() > 7*7 || body->GetAngularVelocity().LengthSq() > 20*20;
     };
+    // Let the joints take the load before pulling a raised arm or seated legs into repose.
+    const float pull=.10f+.90f*worker.tension;
+    worker.tension=std::min(1.f,worker.tension+dt*17.f);
     bool fast = fastBody(hips);
     for (size_t i = 0; i < worker.joints.size(); ++i) {
         const auto &link = links[i];
@@ -364,9 +366,13 @@ void damp(WorkerBody &worker) {
         fast = fast || fastBody(joint->GetBody2());
         if (!link.side) {
             auto hinge = static_cast<J::HingeConstraint *>(joint);
-            const float fraction = hinge->GetCurrentAngle() / (link.bend * DEG2RAD);
-            hinge->GetMotorSettings().mSpringSettings.mDamping =
-                link.damping * resistance(std::abs(2 * fraction - 1));
+            const float edge = 2*hinge->GetCurrentAngle()/(link.bend*DEG2RAD)-1;
+            const auto upper=joint->GetBody1(), lower=joint->GetBody2();
+            const auto axis=upper->GetRotation()*hinge->GetLocalSpaceHingeAxis1();
+            const float speed=(lower->GetAngularVelocity()-upper->GetAngularVelocity()).Dot(axis);
+            // Release the extra damping on the return stroke.
+            const float braking=std::clamp(1+.11f*edge*speed,0.f,1.f);
+            link.tune(hinge->GetMotorSettings(),pull,std::abs(edge)*braking);
         } else {
             auto ball = static_cast<J::SwingTwistConstraint *>(joint);
             J::Quat swing, twist;
@@ -375,8 +381,8 @@ void damp(WorkerBody &worker) {
             const float y = swing.GetY() / std::sin(.5f * ball->GetPlaneHalfConeAngle());
             const float z = swing.GetZ() / std::sin(.5f * ball->GetNormalHalfConeAngle());
             const float roll = std::abs(twist.GetX()) / std::sin(.5f * ball->GetTwistMaxAngle());
-            ball->GetSwingMotorSettings().mSpringSettings.mDamping = link.damping * resistance(std::sqrt(y*y + z*z));
-            ball->GetTwistMotorSettings().mSpringSettings.mDamping = .5f * link.damping * resistance(roll);
+            link.tune(ball->GetSwingMotorSettings(),pull,std::sqrt(y*y + z*z));
+            link.tune(ball->GetTwistMotorSettings(),pull,roll,.5f);
         }
     }
     // Jolt takes the maximum across the island. Only fast impacts need
@@ -397,14 +403,15 @@ J::uint capacity(const Level &level) {
 
 } // namespace
 
-struct Physics::Impl {
+struct Physics::Impl final : J::BodyActivationListener {
     Layers layers;
     ImpactListener impacts;
     J::Ref<J::GroupFilterTable> selfFilter = new J::GroupFilterTable(1);
     J::TempAllocatorImpl scratch{16 * 1024 * 1024};
     J::JobSystemSingleThreaded jobs{maxJobs};
-    J::PhysicsSystem world;
     vector<PropBody> props;
+    vector<int> mugs;
+    J::PhysicsSystem world;
     vector<WorkerBody> workers;
     vector<int> ragdolls;
     uint64_t falls = 0;
@@ -417,6 +424,7 @@ struct Physics::Impl {
         const auto count = capacity(level);
         world.Init(count, 1, count * 8, count * 4, layers, layers, layers);
         world.SetContactListener(&impacts);
+        world.SetBodyActivationListener(this);
         world.SetGravity({0, -9.81f, 0});
         for (const auto &solid : level.solids) {
             if (boxSize(solid.size)) create(solid.pose, box(solid.size), fixed, J::EMotionType::Static, 0, 0);
@@ -431,6 +439,25 @@ struct Physics::Impl {
             if (inRange(chair, props.size())) impacts.seats[i] = {chair, props[chair].rest.pos};
         }
         world.OptimizeBroadPhase();
+    }
+
+    // The single-threaded physics world owns this list. A free mug can pour before it hits anything.
+    void OnBodyActivated(const J::BodyID &,J::uint64 tag) override {
+        if (!isObject(tag)) return;
+        const int index=tagIndex(tag);
+        auto &prop=props[index];
+        if (!prop.mug) return;
+        prop.slot=mugs.size();
+        mugs.push_back(index);
+    }
+
+    void OnBodyDeactivated(const J::BodyID &,J::uint64 tag) override {
+        if (!isObject(tag)) return;
+        const auto &prop=props[tagIndex(tag)];
+        if (!prop.mug) return;
+        mugs[prop.slot]=mugs.back();
+        props[mugs.back()].slot=prop.slot;
+        mugs.pop_back();
     }
 
     J::BodyInterface &bodies() { return world.GetBodyInterface(); }
@@ -470,6 +497,7 @@ struct Physics::Impl {
         props.push_back({entity.bounds.pose, {}, std::max(entity.mass, 0.0f), true});
         auto &prop = props.back();
         prop.monitor=entity.use==Use::Command;
+        prop.mug=entity.use==Use::Coffee && prop.mass>0;
         if (!boxSize(entity.bounds.size)) return index;
         const bool dynamic = prop.mass > 0;
         const auto layer = entity.solid ? (dynamic ? moving : fixed) : pickOnly;
@@ -524,6 +552,7 @@ struct Physics::Impl {
             bodies().SetMotionType(id, J::EMotionType::Dynamic, J::EActivation::Activate);
         for (auto &joint : worker.joints) world.AddConstraint(joint);
         worker.fallen = true;
+        worker.tension = 0;
         ragdolls.push_back(index);
         ++falls;
         return true;
@@ -557,10 +586,15 @@ struct Physics::Impl {
         }
         const auto velocity = bodies().GetPointVelocity(held.id, point);
         // Damping at the grab point lets an off-centre load swing without pumping energy into it.
-        auto acceleration = (jv(held.goal) - point) * 105 - velocity * 18 - world.GetGravity();
+        const bool person=!isObject(bodies().GetUserData(held.id));
+        // A forearm alone cannot supply enough force to lift the linked bodies. Support
+        // part of their weight while retaining a soft tether at the actual grip point.
+        const float mass=person ? std::max(held.mass,8.f) : held.mass;
+        const float support=person ? 40.f/mass : 1.f;
+        auto acceleration = (jv(held.goal) - point) * 105 - velocity * 18 - world.GetGravity()*support;
         const float length = acceleration.Length();
         if (length > 120) acceleration *= 120 / length;
-        bodies().AddForce(held.id, acceleration * held.mass, point);
+        bodies().AddForce(held.id, acceleration * mass, point);
     }
 };
 
@@ -573,6 +607,7 @@ Physics::~Physics() = default;
 
 void Physics::reset(const Level &level) { impl = std::make_unique<Impl>(level); }
 int Physics::addObject(const Entity &entity) { return impl->add(entity); }
+const vector<int> &Physics::activeMugs() const { return impl->mugs; }
 
 void Physics::removeObject(int index) {
     if (!present(index)) return;
@@ -592,9 +627,15 @@ Pose Physics::object(int index) const {
     return prop.id.IsInvalid() ? prop.rest : impl->transform(prop.id);
 }
 
-void Physics::nearby(V centre, V halfExtent, vector<int> &objects, vector<int> &fallen) const {
+V Physics::pointVelocity(int index,V point) const {
+    if (!present(index) || !finite(point)) return {};
+    const auto id=impl->props[index].id;
+    return id.IsInvalid() ? V{} : ov(impl->bodies().GetPointVelocity(id,jv(point)));
+}
+
+void Physics::nearby(V centre, V halfExtent, vector<int> &objects, vector<int> &people) const {
     objects.clear();
-    fallen.clear();
+    people.clear();
     if (!finite(centre) || !boxSize(halfExtent)) return;
     struct Layers final : J::BroadPhaseLayerFilter {
         bool ShouldCollide(J::BroadPhaseLayer layer) const override {
@@ -604,9 +645,9 @@ void Physics::nearby(V centre, V halfExtent, vector<int> &objects, vector<int> &
     struct Bodies final : J::CollideShapeBodyCollector {
         const Impl &scene;
         const J::AABox &bounds;
-        vector<int> &objects, &fallen;
-        Bodies(const Impl &scene, const J::AABox &bounds, vector<int> &objects, vector<int> &fallen)
-            : scene(scene), bounds(bounds), objects(objects), fallen(fallen) {}
+        vector<int> &objects, &people;
+        Bodies(const Impl &scene, const J::AABox &bounds, vector<int> &objects, vector<int> &people)
+            : scene(scene), bounds(bounds), objects(objects), people(people) {}
         void AddHit(const J::BodyID &id) override {
             // The broad phase can retain the previous bounds until the next physics step.
             const J::BodyLockRead body(scene.world.GetBodyLockInterfaceNoLock(), id);
@@ -616,13 +657,14 @@ void Physics::nearby(V centre, V halfExtent, vector<int> &objects, vector<int> &
             const int index = tagIndex(tag);
             if (isObject(tag)) {
                 if (scene.props[index].mass > 0) objects.push_back(index);
-            } else if (tag == personTag(index, Hips) && scene.workers[index].fallen) {
-                fallen.push_back(index);
+            } else if (tag == personTag(index, Hips)) {
+                // A worker can stand up far outside the original desk bounds.
+                people.push_back(index);
             }
         }
     };
     const J::AABox bounds(jv(centre-halfExtent), jv(centre+halfExtent));
-    Bodies bodies(*impl, bounds, objects, fallen);
+    Bodies bodies(*impl, bounds, objects, people);
     impl->world.GetBroadPhaseQuery().CollideAABox(bounds, bodies, layers);
 }
 
@@ -686,7 +728,9 @@ bool Physics::canRestoreChair(int chair, int employee, Pose home) const {
         bool ShouldCollideLocked(const J::Body &body) const override {
             if (body.GetObjectLayer() == pickOnly && body.GetID() != held) return false;
             const auto tag = body.GetUserData();
-            return !tag || isObject(tag) || tagIndex(tag) != employee;
+            // Limbs can rest on the armrests. Keep the backrest clear of the upper body.
+            return !tag || isObject(tag) || tagIndex(tag) != employee ||
+                   tag == personTag(employee,Chest) || tag == personTag(employee,Head);
         }
     } obstacles(id, impl->held.id, employee);
 
@@ -721,7 +765,7 @@ void Physics::step(float dt) {
     for (int i = 0; i < steps; ++i) {
         impl->impacts.advance(dt / steps);
         impl->pull();
-        for (int index : impl->ragdolls) damp(impl->workers[index]);
+        for (int index : impl->ragdolls) resist(impl->workers[index],dt/steps);
         const auto error = impl->world.Update(dt / steps, 1, &impl->scratch, &impl->jobs);
         if (error != J::EPhysicsUpdateError::None)
             throw std::runtime_error("Office physics collision capacity exhausted");
@@ -730,13 +774,14 @@ void Physics::step(float dt) {
 
 vector<Contact> Physics::contacts() { return impl->impacts.drain(); }
 
-Hit Physics::pick(Ray ray, float reach) const {
+Hit Physics::pick(Ray ray, float reach, int skipObject) const {
     if (!finite(ray.position) || !finite(ray.direction) || !std::isfinite(reach) || reach <= 0) return {};
     const auto direction = jv(ray.direction);
     if (direction.IsNearZero()) return {};
     const J::RRayCast cast(jv(ray.position), direction.Normalized() * reach);
     J::RayCastResult result;
-    if (!impl->world.GetNarrowPhaseQuery().CastRay(cast, result)) return {};
+    const J::IgnoreSingleBodyFilter filter(present(skipObject) ? impl->props[skipObject].id : J::BodyID{});
+    if (!impl->world.GetNarrowPhaseQuery().CastRay(cast,result,{},{},filter)) return {};
     const J::BodyLockRead lock(impl->world.GetBodyLockInterface(), result.mBodyID);
     if (!lock.Succeeded()) return {};
     const auto &body = lock.GetBody();
@@ -784,25 +829,25 @@ bool Physics::passage(int walker, V from, V to, float height, float radius, int 
     return !blocked.HadHit();
 }
 
-std::optional<V> Physics::standing(V feet, float height, float radius) const {
-    if (!finite(feet) || !std::isfinite(height) || !std::isfinite(radius)
-        || radius <= 0 || height <= 2 * radius) return {};
-
-    const auto &query = impl->world.GetNarrowPhaseQuery();
+std::optional<V> Physics::ground(V feet) const {
+    if (!finite(feet)) return {};
     const J::SpecifiedBroadPhaseLayerFilter architecture{J::BroadPhaseLayer(fixed)};
-    auto floor = [&](V point) -> std::optional<V> {
-        const J::RRayCast ray(jv(point + up * 0.25f), {0, -0.5f, 0});
-        J::RayCastResult hit;
-        if (!query.CastRay(ray, hit, architecture) || hit.mFraction <= 0
-            || impl->bodies().GetUserData(hit.mBodyID) != 0) return {};
-        return ov(ray.GetPointOnRay(hit.mFraction));
-    };
-    const auto ground = floor(feet);
-    if (!ground) return {};
+    const J::RRayCast ray(jv(feet + up * 0.25f), {0, -0.5f, 0});
+    J::RayCastResult hit;
+    if (!impl->world.GetNarrowPhaseQuery().CastRay(ray, hit, architecture) || hit.mFraction <= 0
+        || impl->bodies().GetUserData(hit.mBodyID) != 0) return {};
+    return ov(ray.GetPointOnRay(hit.mFraction));
+}
+
+std::optional<V> Physics::standing(V feet, float height, float radius) const {
+    if (!std::isfinite(height) || !std::isfinite(radius) || radius <= 0 || height <= 2 * radius) return {};
+    const auto floor = ground(feet);
+    if (!floor) return {};
+    const auto &query = impl->world.GetNarrowPhaseQuery();
 
     // Match CharacterVirtual's padding. Leave a millimetre above the supporting slab.
     const J::CapsuleShape shape(height * 0.5f - radius, radius + playerPadding);
-    const auto centre = jv(*ground + up * (height * 0.5f + playerPadding + 0.001f));
+    const auto centre = jv(*floor + up * (height * 0.5f + playerPadding + 0.001f));
     const auto start = J::RMat44::sTranslation(centre);
     const auto scale = J::Vec3::sReplicate(1);
     const PlayerLayers layers;
@@ -817,7 +862,7 @@ std::optional<V> Physics::standing(V feet, float height, float radius) const {
         const J::RShapeCast cast(&shape, scale, start, jv(step));
         J::AnyHitCollisionCollector<J::CastShapeCollector> blocked;
         query.CastShape(cast, {}, centre, blocked, {}, layers);
-        if (!blocked.HadHit() && floor(*ground + step)) return ground;
+        if (!blocked.HadHit() && ground(*floor + step)) return floor;
     }
     return {};
 }
@@ -873,8 +918,8 @@ void Physics::staff(int index, const Skeleton &pose, const std::array<V, BoneCou
         if (!valid(pose[i]) || !boxSize(sizes[i])) return;
     }
     auto &worker = impl->workers[index];
-    worker.animation = pose;
     if (worker.fallen) return;
+    worker.animation = pose;
     if (worker.ids[Hips].IsInvalid()) {
         const J::CollisionGroup group(impl->selfFilter, static_cast<J::uint32>(index), 0);
         try {
@@ -920,24 +965,26 @@ void Physics::topple(int index, Bone hit, V impulse) {
     impl->bodies().AddImpulse(impl->workers[index].ids[hit], jv(impulse));
 }
 
-void Physics::recover(int index) {
-    if (!fallen(index)) return;
+bool Physics::recover(int index) {
+    if (!fallen(index)) return false;
     auto &worker = impl->workers[index];
+    if (holding() && std::ranges::find(worker.ids,impl->held.id)!=worker.ids.end()) return false;
+    // Keep every solved transform. The first animation sample starts here, even after a throw.
+    worker.animation = pose(index);
     for (auto &joint : worker.joints) {
         impl->world.RemoveConstraint(joint);
         joint = nullptr;
     }
     auto &bodies = impl->bodies();
-    for (int i = 0; i < BoneCount; ++i) {
-        const auto id = worker.ids[i];
-        if (impl->held.id == id) impl->held = {};
+    for (auto id : worker.ids) {
         bodies.DeactivateBody(id);
         bodies.SetMotionType(id, J::EMotionType::Kinematic, J::EActivation::DontActivate);
-        bodies.SetPositionRotationAndVelocity(id, jv(worker.animation[i].pos), jq(worker.animation[i].rot),
-                                             J::Vec3::sZero(), J::Vec3::sZero());
+        bodies.SetLinearAndAngularVelocity(id, J::Vec3::sZero(), J::Vec3::sZero());
+        bodies.InvalidateContactCache(id);
     }
     worker.fallen = false;
     std::erase(impl->ragdolls, index);
+    return true;
 }
 
 void Physics::push(const Hit &hit, V impulse) {

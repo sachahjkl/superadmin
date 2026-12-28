@@ -476,7 +476,7 @@ void checkKeyPresses(const char *id, int expectedLeft, int expectedRight) {
         const float wrist = -staff.sizes[hand].y*.5f;
         for (const auto &surface : staff.body[hand].surfaces)
             for (const auto &vertex : surface.vertices)
-                if (vertex.point.y < wrist-.060f && employee.bones[hand].point(vertex.point).y <= seat.pos.y+.765f)
+                if (vertex.point.y < wrist-.060f && employee.bones[hand].point(vertex.point).y <= seat.pos.y+keyTop)
                     return true;
         return false;
     };
@@ -529,8 +529,8 @@ void checkActions(Person person, const Staff &staff) {
         const V right = fingertip(staff,typing,RForearm);
         for (V tip : {left,right})
             require(std::abs(tip.x)<.149f && std::abs(tip.z+.47f)<.056f,"typing outside key rows");
-        leftDown |= left.y < .773f && right.y > left.y+.018f;
-        rightDown |= right.y < .773f && left.y > right.y+.018f;
+        leftDown |= left.y < keyTop+.008f && right.y > left.y+.018f;
+        rightDown |= right.y < keyTop+.008f && left.y > right.y+.018f;
     }
     require(leftDown && rightDown,"hands do not alternate key presses");
     person.duty = Duty::Retrying;

@@ -1,4 +1,6 @@
 #include "effects.hpp"
+#include "coffee.hpp"
+#include "audio.hpp"
 #include "renderer.hpp"
 #include "shot.hpp"
 #include "decals.hpp"
@@ -342,6 +344,55 @@ void graphics() {
         EndDrawing();
         ::Image image = LoadImageFromTexture(scene.texture);
         ImageFlipVertical(&image);
+        // Measure the opaque coffee colour after projection at standing eye height.
+        floor.level.solids.push_back({{{0,-.1f,0}},{30,.2f,30}});
+        floor.physics.reset(floor.level);
+        const View lookingDown{{{0,1.62f,1},rx(-1.05f)},65,float(width)/height};
+        Audio audio(false);
+        for (bool desk:{false,true}) {
+            Coffee cup;
+            Effects stains;
+            const Pose mug{{0,1,0}};
+            if (desk) {
+                Entity vessel;
+                vessel.use=Use::Coffee;
+                vessel.mass=.34f;
+                vessel.bounds={mug,{.124f,.104f,.092f}};
+                const int index=floor.level.add(vessel);
+                floor.objects.emplace_back();
+                check(floor.physics.addObject(vessel)==index,"Mug has the wrong index.");
+                cup.pour(floor,index,audio,4);
+            } else {
+                cup.jolt(1);
+                cup.move(mug,0,0,false,1.f/60,audio);
+            }
+            for (int i=0;i<120;++i) cup.step(floor,stains,audio,1.f/120);
+            const auto footprint=[&](float surface) {
+                BeginDrawing();
+                BeginTextureMode(scene);
+                ClearBackground(BLACK);
+                BeginMode3D(lookingDown.camera);
+                DrawCube({0,surface-.1f,0},10,.2f,10,GRAY);
+                stains.project(lookingDown,scene,shader);
+                EndMode3D();
+                EndTextureMode();
+                EndDrawing();
+                ::Image wet=LoadImageFromTexture(scene.texture);
+                int pixels=0;
+                for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+                    const Color c=GetImageColor(wet,x,y);
+                    if (c.r>c.g+35) ++pixels;
+                }
+                UnloadImage(wet);
+                return pixels;
+            };
+            const int pixels=footprint(0);
+            std::cout << (desk ? "Desk" : "Held") << " spill: " << pixels << " wet pixels\n";
+            check(pixels>(desk ? 550 : 70),"The spill disappeared at standing height.");
+            check(footprint(.03f)==0,"Coffee crossed onto a raised object.");
+            stains.update(14);
+            check(footprint(0)<pixels,"The wet area did not shrink while drying.");
+        }
         UnloadRenderTexture(scene);
         UnloadShader(shader);
         int coffee = 0;

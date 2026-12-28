@@ -158,17 +158,25 @@ Use Shift + 1–9 to pin a session. During play, use Alt + 1–9 to visit it. On
 ### Equipment and employees
 
 - **Employees:** Inspect a session at its desk or follow its employee into the aisle. Walking does not change the session.
+- **Desks:** Watch the employee type on a mechanical AZERTY keyboard. Each desk has a matching mouse and stitched mat.
+  Look for French posters on Bézier curves, Hilbert curves, syntax trees and shortest paths. Larger offices have all four.
 - **Pump shotgun (8):** Fire a spread of pellets. Hold aim for a narrower spread.
 - **Impulse cannon (9):** Fire to charge a pressure wave. The wave pushes people and furniture.
   Both weapons affect only the office. Only the aimed service pistol can interrupt an execution.
+- **Hit markers:** Four white strokes flash around the sight when a blow, shot or pressure wave hits someone.
+  Orange marks a head hit. Check the session in Dispatch to confirm an interruption.
 - **Coffee:** Equip the mug. Look away from employees and left-click or tap the mug for a sprint boost.
   Aim away from monitors and in trays too. They also target sessions.
   Offer coffee to a nearby idle employee to open a Steer draft. Only **Send steer** submits it.
-  If you jump with a full mug, coffee can splash out. Stains fade as they dry.
+  Walk to keep the coffee in the mug. Sprint, jump or turn sharply to spill it.
+  Use the winch to tilt a desk mug. Coffee pours over the low side. The level stays lower when you turn it upright.
+  Splashes leave temporary puddles on desks and floors. Coffee runs down walls.
 - **Rubber stamp:** Right-click or tap Mode to switch between ACCEPTÉ and REFUSÉ. Left-click or tap the stamp to leave a mark.
   Press X or tap Remove to remove a placed prop. Neither ink answers a permission request.
-- **Defibrillator:** Approach a fallen robot. Press E or tap Revive. This repairs the robot without changing its OpenCode execution.
-  If something blocks the assigned chair, move it away. The chair returns when the space is clear.
+- **Defibrillator:** Release the fallen employee. Press E or tap **Revive**. Step back to give them room.
+  The employee pushes up from the floor or chair and walks back to work. Clear any obstacles around the assigned chair.
+  After an ordinary fall, employees can get up on their own. After an interruption, they wait for help or new work.
+  Reviving an employee leaves the OpenCode execution unchanged.
 - **Grumbo:** Follow the facilities goblin on his rounds. Use the interaction button to tease him or help him up.
   Coffee speeds up his errands. Grumbo has no OpenCode session.
 
@@ -269,5 +277,5 @@ Keep the signing files outside the checkout and all Nix inputs. Never upload loc
 
 Read the [contributor rules](AGENTS.md) and [design notes](src/md/README.md).
 In the Linux development shell, run `./build/admintool test` for fast tests and `./build/admintool check` before delivery.
-The checks include a workday and 111 training views. Use isolated headless displays for graphics checks.
+The checks include a workday and 124 training views. Use isolated headless displays for graphics checks.
 Test live changes only against an isolated server with synthetic sessions.

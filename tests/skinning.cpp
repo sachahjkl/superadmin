@@ -62,12 +62,19 @@ void checkPose(const Staff &staff,const Skeleton &bones,bool facilities) {
 
 void checkShoes(const Staff &staff,const Skeleton &bones) {
     const auto upright=skinPose(bones,staff.rest);
-    const auto fallen=skinPose(bones,staff.rest,true);
+    const auto fallen=skinPose(bones,staff.rest,{});
+    const auto step=skinPose(bones,staff.rest,{1,0});
+    const auto rising=skinPose(bones,staff.rest,{.5f,.5f});
     for (int shoe:{LeftShoe,RightShoe}) {
         const Bone shin=shoe==LeftShoe ? LShin : RShin;
         const auto ankle=staff.rest[shoe];
         const auto draw=pose(upright,shoe,shin,0);
         const auto loose=pose(fallen,shoe,shin,0);
+        const auto planted=pose(step,shoe,shin,0);
+        const auto half=pose(rising,shoe,shin,0);
+        require(std::abs(Vector4DotProduct(planted.rot,shoe==LeftShoe ? draw.rot : loose.rot))>.99999f,
+                "feet must plant independently");
+        require(Vector3Distance(half.point(ankle),loose.point(ankle))<.00001f,"shoe moved off the ankle");
         for (float z:{-.15f,.07f}) {
             const auto sole=ankle+V{0,-.065f,z};
             require(std::abs(draw.point(sole).y)<.0001f,"heel or toe lifts off the floor");

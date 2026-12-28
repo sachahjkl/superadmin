@@ -14,7 +14,7 @@ constexpr auto decalFragment = R"GLSL(#version 330
 uniform sampler2D depthImage;
 uniform sampler2D atlas;
 uniform mat4 clipToBox;
-uniform vec3 tile;
+uniform vec4 tile;
 out vec4 finalColor;
 void main() {
     float depth=texelFetch(depthImage,ivec2(gl_FragCoord.xy),0).r;
@@ -26,6 +26,11 @@ void main() {
     vec2 pixel=vec2(tile.x,0.)+.5+local*(vec2(tile.y,float(textureSize(atlas,0).y))-1.);
     finalColor=textureLod(atlas,pixel/vec2(textureSize(atlas,0)),0.);
     finalColor.a*=tile.z;
+    // Thin edges and isolated beads dry before the pool.
+    if (tile.w>0.) {
+        float edge=smoothstep(.15,.55,length(local-.5));
+        finalColor.a*=1.-edge*smoothstep(.22,.94,tile.w);
+    }
 }
 )GLSL";
 

@@ -279,11 +279,9 @@ void Game::step(Motion motion,float dt) {
         const float before=repairTime;
         repairTime+=dt;
         if (before<defibrillatorShock && repairTime>=defibrillatorShock && repairTarget!=slotHeld) {
-            const V contact=floor->staff[repairTarget].bones[Chest].pos;
             if (recoverEmployee(*floor,repairTarget,eye.pos,seatIndex)) {
-                audio.at(Sound::Shock,contact,.95f);
-                notify("Back at the desk.");
-            }
+                audio.at(Sound::Shock,floor->staff[repairTarget].bones[Chest].pos,.95f);
+            } else if (physics.fallen(repairTarget)) notify("Make room for the employee to stand.");
         }
         if (repairTime>=defibrillatorDuration) repairTarget=-1;
     }
@@ -305,18 +303,8 @@ void Game::step(Motion motion,float dt) {
                 else if (e.mass>0) disturbance(index);
             }
         }
-        if (c.speed>1.17f && c.previousSpeed<=1.17f) {
-            for (int i:{c.object,c.other}) {
-                if (i<0 || !physics.present(i)) continue;
-                const auto &item=floor->level.objects[i];
-                auto &prop=floor->objects[i];
-                if (item.use!=Use::Coffee || item.mass<=0 || prop.spilled) continue;
-                const auto mug=physics.object(i);
-                if (c.speed<3.2f && rotate(mug.rot,up).y>.7f) continue;
-                prop.spilled=true;
-                cup.tip(mug,c.normal,audio);
-            }
-        }
+        if (c.speed>=Coffee::spillSpeed && c.previousSpeed<Coffee::spillSpeed)
+            for (int i:{c.object,c.other}) cup.pour(*floor,i,audio,c.speed);
         if (c.speed>4.5f && c.previousSpeed<=4.5f && c.employee>=0 && c.object>=0 && !physics.fallen(c.employee)) {
             auto &object=floor->level.objects[c.object];
             if (object.mass*c.speed>16.f) {

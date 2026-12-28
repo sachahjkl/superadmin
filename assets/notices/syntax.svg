@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="768" height="1024" viewBox="0 0 768 1024">
+  <title>Arbre de syntaxe — De l’expression au code pour une pile</title>
+  <defs>
+    <g id="operator">
+      <circle r="50" cy="7" fill="#83b79e"/>
+      <circle r="50" fill="#152f36"/>
+      <circle r="43" fill="none" stroke="#527b74" stroke-width="1.5"/>
+    </g>
+    <g id="operand">
+      <path d="M-39 -31H39V47H-39Z" fill="#83b79e"/>
+      <path d="M-39 -39H39V39H-39Z" stroke="#152f36" stroke-width="4" fill="#fff5da"/>
+    </g>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.6" fill="#71ad95"/>
+    </pattern>
+    <g id="number">
+      <circle r="16" stroke="#152f36" stroke-width="2.5" fill="#ff9a57"/>
+    </g>
+  </defs>
+  <path fill="#bbe6cb" d="M0 0H768V1024H0Z"/>
+  <g font-family="DejaVu Sans" fill="#152f36">
+    <g font-family="DejaVu Sans Mono" font-size="17" font-weight="bold" letter-spacing="2">
+      <text x="46" y="52">FROMENT   /   INFORMATIQUE</text>
+      <text x="722" y="52" text-anchor="end">03   COMPILATION</text>
+    </g>
+    <path d="M46 69H722M46 950H722" stroke="#568674" stroke-width="2"/>
+    <text x="42" y="138" font-size="69" font-weight="bold" letter-spacing="-3">Arbre de syntaxe</text>
+    <path fill="url(#grid)" d="M46 171H722V774H46Z"/>
+    <g font-family="DejaVu Sans Mono" text-anchor="middle" font-weight="bold">
+      <path d="M72 174H696V242H72Z" fill="#fff5da"/>
+      <text x="384" y="219" font-size="35" xml:space="preserve">(a + b) * c − d / e</text>
+      <g stroke="#152f36" stroke-width="8" fill="none" stroke-linejoin="round">
+        <path d="M384 327C384 395 214 380 214 458M384 327C384 395 562 380 562 458"/>
+        <path d="M214 458C214 525 141 526 141 586M214 458C214 525 325 526 325 586"/>
+        <path d="M141 586C141 648 91 648 91 707M141 586C141 648 207 648 207 707"/>
+        <path d="M562 458C562 525 473 526 473 586M562 458C562 525 651 526 651 586"/>
+      </g>
+      <use xlink:href="#operator" x="384" y="327"/><use xlink:href="#operator" x="214" y="458"/>
+      <use xlink:href="#operator" x="562" y="458"/><use xlink:href="#operator" x="141" y="586"/>
+      <use xlink:href="#operand" x="91" y="707"/><use xlink:href="#operand" x="207" y="707"/>
+      <use xlink:href="#operand" x="325" y="586"/><use xlink:href="#operand" x="473" y="586"/>
+      <use xlink:href="#operand" x="651" y="586"/>
+      <g font-size="56" fill="#fff5da">
+        <text x="384" y="345">−</text><text x="214" y="476">×</text>
+        <text x="562" y="476">/</text><text x="141" y="604">+</text>
+      </g>
+      <g font-size="48">
+        <text x="91" y="723">a</text><text x="207" y="723">b</text><text x="325" y="602">c</text>
+        <text x="473" y="602">d</text><text x="651" y="602">e</text>
+      </g>
+      <use xlink:href="#number" x="126" y="678"/><use xlink:href="#number" x="242" y="678"/>
+      <use xlink:href="#number" x="183" y="558"/><use xlink:href="#number" x="360" y="557"/>
+      <use xlink:href="#number" x="256" y="430"/><use xlink:href="#number" x="508" y="557"/>
+      <use xlink:href="#number" x="686" y="557"/><use xlink:href="#number" x="604" y="430"/>
+      <use xlink:href="#number" x="426" y="299"/>
+      <g font-size="20">
+        <text x="126" y="685">1</text><text x="242" y="685">2</text><text x="183" y="565">3</text>
+        <text x="360" y="564">4</text><text x="256" y="437">5</text><text x="508" y="564">6</text>
+        <text x="686" y="564">7</text><text x="604" y="437">8</text><text x="426" y="306">9</text>
+      </g>
+      <path d="M72 799H696V872H72Z" fill="#152f36"/>
+      <text x="384" y="848" font-size="37" fill="#fff5da" xml:space="preserve">a b <tspan fill="#ff9a57">+</tspan> c <tspan fill="#ff9a57">*</tspan> d e <tspan fill="#ff9a57">/ −</tspan></text>
+    </g>
+    <path d="M312 706H357" stroke="#152f36" stroke-width="4"/>
+    <path d="M368 706l-17 -10v20z"/>
+    <text x="385" y="714" font-size="24" font-weight="bold">Parcours postfixe</text>
+    <text x="46" y="919" font-size="22">Chaque opérateur vient après ses deux opérandes.</text>
+    <text x="46" y="989" font-size="17">A. Aho, M. Lam, R. Sethi, J. Ullman · Compilateurs · 2ᵉ édition</text>
+  </g>
+</svg>

@@ -61,6 +61,9 @@ void check(const Parts &parts,ceramic::Cup cup) {
 int main() {
     Parts desk;
     deskMug(desk);
+    assert(desk.pieces.empty() && desk.surfaces.size()==2);
+    check(desk,ceramic::desk);
+    ceramic::coffeeSurface(desk,ceramic::desk,20,4);
     check(desk,ceramic::desk);
     const auto empty=equipment::emptyCup();
     assert(empty.pieces.empty() && empty.lofts.empty());

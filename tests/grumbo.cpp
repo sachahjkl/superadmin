@@ -6,7 +6,67 @@
 
 using namespace office;
 
+namespace {
+void rejoinErrand() {
+    Floor floor;
+    auto &physics=floor.physics;
+    floor.level.solids.push_back({{{0,-.1f,5}},{16,.2f,16}});
+    floor.level.solids.push_back({{{1.46f,1.1f,5.50f}},{2.8f,2.2f,.15f}});
+    physics.reset(floor.level);
+    auto &g=floor.grumbo;
+    g.start(floor,makeGrumbo().sizes);
+    auto &body=floor.staff[g.index];
+    const V stop=g.feet;
+    const Pose outside{stop+V{0,0,-3.6f}};
+    body.bones=animateGrumbo(outside,0,0,0,g.job,0,0,0);
+    physics.staff(g.index,body.bones,body.sizes);
+    physics.topple(g.index,Chest,{1,2,-9});
+    Audio audio(false);
+    Effects effects;
+    constexpr float dt=1.f/120;
+    float time=0;
+    auto simulate=[&](V player) {
+        time+=dt;
+        g.update(floor,player,time,dt,-1,effects,audio);
+        physics.step(dt);
+    };
+    const V watching=stop+up*1.6f;
+    for (int i=0;i<480 && !body.recovery;++i) {
+        const auto before=physics.pose(g.index);
+        simulate(watching);
+        if (body.recovery) {
+            for (int j=0;j<BoneCount;++j) assert(Vector3Distance(body.bones[j].pos,before[j].pos)<.00001f);
+        }
+    }
+    assert(body.recovery && !g.working && !physics.fallen(g.index));
+    for (int i=0;i<62;++i) simulate(watching);
+    assert(body.recovery && body.recovery->progress>.4f && !g.working);
+    const auto braced=body.bones;
+    physics.topple(g.index,RArm,{-6,1,1});
+    assert(Vector3Distance(physics.pose(g.index)[RArm].pos,braced[RArm].pos)<.00001f);
+    simulate(watching);
+    assert(physics.fallen(g.index) && !body.recovery);
+    for (int i=0;i<840;++i) simulate(watching);
+    assert(!physics.fallen(g.index) && !body.recovery && !g.working);
+    assert(g.stop==0 && g.job==Errand::Mop && g.feet.z<5.2f);
+
+    bool around=false;
+    for (int i=0;i<2400 && !g.working;++i) {
+        const V before=g.feet;
+        simulate({6,1.62f,4});
+        assert(Vector3Distance(before,g.feet)<.04f);
+        if (std::abs(g.feet.z-5.50f)<.1f) {
+            assert(std::abs(g.feet.x-1.46f)>1.65f);
+            around=true;
+        }
+    }
+    assert(around && g.working && !body.detour && g.stop==0 && g.completed==0);
+    assert(Vector3Distance(g.feet,stop)<.001f);
+}
+}
+
 int main() {
+    rejoinErrand();
     Snapshot state;
     state.training=true;
     state.serverKey="test";

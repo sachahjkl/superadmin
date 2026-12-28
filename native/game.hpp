@@ -8,6 +8,7 @@
 #include "chase.hpp"
 #include "coffee.hpp"
 #include "sandbox.hpp"
+#include "hit_marker.hpp"
 #include <deque>
 
 namespace office {
@@ -64,7 +65,8 @@ enum class Moment {
     Profile, Turn, Carry, Laugh, Bending, Reach, Touch, Chair, Chase, CommandPage,
     Stamp, Damage, Repair, Shock, HipFire, OutsideFire, Spall, LcdOff, LcdColour, LcdMotion, LcdSettings, LcdTouch,
     TeleportFirst, TeleportThird, Cabin, Ride, ExpressClosed, ExpressOpening, ExpressOpen,
-    Lean, PushOff, Present, Pump, Charging, Wave, Mixer, MixerTouch
+    Lean, PushOff, Present, Pump, Charging, Wave, Mixer, MixerTouch,
+    Peripherals, Typing, Pour, BodyHit, HeadHit, Brace, Plant, Stand
 };
 struct Shot {
     string name;
@@ -112,6 +114,7 @@ private:
     Player player;
     Chase chase;
     SandboxShot pressureWave;
+    HitMarker hitMarker;
     Coffee cup;
     std::unique_ptr<Signs> signs;
     std::unique_ptr<Renderer> renderer;

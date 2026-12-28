@@ -2,6 +2,7 @@
 #include "building.hpp"
 #include "audio.hpp"
 #include "effects.hpp"
+#include "life.hpp"
 
 namespace office {
 namespace {
@@ -31,52 +32,32 @@ float toward(float value,float target,float step) {
     return value+std::clamp(target-value,-step,step);
 }
 
-bool pass(const Physics &physics,int index,V from,V to,V eye) {
-    if (eye.y>0 && eye.y<2.8f) {
-        const V step=to-from;
-        const V d=V{eye.x,0,eye.z}-from;
-        const float u=std::clamp(Vector3DotProduct(d,step)/std::max(.0001f,Vector3LengthSqr(step)),0.f,1.f);
-        if (Vector3LengthSqr(d-step*u)<.69f*.69f && (u>0 || Vector3LengthSqr(step)<.0001f)) return false;
+void plan(Grumbo &g,Employee &body,const Physics &physics,V eye) {
+    g.probe=.095f;
+    if (!body.detour) {
+        const V step=g.goal-g.feet;
+        const V next=g.feet+Vector3Normalize(step)*std::min(Vector3Length(step),.54f);
+        if (clearOfPlayer(g.feet,next,eye) && physics.passage(g.index,g.feet,next,1.38f,.285f)) {
+            g.blocked=0;
+            return;
+        }
+        g.blocked+=g.probe;
+        if (g.blocked<.28f) return;
+        body.detour.emplace();
     }
-    return physics.passage(index,from,to,1.38f,.285f);
-}
 
-bool stepAside(Grumbo &g,const Physics &physics,V eye,V direction) {
-    const V side=Vector3CrossProduct(direction,up);
-    for (float lateral : {1.0f,-1.0f,1.55f,-1.55f}) {
-        const V corner=g.feet+side*lateral+direction*.10f;
-        const V ahead=corner+direction*1.14f;
-        if (pass(physics,g.index,g.feet,corner,eye) && pass(physics,g.index,corner,ahead,eye)) {
-            g.goal=corner;
-            g.detour=true;
-            return true;
-        }
+    const V end=route[g.stop].place();
+    const auto via=body.detour->next(physics,g.index,g.feet,end,eye,1.38f,.285f);
+    if (via) {
+        g.goal=*via;
+        g.blocked=0;
+        if (Vector3DistanceSqr(g.goal,end)<.0001f) body.detour.reset();
+    } else {
+        g.blocked=.28f;
+        g.goal=end;
+        g.probe=body.detour->searching() ? 0 : .45f;
+        if (g.probe>0) body.detour.reset();
     }
-    return false;
-}
-
-bool recover(Grumbo &g,Floor &floor,V eye) {
-    const auto clear=[&](V at) { return pass(floor.physics,g.index,at,at,eye); };
-    // A thrown caretaker can land in a locked room. Choose a safe point on the interrupted path.
-    if (!clear(g.feet)) {
-        const size_t last=(g.stop+std::size(route)-1)%std::size(route);
-        V safe=g.feet;
-        for (int i=1;i<=8;++i) {
-            safe=Vector3Lerp(g.feet,route[last].place(),i*.125f);
-            if (clear(safe)) break;
-        }
-        if (!clear(safe)) {
-            safe=route[g.stop].place();
-            if (!clear(safe)) return false;
-        }
-        g.feet=safe;
-        g.working=false;
-    }
-    floor.physics.recover(g.index);
-    g.goal=route[g.stop].place();
-    g.detour=false;
-    g.probe=g.blocked=0;
-    return true;
 }
 
 void startWork(Grumbo &g,Audio &audio,Effects &effects) {
@@ -102,7 +83,7 @@ void advance(Grumbo &g,Audio &audio) {
     if (g.job!=Coffee && next.job==Coffee) audio.at(Sound::Cups,g.feet+up,.53f);
     g.goal=next.place();
     g.job=next.job;
-    g.working=g.detour=false;
+    g.working=false;
     g.probe=g.blocked=0;
 }
 
@@ -170,6 +151,8 @@ void Grumbo::update(Floor &floor,V eye,float time,float dt,int held,Effects &eff
     auto &physics=floor.physics;
     for (auto *timer:{&hurry,&retort,&laugh,&body.flinch}) *timer=std::max(0.f,*timer-dt);
     if (physics.fallen(index)) {
+        body.recovery.reset();
+        body.detour.reset();
         if (!body.wasFallen) {
             body.wasFallen=true;
             const V at=body.bones[Chest].pos;
@@ -181,10 +164,24 @@ void Grumbo::update(Floor &floor,V eye,float time,float dt,int held,Effects &eff
         }
         body.bones=physics.pose(index);
         body.down=std::max(0.f,body.down-dt);
-        if (held==index || body.down>0 || !recover(*this,floor,eye)) return;
-        hurry=3.5f;
-        body.flinch=.48f;
-        walk=work=0;
+        if (held==index || body.down>0) return;
+        const auto anchor=startRecovery(floor,index,eye,-1);
+        if (!anchor) { body.down=.18f; return; }
+        feet=anchor->pos;
+        const V facing=rotate(anchor->rot,front);
+        yaw=std::atan2(-facing.x,-facing.z);
+        goal=route[stop].place();
+        working=false;
+        probe=blocked=walk=work=look=0;
+    }
+    if (body.recovery) {
+        const auto upright=animateGrumbo({feet,ry(yaw)},time,distance,0,job,0,0,0);
+        advanceRecovery(floor,index,upright,dt,audio);
+        if (!body.recovery) {
+            hurry=3.5f;
+            chuckle(*this,body.bones[Head].pos,audio);
+        }
+        return;
     }
     body.wasFallen=false;
     const V toEye=eye-feet;
@@ -206,29 +203,20 @@ void Grumbo::update(Floor &floor,V eye,float time,float dt,int held,Effects &eff
         remaining-=dt;
         if (remaining<=0) advance(*this,audio);
     } else {
-        const V delta=goal-feet;
-        const float length=Vector3Length(delta);
-        if (length<.015f) {
+        if (Vector3DistanceSqr(goal,feet)<.015f*.015f) {
             feet=goal;
-            if (detour) {
+            if (body.detour) {
                 goal=route[stop].place();
-                detour=false;
                 probe=0;
             } else if (route[stop].seconds>0) startWork(*this,audio,effects);
             else advance(*this,audio);
         } else {
-            const V axis=delta/length;
-            heading=std::atan2(-axis.x,-axis.z);
             probe-=dt;
-            if (probe<=0) {
-                probe=.095f;
-                const V next=feet+axis*std::min(length,.54f);
-                if (pass(physics,index,feet,next,eye)) blocked=0;
-                else {
-                    blocked+=probe;
-                    if (blocked>=.28f && stepAside(*this,physics,eye,axis)) probe=0;
-                }
-            }
+            if (probe<=0) plan(*this,body,physics,eye);
+            const V delta=goal-feet;
+            const float length=Vector3Length(delta);
+            const V axis=Vector3Normalize(delta);
+            heading=std::atan2(-axis.x,-axis.z);
             if (blocked==0 && std::abs(std::remainder(heading-yaw,2*PI))<1.12f) {
                 travel=std::min(length,dt*(hurry>0 ? 2.45f : job==Errand::Coffee ? 1.15f : 1.47f));
                 feet=feet+axis*travel;

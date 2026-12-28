@@ -1,4 +1,5 @@
-#include "scene.hpp"
+#include "physics.hpp"
+#include "keyboard.hpp"
 
 #include <cassert>
 #include <cstdio>
@@ -144,6 +145,30 @@ void verifyDisplays(const Level &level, const Station &station) {
     assert(desk == 1 && work == 1);
 }
 
+void verifyChairBack(const Entity &chair) {
+    assert(near(chair.mass,8.6f));
+    Level isolated;
+    const int index = isolated.add(chair);
+    Physics physics;
+    physics.reset(isolated);
+    for (Pose pose : {chair.bounds.pose,chair.bounds.pose.at({1,0,2},ry(.83f))}) {
+        physics.moveObject(index,pose);
+        auto probe = [&](float x,float y) {
+            return physics.pick({pose.point({x,y,.6f}),rotate(pose.rot,front)},.6f);
+        };
+        for (float x : {-.18f,0.f,.18f}) {
+            for (float y : {.14f,.18f,.31f,.44f,.49f}) {
+                const Hit hit = probe(x,y);
+                assert(hit.kind==HitKind::Object && hit.index==index);
+                const float z = pose.local(hit.point).z;
+                if (y==.14f) assert(z>.16f && z<.18f);
+                if (y==.44f) assert(z>.23f && z<.245f);
+            }
+        }
+        for (float x : {-.12f,0.f,.12f}) assert(probe(x,.02f).kind==HitKind::Miss);
+    }
+}
+
 void verifyDesktop(const Level &level, Pose seat) {
     constexpr float surface = .754f;
     int cables = 0, contacts = 0;
@@ -240,24 +265,59 @@ void verifyStation(const Level &level, Pose entry, const Person &person, V posit
     assert(!blocked(level,station.seat.point({.73f,.25f,-.69f})));
     assert(blocked(level,station.seat.point({.73f,.33f,-.69f})));
     assert(blocked(level,station.seat.point({0,.54f,-1.265f})));
-    bool keyboard = false;
-    int keycaps = 0;
+    Parts peripherals;
+    auto onMat = [&](V point) {
+        const V p = station.seat.local(point);
+        return p.y >= .754f-tolerance && p.y < .81f && std::abs(p.x-.095f)<.351f && std::abs(p.z+.485f)<.166f;
+    };
+    int buttons = 0, crowns = 0, stitches = 0;
+    bool wheel = false, mat = false;
     for (const Piece &piece : level.fixed.pieces) {
-        const V local = station.seat.local(piece.pose.pos);
-        if (near(local.z,-.47f) && near(piece.size.x,.298f)) {
-            assert(near(local.y,.758f));
-            keyboard = true;
+        if (!onMat(piece.pose.pos)) continue;
+        peripherals.pieces.push_back(piece);
+        const V p = station.seat.local(piece.pose.pos);
+        if (piece.shape==Shape::Cylinder && near(p.x,.274f) && near(p.z,-.516f))
+            wheel = p.y > matTop+.03f && piece.finish==Finish::Rubber;
+    }
+    for (const Loft &part : level.fixed.lofts) {
+        if (!onMat(part.pose.pos)) continue;
+        peripherals.lofts.push_back(part);
+        const V p = station.seat.local(part.pose.pos);
+        if (part.finish==Finish::Cloth && part.rings.front().radiusX>=.34f)
+            mat = near(p.y+part.rings.back().y,matTop);
+        if (part.finish==Finish::Plastic && near(std::abs(p.x-.274f),.015f)) ++buttons;
+    }
+    for (const Surface &surface : level.fixed.surfaces) {
+        if (surface.vertices.empty() || !onMat(surface.vertices.front().point)) continue;
+        peripherals.surfaces.push_back(surface);
+        for (const auto &vertex : surface.vertices) {
+            const V p = station.seat.local(vertex.point);
+            if (surface.finish==Finish::Cloth && near(p.y,matTop+.00018f)) ++stitches;
+            if (near(p.y,keyTop) && vertex.normal.y>.999f) {
+                assert(std::abs(p.x)<.143f && std::abs(p.z+.47f)<.048f);
+                ++crowns;
+            }
         }
     }
-    for (const Loft &cap : level.fixed.lofts) {
-        const V local = station.seat.local(cap.pose.pos);
-        if (cap.finish != Finish::Plastic || std::abs(local.x) >= .15f ||
-            std::abs(local.z+.47f) >= .056f) continue;
-        assert(near(local.y,.762f) && cap.rings.back().radiusX < cap.rings.front().radiusX);
-        assert(cap.rings.back().y <= .004f);
-        ++keycaps;
+    assert(mat && stitches>=4*200 && buttons==2 && wheel);
+    assert(crowns==4*62);
+    constexpr const char *letters[] = {"1234567890)=","AZERTYUIOP^$","QSDFGHJKLM%","<WXCVBN,;:!"};
+    constexpr float centres[] = {-.5f,0,-.25f,-.75f};
+    int rows = 0;
+    for (const Imprint &mark : level.fixed.marks) {
+        if (!onMat(mark.pose.pos) || mark.text.find("   ")==string::npos) continue;
+        const V p = station.seat.local(mark.pose.pos);
+        assert(near(p.y,keyTop+.00024f) && mark.mono);
+        assert(near(mark.size.x,mark.text.size()*.019f/4));
+        const int row = std::lround((p.z+.47f)/.019f)+2;
+        assert(row>=0 && row<4 && near(p.x,centres[row]*.019f));
+        string text;
+        for (char c : mark.text) if (c!=' ') text+=c;
+        assert(text==letters[row]);
+        rows |= 1<<row;
     }
-    assert(keyboard && keycaps >= 50);
+    assert(rows==15);
+    assert(tessellate(peripherals).opaque.triangles()<=3800);
     assert(objectFor(level,Use::Tray,person.id).mass == 0);
 
     verifyDisplays(level,station);
@@ -298,6 +358,26 @@ vector<int> notices(const Level &level, Pose entry) {
         designs.push_back(mark.design);
     }
     assert(designs.size() == 2 && designs[0] != designs[1]);
+    return designs;
+}
+
+vector<int> posters(const Level &level,Pose entry) {
+    vector<int> designs;
+    for (const Imprint &mark:level.fixed.marks) {
+        if (mark.face!=Imprint::Face::Poster) continue;
+        assert(mark.design>=0 && mark.design<posterCount);
+        assert(std::ranges::find(designs,mark.design)==designs.end());
+        assert(near(mark.size.x*4,mark.size.y*3));
+        const V p=entry.local(mark.pose.pos);
+        assert(p.y>1.7f && p.y<2 && std::abs(p.x)>5.6f);
+        expect(rotate(mark.pose.rot,front),rotate(entry.rot,{p.x<0 ? -1.f : 1.f,0,0}));
+        for (float x:{-.5f,0.f,.5f}) for (float y:{-.5f,0.f,.5f}) {
+            const V point=mark.pose.point({mark.size.x*x,mark.size.y*y,0});
+            for (const auto &piece:level.fixed.pieces)
+                assert(!contains({piece.pose,piece.size},point));
+        }
+        designs.push_back(mark.design);
+    }
     return designs;
 }
 
@@ -405,6 +485,7 @@ int main() {
     Level staffed;
     addOffice(staffed,snapshot,suite);
     assert(staffed.stations.size() == 5 && staffed.screens.size() == 10);
+    verifyChairBack(staffed.objects[staffed.stations.front().chair]);
     verifyStation(staffed,suite.entry,snapshot.people[1],{0,0,-8.25f},{0,0,-1});
     verifyStation(staffed,suite.entry,snapshot.people[5],{-3.15f,0,-1.85f},{-1,0,0});
     verifyStation(staffed,suite.entry,snapshot.people[6],{3.15f,0,-1.85f},{1,0,0});
@@ -421,9 +502,12 @@ int main() {
     assert(blocked(staffed,{0,1.80f,-21.71f}));
     verifyRotation(snapshot,suite);
     const auto pair = notices(staffed,suite.entry);
+    const auto diagrams = posters(staffed,suite.entry);
+    assert(diagrams.size()==posterCount);
     Level reassigned;
     addOffice(reassigned,{},Suite{"reserve",suite.address,{},1,1});
     assert(notices(reassigned,{}) == pair);
+    assert(posters(reassigned,{})==vector<int>(diagrams.begin(),diagrams.begin()+2));
 
     for (const string id : {"lead","reserve"}) {
         Level empty;
@@ -465,6 +549,7 @@ int main() {
     addOffice(privateOffice,solo,suite);
     assert(privateOffice.stations.size() == 1);
     assert(notices(privateOffice,suite.entry) == pair);
+    assert(posters(privateOffice,suite.entry)==posters(reassigned,{}));
     verifyDisplays(privateOffice,privateOffice.stations.front());
     verifyDesktop(privateOffice,privateOffice.stations.front().seat);
     verifyFront(privateOffice,suite,false);
@@ -477,6 +562,12 @@ int main() {
     addOffice(reserved,solo,suite);
     assert(reserved.stations.size() == 1);
     assert(blocked(reserved,suite.entry.point({0,1.80f,-31.71f})));
+
+    Snapshot full=solo;
+    for (int desk=1;desk<=16;++desk) full.people.push_back(employee(std::to_string(desk),desk));
+    Level team;
+    addOffice(team,full,suite);
+    assert(posters(team,suite.entry)==diagrams);
 
     solo.people[0].archived = true;
     solo.people.push_back(employee("hidden",1));

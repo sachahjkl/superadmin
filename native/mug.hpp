@@ -177,7 +177,6 @@ inline void deskMug(Parts &parts) {
     constexpr auto cup=ceramic::desk;
     ceramic::shell(parts,cup,20,4);
     ceramic::handle(parts,cup,10,14,3);
-    ceramic::coffeeSurface(parts,cup,20,4);
     for (float yaw:{0.f,PI}) parts.froment({cup.point(0,0,0),ry(yaw)},.03985f,cup.taper);
 }
 

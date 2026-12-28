@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "keyboard.hpp"
 #include "mug.hpp"
 
 namespace office {
@@ -271,6 +272,15 @@ void notice(Level &level, Pose frame, int design) {
                                  Imprint::Face::Notice,design});
 }
 
+void poster(Level &level, Pose frame, int design) {
+    // The cleat reaches the plaster behind the removable acoustic panels.
+    box(level,frame,{0,.442f,-.020f},{.70f,.064f,.052f},rail,Finish::Metal);
+    box(level,frame,{0,0,.017f},{.964f,1.26f,.034f},dark,Finish::Metal,.004f);
+    box(level,frame,{0,0,.035f},{.928f,1.224f,.006f},paper,Finish::Paper);
+    level.fixed.marks.push_back({frame.at({0,0,.040f}),{.888f,1.184f},"",WHITE,false,0,0,
+                                 Imprint::Face::Poster,design});
+}
+
 int chair(Level &level, Pose seat, const string &key, Color cloth) {
     Entity object = prop(key,seat.at({0,.535f,.022f}),{.676f,1.07f,.65f},Use::Seat,"Task chair",8.6f);
     Parts &parts = object.parts;
@@ -297,6 +307,19 @@ int chair(Level &level, Pose seat, const string &key, Color cloth) {
                   {.18f,.218f,.010f,0,.161f},{.31f,.216f,.009f,0,.201f},
                   {.472f,.228f,.009f,0,.240f},{.515f,.194f,.008f,0,.244f}},
                cloth,Finish::Cloth,12,.54f);
+    // Jolt uses pieces only. Inset the cores from the rounded edges and overlap at each bend.
+    const auto &back = parts.lofts.back().rings;
+    for (size_t i=1; i<back.size(); ++i) {
+        const Ring &a = back[i-1], &b = back[i];
+        const V span{0,b.y-a.y,b.z-a.z};
+        const float length = Vector3Length(span);
+        const float bottom = i==1 ? .002f : -.0005f;
+        const float top = length-(i+1==back.size() ? .002f : -.0005f);
+        const V centre = V{0,a.y,a.z}+span*((bottom+top)*.5f/length);
+        const float width = 1.87f*std::min(a.radiusX,b.radiusX);
+        const float depth = .8f*std::min(a.radiusZ,b.radiusZ);
+        parts.box(centre,{width,top-bottom,depth},cloth,Finish::Cloth,0,rx(std::atan2(span.z,span.y)));
+    }
     for (float side : {-1.f,1.f}) {
         V previous{side*.093f,-.108f,.041f};
         for (V end : {V{side*.136f,-.079f,.216f},V{side*.164f,.07f,.196f},
@@ -364,80 +387,179 @@ void monitor(Level &level, Pose face, const Person &person, const string &key, D
 
 void peripheralCable(Parts &parts, Pose seat, V start, Vector2 end, float bow) {
     // The sweep runs towards -Z. Ease into the desktop before turning under the stand.
-    constexpr float radius = .00165f;
+    constexpr float radius = .0019f;
     vector<Ring> rings;
     const float length = start.z-end.y;
-    for (int i=0; i<=20; ++i) {
-        const float t = i*.05f;
+    for (int i=0; i<=16; ++i) {
+        const float t = i/16.f;
         const float blend = t*t*(3-2*t);
         const float arc = 4*t*(1-t);
         const float lift = std::max(0.f,1.f-t*4);
         const float x = (end.x-start.x)*blend+bow*arc*arc;
-        const float height = (start.y-desktopY-radius)*lift*lift;
+        const float mat = std::clamp((start.z-length*t+.71f)/.06f,0.f,1.f);
+        const float height = (start.y-matTop-radius)*lift*lift+(matTop-desktopY)*mat;
         rings.push_back({length*t,radius,radius,x,height});
     }
     parts.loft(seat.at({start.x,desktopY+radius,start.z},rx(-PI*.5f)),
                std::move(rings),graphite,Finish::Rubber,6,1);
 }
 
-void peripherals(Level &level, Pose seat, uint32_t seed) {
-    const Pose keyboard = seat.at({0,.758f,-.47f});
-    box(level,keyboard,{},{.298f,.008f,.112f},graphite,Finish::Plastic,.003f);
-    const Color keys = seed&8 ? paint : rgb(0x38414b);
-    const Color modifier = seed&8 ? aluminum : dark;
-    const Color legend = seed&8 ? ink : white;
-    constexpr const char *rows[] = {"1234567890","AZERTYUIOP","QSDFGHJKLM","WXCVBN,;:!"};
-    constexpr const char *left[] = {"Esc","Tab","Maj","Shift"};
-    constexpr const char *right[] = {"Retour","Suppr","Entree","Shift"};
-    auto label = [&](float x,float z,float width,const string &value,Color color) {
-        level.fixed.mark(keyboard.at({x,.00725f,z},rx(-PI*.5f)),{width,.008f},value,color,true);
-    };
-    auto key = [&](float x,float z,float width,Color color) {
-        level.fixed.loft(keyboard.at({x,.004f,z}),
-                         {{0,width*.5f,.0084f},{.003f,width*.5f-.0006f,.0078f}},
-                         color,Finish::Plastic,8,.24f);
-    };
-    for (int row=0; row<4; ++row) {
-        const float z = -.038f+.019f*row;
-        const float shift = row*.003f;
-        key(-.129f+shift*.5f,z,.024f+shift,modifier);
-        for (int i=0; i<10; ++i) key(-.106f+.019f*i+shift,z,.0168f,keys);
-        key(.095f+shift*.5f,z,.038f-shift,modifier);
-        key(.129f,z,.022f,keys);
-        // Four monospace advances per key keep the legends centred at 19 mm pitch.
-        string legends;
-        for (int i=0; i<10; ++i) {
-            if (i) legends += "   ";
-            legends += rows[row][i];
-        }
-        label(-.0205f+shift,z,.17575f,legends,legend);
-        label(-.129f+shift*.5f,z,.019f,left[row],legend);
-        label(.095f+shift*.5f,z,.025f,right[row],row==2 ? white : legend);
+struct DeskColors {
+    Color cloth, thread, caps, legend, modifiers, accent, light;
+};
+
+// The exposed faces share a surface. Skip the hidden bottoms of switches and keycaps.
+void deskQuad(Surface &surface, Pose frame, Color color, V a, V b, V c, V d) {
+    const auto first = surface.vertices.size();
+    const V normal = rotate(frame.rot,Vector3Normalize(Vector3CrossProduct(b-a,c-a)));
+    for (V v : {a,b,c,d}) surface.vertices.push_back({frame.point(v),normal,color});
+    for (int i : {0,1,2,0,2,3}) surface.indices.push_back(first+i);
+}
+
+void deskMat(Level &level, Pose seat, const DeskColors &colors) {
+    const Pose mat = seat.at({.095f,desktopY,-.485f});
+    level.fixed.loft(mat,{{0,.350f,.165f},{.002f,.350f,.165f},{matTop-desktopY,.348f,.163f}},
+                     colors.cloth,Finish::Cloth,32,.12f);
+    level.fixed.lofts.back().open=Loft::Bottom;
+    Surface &seam = level.fixed.surfaces.emplace_back();
+    seam.finish = Finish::Cloth;
+    for (float side : {-1.f,1.f}) {
+        auto stitch = [&](float x,float z,float dx,float dz) {
+            const float y = matTop-desktopY+.00018f;
+            deskQuad(seam,mat,colors.thread,{x-dx,y,z-dz},{x-dx,y,z+dz},{x+dx,y,z+dz},{x+dx,y,z-dz});
+        };
+        for (int i=-39; i<=39; ++i) stitch(i*.008f,side*.159f,.0028f,.0006f);
+        for (int i=-17; i<=17; ++i) stitch(side*.341f,i*.008f,.0006f,.0028f);
     }
+    box(level,mat,{.293f,.0033f,.149f},{.037f,.0007f,.015f},colors.accent,Finish::Cloth);
+    level.fixed.mark(mat.at({.293f,.0039f,.149f},rx(-PI*.5f)),{.031f,.006f},"ATELIER",dark,true);
+}
+
+void mechanicalKeyboard(Level &level, Pose seat, const DeskColors &colors) {
+    const Pose board = seat.at({0,matTop,-.47f});
+    auto &parts = level.fixed;
+    box(level,board,{0,.005f,0},{.300f,.010f,.110f},colors.modifiers,Finish::Brushed,.003f);
+    box(level,board,{0,.010f,0},{.289f,.001f,.098f},rgb(0x151b20),Finish::Metal);
+    box(level,board,{0,.005f,.0551f},{.258f,.001f,.0005f},colors.accent,Finish::Enamel);
+    for (int i=0; i<3; ++i)
+        box(level,board,{.132f+i*.004f,.005f,.0551f},{.002f,.001f,.0005f},
+            i ? rail : colors.light,Finish::Light);
+
+    constexpr float pitch = .019f;
+    constexpr float top = keyTop-matTop;
+    Surface &keys = parts.surfaces.emplace_back();
+    keys.finish = Finish::Plastic;
+    for (int row=0; row<5; ++row) {
+        const float z = (row-2)*pitch;
+        // The skirts lean towards the home row. All crowns meet the same contact plane.
+        const float lean = (2-row)*.00055f;
+        float cursor = -7.5f*pitch;
+        auto key = [&](float units,Color color) {
+            const float x = cursor+units*pitch*.5f;
+            cursor += units*pitch;
+            const Pose frame = board.at({x,0,z});
+            auto section = [](float y,float w,float h,float offset) {
+                return std::array<V,4>{{{-w,y,offset-h},{-w,y,offset+h},{w,y,offset+h},{w,y,offset-h}}};
+            };
+            auto band = [&](const auto &lower,const auto &upper,Color tint) {
+                for (int i=0; i<4; ++i) {
+                    const int j = (i+1)%4;
+                    deskQuad(keys,frame,tint,lower[i],lower[j],upper[j],upper[i]);
+                }
+            };
+            const float w = units*pitch*.5f-.00075f;
+            band(section(.0105f,.0065f,.0065f,0),section(.013f,.0065f,.0065f,0),rail);
+            const auto skirt = section(.013f,w,.00875f,0);
+            const auto shoulder = section(top-.001f,w-.0015f,.0073f,lean);
+            const auto crown = section(top,w-.0024f,.0064f,lean);
+            band(skirt,shoulder,color);
+            band(shoulder,crown,color);
+            deskQuad(keys,frame,color,crown[0],crown[1],crown[2],crown[3]);
+            return x;
+        };
+        auto label = [&](float x,float width,const string &text,Color tint) {
+            parts.mark(board.at({x,top+.00024f,z+lean},rx(-PI*.5f)),{width,.008f},text,tint,true);
+        };
+        auto modifier = [&](float units,const char *name,bool accent=false) {
+            label(key(units,accent ? colors.accent : colors.modifiers),units*pitch-.007f,name,accent ? dark : white);
+        };
+        auto letters = [&](string_view text) {
+            const float start = cursor;
+            string line;
+            for (char c : text) {
+                key(1,colors.caps);
+                if (!line.empty()) line += "   ";
+                line += c;
+            }
+            // Four monospace advances per switch keep long rows centred at 19 mm pitch.
+            label((start+cursor)*.5f,line.size()*pitch*.25f,line,colors.legend);
+        };
+        switch (row) {
+            case 0: modifier(1,"Esc",true); letters("1234567890)="); modifier(2,"Retour"); break;
+            case 1: modifier(1.5f,"Tab"); letters("AZERTYUIOP^$"); modifier(1.5f,"Suppr"); break;
+            case 2: modifier(1.75f,"Verr"); letters("QSDFGHJKLM%"); modifier(2.25f,"Entrée",true); break;
+            case 3: modifier(1.25f,"Maj"); letters("<WXCVBN,;:!"); modifier(2.75f,"Maj"); break;
+            case 4:
+                modifier(1.25f,"Ctrl"); modifier(1.25f,"Sys"); modifier(1.25f,"Alt");
+                key(6.25f,colors.caps);
+                modifier(1.5f,"AltGr"); modifier(1,"Fn"); modifier(1.25f,"<"); modifier(1.25f,">");
+                break;
+        }
+    }
+}
+
+void gamingMouse(Level &level, Pose seat, const DeskColors &colors) {
+    const Pose mouse = seat.at({.274f,matTop,-.49f});
+    auto &parts = level.fixed;
+    parts.loft(mouse,{{0,.029f,.054f},{.004f,.032f,.058f},{.013f,.031f,.058f},
+                      {.019f,.030f,.051f},{.026f,.027f,.035f,.002f,.003f}},
+               dark,Finish::Rubber,20,.71f);
+    parts.lofts.back().open=Loft::Bottom;
+    // Lengthwise sections leave a continuous arch between the split buttons and the palm.
+    parts.loft(mouse.at({},rx(PI*.5f)),{
+        {-.009f,.0298f,.0102f,0,-.0269f},{0,.0304f,.0113f,0,-.028f},
+        {.012f,.0314f,.0127f,-.0006f,-.0283f},{.025f,.032f,.0137f,-.0012f,-.0268f},
+        {.041f,.0298f,.0129f,-.0014f,-.0221f},{.051f,.0232f,.011f,-.0009f,-.0172f},
+        {.057f,.0145f,.0076f,0,-.0133f},{.059f,.0072f,.0045f,0,-.0118f}},
+        colors.caps,Finish::Plastic,16,.69f);
+    box(level,mouse.at({0,.028f,-.026f},rx(-.21f)),{},{.014f,.012f,.037f},dark,Finish::Rubber);
+    for (float side : {-1.f,1.f}) {
+        const Pose button = mouse.at({side*.015f,0,0},rx(-PI*.5f));
+        parts.loft(button,{{.0097f,.0128f,.010f,side*.002f,.0268f},{.019f,.013f,.0092f,side*.0021f,.0253f},
+                           {.034f,.013f,.0083f,side*.0021f,.0216f},{.044f,.014f,.007f,side*.001f,.020f},
+                           {.054f,.0127f,.0052f,0,.018f},{.058f,.010f,.003f,0,.017f}},
+                   colors.caps,Finish::Plastic,12,.60f);
+    }
+    const Pose wheel = mouse.at({0,.033f,-.026f},rz(PI*.5f));
+    parts.cylinder(wheel.pos,.007f,.006f,graphite,Finish::Rubber,wheel.rot,16);
+    for (int i=-3; i<=3; ++i)
+        box(level,wheel.at({},ry(i*.38f)),{.007f,0,0},{.0009f,.0062f,.001f},rail,Finish::Rubber);
+    box(level,mouse.at({0,.036f,-.014f},rx(-.21f)),{},{.006f,.003f,.009f},colors.accent,Finish::Plastic);
+    for (float z : {-.020f,-.005f})
+        box(level,mouse.at({-.0306f,.015f-z*.12f,z},rx(.12f)),{},{.004f,.005f,.013f},
+            colors.modifiers,Finish::Plastic);
     for (float side : {-1.f,1.f})
-        for (int i=0; i<3; ++i) key(side*(.072f+i*.027f),.038f,.024f,modifier);
-    key(0,.038f,.115f,keys);
-    label(-.126f,.038f,.018f,"Ctrl",legend);
-    label(-.072f,.038f,.016f,"Alt",legend);
-    label(.072f,.038f,.019f,"AltGr",legend);
-    label(.099f,.038f,.012f,"<",legend);
-    label(.126f,.038f,.012f,">",legend);
-    level.fixed.loft(seat.at({.274f,desktopY,-.49f}),{{0,.105f,.1085f},{.002f,.105f,.1085f}},
-                     dark,Finish::Rubber,24,.17f);
-    const Pose mouse = seat.at({.274f,.756f,-.49f});
-    level.fixed.loft(mouse,{{0,.028f,.05f},{.004f,.030f,.052f}},
-                     graphite,Finish::Rubber,16,.82f);
-    level.fixed.loft(mouse,{{.004f,.030f,.052f},{.011f,.031f,.055f},
-                     {.018f,.031f,.054f},{.024f,.029f,.049f,0,.003f},
-                     {.031f,.024f,.038f,0,.009f},{.036f,.016f,.022f,0,.016f},
-                     {.038f,.007f,.01f,0,.015f}},keys,Finish::Plastic,16,.84f);
-    box(level,mouse.at({0,.0277f,-.0375f},rx(-.39f)),{},{.0012f,.0016f,.019f},graphite,Finish::Rubber);
-    box(level,mouse.at({0,.032f,-.020f},rx(-.22f)),{},{.009f,.002f,.019f},dark,Finish::Rubber);
-    level.fixed.cylinder(mouse.point({0,.032f,-.020f}),.0067f,.0055f,rail,
-                         Finish::Rubber,compose(mouse.rot,rz(PI*.5f)),16);
-    peripheralCable(level.fixed,seat,{-.117f,.758f,-.525f},{-.071f,-.985f},-.034f);
-    peripheralCable(level.fixed,seat,{.274f,.766f,-.542f},{.482f,-.994f},-.009f);
-    box(level,seat,{-.117f,.758f,-.53f},{.008f,.005f,.011f},graphite,Finish::Rubber,.001f);
+        box(level,mouse.at({-.001f+side*.003f,.0411f,.014f},ry(side*.54f)),
+            {},{.0014f,.0009f,.010f},colors.light,Finish::Light);
+}
+
+void peripherals(Level &level, Pose seat, uint32_t seed) {
+    constexpr DeskColors schemes[] = {
+        {rgb(0x293d3b),rgb(0x879e90),rgb(0xf1ead7),ink,rgb(0x405655),rgb(0xf39752),rgb(0xffbb73)},
+        {rgb(0x293340),rgb(0x778893),rgb(0x455362),white,rgb(0x222936),rgb(0xa6d7bd),rgb(0xacf4d2)},
+        {rgb(0x493935),rgb(0xa28b79),rgb(0xeee1cb),ink,rgb(0x584744),rgb(0x9ac4ac),rgb(0xbde9ca)},
+        {rgb(0x303636),rgb(0x85877d),rgb(0x383d3f),white,rgb(0x202426),rgb(0xff9852),rgb(0xffb565)}
+    };
+    const DeskColors &colors = schemes[(seed>>3)%4];
+    deskMat(level,seat,colors);
+    mechanicalKeyboard(level,seat,colors);
+    gamingMouse(level,seat,colors);
+    peripheralCable(level.fixed,seat,{-.117f,matTop+.005f,-.525f},{-.071f,-.985f},-.034f);
+    peripheralCable(level.fixed,seat,{.274f,matTop+.011f,-.545f},{.482f,-.994f},-.009f);
+    for (V plug : {V{-.117f,matTop+.005f,-.531f},V{.274f,matTop+.011f,-.553f}}) {
+        box(level,seat,plug,{.008f,.005f,.013f},colors.modifiers,Finish::Rubber);
+        box(level,seat,plug+V{0,0,-.005f},{.0082f,.0052f,.002f},colors.accent,Finish::Plastic);
+    }
 }
 
 void lamp(Level &level, Pose seat, const string &key) {
@@ -733,6 +855,13 @@ void lounge(Level &level, Pose frame, const string &key, Color accent) {
 
 } // namespace
 
+Pose posterPose(Pose entry,int index) {
+    const float wall=index%2 ? 1.f : -1.f;
+    // Each noticeboard occupies the right side of the employee's wall bay.
+    const float z=(wall<0 ? -1.45f : -4.4f)-bankDepth*(index/2);
+    return entry.at({wall*5.767f,1.85f,z},ry(-wall*PI*.5f));
+}
+
 void addOffice(Level &level, const Snapshot &snapshot, const Suite &suite) {
     const Person *lead = nullptr;
     vector<const Person *> staff;
@@ -767,9 +896,11 @@ void addOffice(Level &level, const Snapshot &snapshot, const Suite &suite) {
     roster(level,suite.entry.at({side*3.23f,1.76f,-depth+.25f},rz(.012f)),seed>>5);
     clockFace(level,suite.entry.at({0,2.951f,-depth+.22f}));
     printer(level,suite.entry.at({side*3.23f,0,-depth+.539f}),seed);
-    const int first = stableHash(suite.address)%4;
+    const int first = stableHash(suite.address)%posterCount;
     notice(level,suite.entry.at({-5.767f,1.84f,-10.16f},ry(PI*.5f)),first);
     notice(level,suite.entry.at({5.767f,1.84f,-10.16f},ry(-PI*.5f)),(first+1)%4);
+    for (int i=0;i<(banks>1 ? posterCount : 2);++i)
+        poster(level,posterPose(suite.entry,i),(first+i)%posterCount);
     if (lead && lead->desk == 0) station(level, suite.entry.at({0,0,-8.25f}), *lead, key, accent);
     for (const auto *person : staff) {
         const int index = person->desk-1;

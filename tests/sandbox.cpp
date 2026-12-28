@@ -1,4 +1,5 @@
 #include "sandbox.hpp"
+#include "hit_marker.hpp"
 #include "renderer.hpp"
 #include <cassert>
 
@@ -27,6 +28,24 @@ void checkMuzzle(Tool tool,V tip) {
 }
 
 int main() {
+    HitMarker marker;
+    for (auto kind:{HitKind::Miss,HitKind::Wall,HitKind::Object}) {
+        marker.record({kind,0,Head},0);
+        assert(marker.opacity(0)==0 && !marker.head);
+    }
+    marker.record({HitKind::Person,0,Head},1);
+    marker.record({HitKind::Person,1,Chest},1);
+    assert(marker.head && marker.opacity(1)==1 && marker.opacity(1.06)==1);
+    marker.record({HitKind::Object,0},1.1);
+    assert(marker.head && std::abs(marker.opacity(1.15)-.5f)<.0001f);
+    assert(marker.opacity(1.24)==0);
+    marker.record({HitKind::Person,0,Chest},2);
+    assert(!marker.head && marker.opacity(2)==1 && marker.opacity(2.24)==0);
+    marker.record({HitKind::Person,1,Head},2);
+    assert(marker.head);
+    marker={};
+    assert(marker.opacity(2)==0);
+
     checkMuzzle(Tool::Shotgun,equipment::shotgunTip);
     checkMuzzle(Tool::Cannon,equipment::cannonTip);
     int calls=0,hits=0;
@@ -55,12 +74,15 @@ int main() {
         return Hit{HitKind::Person,2,Chest,ray.position};
     };
     auto apply=[&](const Hit &contact,V) {
+        marker.record(contact,3);
         if (contact.kind==HitKind::Person) ++people;
         if (contact.kind==HitKind::Object) ++props;
     };
     wave.advance(.1f,pick,apply);
+    assert(marker.opacity(3)==0);
     assert(people==0 && props==0 && calls==SandboxShot::lanes);
     wave.advance(.1f,pick,apply);
+    assert(marker.opacity(3)==1 && !marker.head);
     assert(people==1 && props==1 && calls==3*SandboxShot::lanes);
     wave.advance(2,pick,apply);
     assert(!wave.active && people==1 && props==1 && calls==3*SandboxShot::lanes);

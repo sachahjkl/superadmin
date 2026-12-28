@@ -381,6 +381,7 @@ void Game::shoot() {
     }
     effects.emit(Effect::Casing,weaponPoint(port),rotate(eye.rot,{.79f,.6f,.13f}));
     audio.sound(Sound::Gun);
+    hitMarker.record(contact,clock);
     if (contact.kind==HitKind::Miss) return;
     if (contact.kind==HitKind::Person) {
         const Person *p=path.selected(hit) ? target() : nullptr;
@@ -459,6 +460,7 @@ void Game::strike() {
             if (slap) impulse=forward*91.f-right*73.f+up*47.f;
             const bool grumbo=targetingGrumbo();
             floor->physics.topple(hit.index,hit.bone,impulse*(grumbo ? .79f : 1.f));
+            if (!stamp) hitMarker.record(hit,clock);
             staff.down=grumbo ? 2.7f : 4.4f;
             builder.incident(*floor);
             changed=true;

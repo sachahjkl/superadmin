@@ -6,8 +6,9 @@ Close the underside inside a narrow foot. Keep the print on the straight taper s
 The right thumb fixes the upper grip. Sweep an oval section around the opening and flare both ends against the curved wall.
 Sink only the last edge into the glaze. Match the wall normal there so light crosses the joint without a dark line.
 
-Desk mugs share the profile and grip construction. Reduce the number of samples and foam bubbles because each desk holds a copy.
-Keep the desk footprint inside the pickup bounds.
+Desk mugs share the profile and grip construction. Reduce the shell and handle samples because
+each desk holds a copy. Keep the desk footprint inside the pickup bounds. Draw the coffee separately.
+One surface mesh fits both cup sizes. Carry the taper to the new wall radius.
 
 ## Coffee break
 
@@ -36,6 +37,22 @@ capture can set its lens after the hand moves. Once airborne, drops follow gravi
 Changing the lens must neither shake the liquid nor steer a drop. Desk and avatar mugs already
 use the scene projection.
 
-Spread a few beads along the crest. Vary their lift and stretch them along their paths.
-A small reflection separates each bead from its darker edge. The leading bead carries the splash
-sound and leaves a larger stain.
+A wave must keep moving after the hand stops. A quick turn with a full cup can send a sheet
+of coffee over the rim. Let it break into drops. Carry the motion of the cup into their launch
+velocity. Remove the spilled volume and leave less to spill on the next turn. Keep a steady hand,
+a gentle walk and an ordinary sip clean.
+
+Give each spill a visible wet centre and a scatter of smaller drops. Scale the footprint with
+the liquid that lands. A tipped desk mug leaves a wider pool than a stray drop. Let the edges
+dry unevenly. Keep the first impact audible without playing a sound for every drop. The pool
+must remain visible from a standing player's eye height as the player walks past.
+
+An upright desk mug can lose coffee on a hard impact. A winch can also pour from it without
+any impact. Keep the free surface level. The low point of the rim limits how much coffee
+stays in the mug. Start the spray there. Ignore the source mug's box when tracing the drops:
+it fills the entire opening and the space inside the handle. After a spill, keep the lower
+level when the mug returns upright. A second impact cannot spill an empty mug.
+
+A mug can turn sideways and right itself between two furniture saves. Follow the moving
+mugs on each physics tick, including after the player releases one. Use the velocity at
+the low point of the rim so that spin carries the spray. Sleeping mugs need no updates.

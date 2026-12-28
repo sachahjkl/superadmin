@@ -1,4 +1,5 @@
 #include "staff_props.hpp"
+#include "keyboard.hpp"
 #include "staff_anatomy.hpp"
 
 namespace office {
@@ -1077,8 +1078,9 @@ Action work(Duty duty, float t, float phase) {
             const float beat = std::sin(t*16.f+phase);
             const float row = .017f*std::sin(t*3.6f+phase);
             const float lift = .029f*(1-read);
-            return {{-.067f+.022f*std::sin(t*3.1f+phase),.755f+lift*std::max(0.f,beat),-.469f+row},
-                    {.065f+.022f*std::sin(t*2.7f+phase),.755f+lift*std::max(0.f,-beat),-.47f-row},
+            const float contact = keyTop-.010f;
+            return {{-.067f+.022f*std::sin(t*3.1f+phase),contact+lift*std::max(0.f,beat),-.469f+row},
+                    {.065f+.022f*std::sin(t*2.7f+phase),contact+lift*std::max(0.f,-beat),-.47f-row},
                     .114f-.108f*read,-.175f+.225f*read+.06f*std::sin(t*1.7f+phase),
                     .082f*std::sin(t*1.1f+phase)-.32f*read};
         }
@@ -1195,9 +1197,8 @@ float chairTravel(float stand) {
     return .35f*ease(.15f,.72f,stand);
 }
 
-Skeleton animate(const Person &p, Pose seat, double time, float stand, float look, float flinch,
-                 float walk, float motion) {
-    const Build b(p);
+static Skeleton poseFor(const Build &b, Duty duty, Pose seat, double time, float stand, float look,
+                        float flinch, float walk, float motion) {
     const float t = float(time);
     const float phase = range(b.seed,29,0,2*PI);
     const float rise = std::clamp(stand,0.0f,1.0f);
@@ -1208,9 +1209,9 @@ Skeleton animate(const Person &p, Pose seat, double time, float stand, float loo
     const float upright = ease(.48f,1,rise);
     const float transition = transfer*(1-upright);
     const float release = ease(0,.35f,rise);
-    const bool question = p.duty == Duty::Question;
-    const bool request = p.duty == Duty::Permission;
-    const bool reading = p.duty == Duty::Standby;
+    const bool question = duty == Duty::Question;
+    const bool request = duty == Duty::Permission;
+    const bool reading = duty == Duty::Standby;
     const bool carry = request || reading;
     const float stride = .174f*motion*rise*rise;
     const float gait = walk*PI/.41f;
@@ -1219,12 +1220,12 @@ Skeleton animate(const Person &p, Pose seat, double time, float stand, float loo
     const float thigh = b.thigh().y;
     const float shin = b.shin().y;
     const float riseHeight = thigh+shin+floorToAnkle-.020f;
-    const Action action = work(p.duty,t,phase);
+    const Action action = work(duty,t,phase);
     Skeleton pose;
 
     pose[Hips] = {{-.014f*step, Lerp(.490f+pelvisHalfHeight+.005f,riseHeight,push)
                                   + .006f*step*step,
-                   -.106f*transfer-.062f*push+.027f*recoil},ry(.043f*step)};
+                   -.106f*transfer-(standingReach-.106f)*push+.027f*recoil},ry(.043f*step)};
     const float lean = Lerp(action.spine,.018f,transfer)+.385f*transition-.18f*recoil;
     const float turn = yaw*.17f+action.headYaw*.24f+.069f*step*rise;
     const Q chestRotation = compose(ry(turn),compose(rx(-lean+.010f*breath),rz(-.024f*step*rise+.080f*recoil)));
@@ -1271,8 +1272,8 @@ Skeleton animate(const Person &p, Pose seat, double time, float stand, float loo
             const V spread = rotate(chestRotation,{hold,0,0});
             wrist = centre+spread*side;
         }
-        const float reach = (p.duty == Duty::Working || p.duty == Duty::Retrying) ? 1-release : 0;
-        const float typing = p.duty == Duty::Working ? reach : 0;
+        const float reach = (duty == Duty::Working || duty == Duty::Retrying) ? 1-release : 0;
+        const float typing = duty == Duty::Working ? reach : 0;
         const float support = carry || (question && right) ? 0 : release*(1-push);
         wrist += (carry ? V{0,.052f,.055f} : V{side*.095f,.127f,.060f}*(1-support))*recoil;
         const V elbowPole{side*(right && question ? .86f : Lerp(.41f,.68f,reach)),
@@ -1288,6 +1289,15 @@ Skeleton animate(const Person &p, Pose seat, double time, float stand, float loo
     }
     for (auto &bone : pose) bone = seat*bone;
     return pose;
+}
+
+Skeleton standingPose(const Person &p,Pose anchor,double time) {
+    return poseFor(Build(p),Duty::Working,anchor,time,1,0,0,0,0);
+}
+
+Skeleton animate(const Person &p, Pose seat, double time, float stand, float look, float flinch,
+                 float walk, float motion) {
+    return poseFor(Build(p),p.duty,seat,time,stand,look,flinch,walk,motion);
 }
 
 } // namespace office

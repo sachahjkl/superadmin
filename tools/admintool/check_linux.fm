@@ -142,6 +142,6 @@ run_check :: proc(args: []string) -> cli.Exit {
 	out := fmt.temp("{}/capture", build.dir)
 	if !capture_training(game, out, build.dir) do return .Failed
 	images := sources(out, ".png", false) or { return .Failed }
-	if len(images) < 111 do return toolbox.done("The training tour did not capture all rooms, menus and tools")
+	if len(images) < 124 do return toolbox.done("The training tour did not capture all rooms, menus and tools")
 	return toolbox.ended(publish_game(game))
 }

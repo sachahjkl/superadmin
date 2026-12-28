@@ -18,6 +18,26 @@ constexpr auto red=rgb(0xff9b86);
 
 float scale() { return std::clamp(std::min(GetScreenWidth()/1440.f,GetScreenHeight()/900.f),.78f,2.1f); }
 
+void drawHitMarker(const HitMarker &marker,double now,float x,float y,float unit) {
+    const float opacity=marker.opacity(now);
+    if (opacity<=0) return;
+    const float t=std::min(1.f,float((now-marker.started)/.085));
+    const float punch=(1-t)*(1-t);
+    const float inner=22-7*punch;
+    const float outer=inner+10+4*punch;
+    const float width=2.6f+punch;
+    const auto alpha=static_cast<unsigned char>(255*opacity);
+    for (int dx:{-1,1}) for (int dy:{-1,1}) {
+        auto point=[&](float radius) {
+            const float offset=radius*unit*.707107f;
+            return Vector2{x+dx*offset,y+dy*offset};
+        };
+        DrawLineEx(point(inner-1.4f),point(outer+1.4f),(width+2.8f)*unit,rgb(0x101318,alpha));
+        DrawLineEx(point(inner),point(outer),width*unit,rgb(0xffffff,alpha));
+        if (marker.head) DrawLineEx(point(inner),point(inner+5),width*unit,rgb(0xff852e,alpha));
+    }
+}
+
 void box(float x,float y,float w,float h,Color c) {
     DrawRectangleRec({std::round(x),std::round(y),std::round(w),std::round(h)},c);
 }
@@ -362,6 +382,8 @@ void Game::hud() {
     }
     const Type &type=renderer->type();
     float w=GetScreenWidth(),h=GetScreenHeight(),s=scale(),x=w*.5f,y=h*.5f;
+    if (!arriving && !car.busy() && !frame.teleport.active() && menu.page()==Page::Closed)
+        drawHitMarker(hitMarker,clock,x,y,mobile ? std::max(s,std::min(w/960.f,h/540.f)) : s);
     if (tool==Tool::Cannon && frame.travel>0) {
         const float charge=frame.travel/.113f;
         DrawRing({x,y},14*s,17*s,-90,-90+360*charge,40,rgb(0x58faff));

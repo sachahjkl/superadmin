@@ -56,6 +56,13 @@ void restoreChair(Floor &floor, int index, V eye, int seatIndex) {
     auto &state = floor.objects[chair];
     const Pose home = state.home;
     const V start = floor.physics.object(chair).pos;
+    if (employee.recovery && employee.bones[Hips].pos.y<home.pos.y) {
+        // Wait until a body on the floor has cleared the wheels and seat.
+        for (auto part : {Hips,Chest,Head}) {
+            const V delta=employee.bones[part].pos-home.pos;
+            if (delta.y<.60f && Vector3LengthSqr(horizontal(delta))<.55f*.55f) return;
+        }
+    }
     // Include both ends of the path, even when only the tilt needs correction.
     const V path = horizontal(home.pos-start);
     const V player = horizontal(eye-start);
@@ -71,24 +78,15 @@ void restoreChair(Floor &floor, int index, V eye, int seatIndex) {
     employee.chairHome = true;
 }
 
-bool playerClear(V start, V axis, float distance, V player) {
-    if (player.y < -.15f || player.y > 2.65f) return true;
-    const V atPlayer = horizontal(player)-start;
-    const float along = std::clamp(Vector3DotProduct(axis,atPlayer),0.0f,distance);
-    const float closest = Vector3LengthSqr(atPlayer-axis*along);
-    return closest >= .68f*.68f || along <= 0;
-}
-
 bool clearPath(const Floor &floor, const Station &station, const Employee &employee,
                int index, V goal, V player) {
-    const V delta = goal-employee.offset;
-    const float distance = Vector3Length(delta);
-    if (distance < .012f) return true;
-    const V axis = delta/distance;
-    if (!playerClear(employee.offset,axis,distance,player)) return false;
+    if (Vector3DistanceSqr(goal,employee.offset) < .012f*.012f) return true;
+    if (!clearOfPlayer(employee.offset,goal,player)) return false;
 
+    const bool approachSeat = employee.chairHome && (employee.route!=WalkPhase::Back ||
+                              (employee.offset.z<.27f && std::abs(employee.offset.x)<.68f));
     return floor.physics.passage(index,station.seat.point(employee.offset),station.seat.point(goal),
-                                 1.81f,.25f,employee.chairHome ? station.chair : -1);
+                                 1.81f,.25f,approachSeat ? station.chair : -1);
 }
 
 bool canStroll(Duty duty) {
@@ -145,7 +143,24 @@ void stroll(const Floor &floor, const Station &station, Employee &e, int index, 
     if (e.route == Phase::Pause && e.pause <= 0) e.route = Phase::Back;
     if (e.route == Phase::Back) {
         if (Vector3DistanceSqr(e.offset,corner) < .0001f) e.route = Phase::Sit;
-        else headFor(corner);
+        else if (!headFor(corner)) {
+            if (!headFor({-e.side,0,.12f})) {
+                if (!e.detour) e.detour.emplace();
+                const auto next=e.detour->next(floor.physics,index,station.seat.point(e.offset),
+                    station.seat.point(corner),station.seat.point(player),1.81f,.25f);
+                if (next) {
+                    e.goal=horizontal(station.seat.local(*next));
+                    return;
+                }
+                if (e.detour->searching()) {
+                    e.probe=0;
+                    return;
+                }
+                e.probe=.45f;
+            }
+            e.side=-e.side;
+        }
+        e.detour.reset();
     }
     if (e.route == Phase::Sit) {
         if (Vector3LengthSqr(e.offset) == 0) e.route = Phase::Desk;
@@ -200,6 +215,11 @@ bool delegating(const Person &person) {
     return person.running && (person.activity == "task" || person.activity.starts_with("task: "));
 }
 
+void beginGesture(Employee &employee) {
+    employee.gesture=0;
+    for (int i=Chest;i<=RForearm;++i) employee.previousGesture[i-Chest]=employee.bones[i].rot;
+}
+
 bool observe(const Person *person, const Snapshot &state, const Station &station, Employee &employee,
              int index, const Physics &physics, V eye, float distance, Effects &effects, Audio &audio) {
     if (!person || !state.online || person->archived) {
@@ -214,10 +234,7 @@ bool observe(const Person *person, const Snapshot &state, const Station &station
     if (changed) {
         employee.timer = 0;
         employee.probe = 0;
-        if (employee.initialized && !employee.wasFallen) {
-            employee.gesture = 0;
-            for (int i=Chest; i<=RForearm; ++i) employee.previousGesture[i-Chest] = employee.bones[i].rot;
-        }
+        if (employee.initialized && !employee.wasFallen && !employee.recovery) beginGesture(employee);
     }
     if (changed || employee.epoch != state.epoch) employee.signal = 0;
     if (distance < 12 && employee.connected && employee.epoch == state.epoch) {
@@ -302,7 +319,7 @@ void moveEmployee(Employee &employee, const Station &station, V player, Duty dut
     if (employee.stand == 1 && remaining > .0001f && (!touring || std::abs(angle)<.55f)) {
         const V axis = delta/remaining;
         const float travelled = std::min(remaining,dt*(touring ? 1.04f : .88f));
-        if (playerClear(employee.offset,axis,travelled,player)) {
+        if (clearOfPlayer(employee.offset,employee.offset+axis*travelled,player)) {
             employee.offset = travelled == remaining ? employee.goal : employee.offset+axis*travelled;
             moving = true;
             const float next = employee.walk+travelled;
@@ -402,6 +419,8 @@ void updateGroup(Floor &floor,DeskGroup &group,const Snapshot &state,Pose eye,do
         }
         if (floor.physics.fallen(index)) {
             group.sleep = 0;
+            employee.recovery.reset();
+            employee.detour.reset();
             if (!employee.wasFallen && employee.down <= 0) employee.down = fallSeconds;
             employee.wasFallen = true;
             employee.initialized = true;
@@ -410,9 +429,32 @@ void updateGroup(Floor &floor,DeskGroup &group,const Snapshot &state,Pose eye,do
             employee.bones = floor.physics.pose(index);
             const bool interrupted = employee.last == Duty::Interrupted && !employee.wasRunning;
             if (employee.down > 0 || heldPerson == index || interrupted) continue;
-            recoverEmployee(floor,index,eye.pos,seatIndex);
+            if (!recoverEmployee(floor,index,eye.pos,seatIndex)) {
+                employee.down=.18f;
+                continue;
+            }
         } else if (employee.repairChair && employee.probe <= dt) {
             restoreChair(floor,index,eye.pos,seatIndex);
+        }
+
+        if (employee.recovery) {
+            group.sleep=0;
+            employee.probe-=dt;
+            if (employee.probe<=0) employee.probe=.10f;
+            if (employee.route==WalkPhase::Desk) {
+                const float before=employee.stand;
+                employee.stand=smooth((employee.recovery->progress-.16f)/.66f);
+                rollChair(floor,index,player,seatIndex,before,true);
+            }
+            const auto anchor=station.seat.at(employee.offset,ry(employee.turn));
+            const auto upright=standingPose(*person,anchor,time);
+            advanceRecovery(floor,index,upright,dt,audio);
+            if (!employee.recovery) {
+                employee.stand=1;
+                employee.probe=0;
+                beginGesture(employee);
+            }
+            continue;
         }
 
         const uint32_t seed = stableHash(station.id);
@@ -434,7 +476,7 @@ void updateGroup(Floor &floor,DeskGroup &group,const Snapshot &state,Pose eye,do
         }
         const bool settled = employee.stand == (employee.chairHome ? 0.0f : 1.0f) &&
                              Vector3LengthSqr(employee.offset) == 0 && employee.flinch == 0;
-        const bool rest = distantIdle && settled && !employee.damage.sparking();
+        const bool rest = distantIdle && settled && employee.gesture==1 && !employee.damage.sparking();
         if (rest && employee.resting) {
             group.sleep = std::min(group.sleep,employee.probe);
             continue;
@@ -472,16 +514,19 @@ bool recoverEmployee(Floor &floor,int index,V eye,int seatIndex) {
     if (index < 0 || size_t(index) >= floor.level.stations.size() || size_t(index) >= floor.staff.size() ||
         !floor.physics.fallen(index)) return false;
     auto &employee = floor.staff[index];
-    floor.physics.recover(index);
-    employee.bones = floor.physics.pose(index);
-    employee.damage.clear();
-    employee.wasFallen = employee.resting = false;
-    employee.down = employee.flinch = employee.probe = 0;
-    employee.greeting = employee.stride = 0;
+    const auto anchor=startRecovery(floor,index,eye,seatIndex);
+    if (!anchor) return false;
+    const Pose seat=floor.level.stations[index].seat;
+    employee.goal=employee.offset=horizontal(seat.local(anchor->pos));
+    employee.turn=yawTo(rotate(compose(QuaternionInvert(seat.rot),anchor->rot),front));
+    employee.look=employee.lookUp=0;
+    employee.greeting=employee.stride=employee.walk=employee.pause=0;
+    employee.gesture=1;
     employee.breakIn = 15;
-    if (employee.route == WalkPhase::Leave) employee.route = WalkPhase::Sit;
-    if (employee.route == WalkPhase::Aisle || employee.route == WalkPhase::Pause)
-        employee.route = WalkPhase::Back;
+    const bool desk=Vector3LengthSqr(employee.offset)<.0003f;
+    employee.stand=desk ? 0.f : 1.f;
+    employee.route=desk ? WalkPhase::Desk : WalkPhase::Back;
+    employee.side=std::copysign(.79f,employee.offset.x);
     restoreChair(floor,index,eye,seatIndex);
     return true;
 }

@@ -293,6 +293,7 @@ void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
     inspected.clear();
     effects.reset();
     pressureWave={};
+    hitMarker={};
     if (sandboxWeapon(tool)) attack=0;
     aim={};
     blockClick=true;
@@ -357,6 +358,7 @@ void Game::jump(Pose pose,bool flying,Arrival mode) {
     cancelLift();
     closePassage();
     pressureWave={};
+    hitMarker={};
     if (sandboxWeapon(tool)) attack=muzzle=0;
     arrange(false);
     repairTarget=-1;

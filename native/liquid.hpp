@@ -14,9 +14,11 @@ uniform vec3 eye;
 uniform float clockTime;
 uniform vec3 surface;
 uniform float wave;
+uniform float inset;
 out vec2 disk;
 out vec2 gradient;
 out vec3 toEye;
+out float height;
 
 void main() {
     vec2 q=vertexTexCoord;
@@ -32,12 +34,13 @@ void main() {
     // Solve y = height + slope dot xz, with xz = q * radius(y).
     // Sink the last 0.12 mm into the shell to cover the chords between vertices.
     float slope=dot(surface.xy,q);
-    float offset=.041+.00012*curl;
+    float offset=.041-inset+.00012*curl;
     float h=surface.z+dot(lift,vec2(1.))+rise;
     float y=min(.050,(h+slope*offset)/(1.-.070*slope));
     float radius=offset+.070*y;
-    vec2 xz=vertexPosition.xz+q*(.070*(y-vertexPosition.y)+.00012*curl);
+    vec2 xz=vertexPosition.xz+q*(.070*(y-vertexPosition.y)-inset+.00012*curl);
     vec3 local=vec3(xz.x,y,xz.y);
+    height=y;
     disk=q;
     gradient=surface.xy+(vec2(6.,3.)*response.x+vec2(-4.,8.)*response.y
                         +.03857*curl*q)/radius;
@@ -52,6 +55,7 @@ inline constexpr const char *fragment=R"GLSL(#version 330
 in vec2 disk;
 in vec2 gradient;
 in vec3 toEye;
+in float height;
 uniform float clockTime;
 uniform float wave;
 uniform float brightness;
@@ -74,6 +78,7 @@ vec3 foam(vec3 color,vec2 p,float pixel,float coverage) {
 }
 
 void main() {
+    if (height<-.042) discard;
     float t=clockTime;
     float r=length(disk);
     float pixel=max(.001,length(fwidth(disk))*.5);

@@ -50,7 +50,7 @@ Color multiply(Color color, Color tint) {
 }
 
 enum class ShapeFX { Chip, Shard, Spark, Cloud, Drop, Sheet, Brass, Ribbon, Mote, Ring, Flash, Label };
-enum class Tile { Solid, Glow, Cloud, Hole, Paper, Flash, Spill, Splash, Ring, Approved, Refused, Count };
+enum class Tile { Solid, Glow, Cloud, Hole, Paper, Flash, Spill, Splash, Runoff, Approved, Refused, Count };
 constexpr int tileSize = 64, stampWidth = 3*tileSize;
 constexpr int tileWidth(Tile tile) {
     return tile >= Tile::Approved ? stampWidth : tileSize;
@@ -217,21 +217,30 @@ Color impression(bool approved, int x, int y, float grit) {
 Color coffee(Tile tile, float u, float v, float radius, float grit) {
     const float a = std::atan2(v,u);
     const float wave = .046f*std::sin(3*a)+.026f*std::cos(7*a)+.016f*std::sin(13*a);
-    const bool ring = tile == Tile::Ring;
+    const bool wall = tile == Tile::Runoff;
     const float spur = square(square(unit(std::cos(9*a+std::sin(5*a)))));
-    const float rim = ring ? .65f+.35f*wave :
-                      tile == Tile::Splash ? .42f+wave+.25f*spur : .60f+wave+.09f*std::cos(2*a);
+    const float rim = tile == Tile::Splash ? .55f+wave+.25f*spur : .65f+wave+.07f*std::cos(2*a);
     const float depth = rim-radius;
     const float edge = unit(1-std::abs(depth-.04f)*12);
-    float alpha = unit(depth*32)*(ring ? .13f+.76f*edge : .68f+.28f*edge);
-    for (int i = 0; i < 10; ++i) {
-        const float angle = 2.4f*i+(ring ? .7f : 0);
-        const float distance = .74f+.05f*(i%4);
-        const float drop = .028f+.014f*(i%5);
+    float alpha = unit(depth*32)*(.88f+.12f*edge);
+    if (wall && v>0) {
+        for (int i=-1;i<=1;++i) {
+            const float length=.92f-.17f*i*i+.05f*i;
+            const float x=u-.31f*i+.019f*std::sin(12*v+i);
+            const float d=std::hypot(x,std::max(0.f,v-length));
+            alpha=std::max(alpha,.84f*unit((.065f-d)*32));
+        }
+    }
+    for (int i = 0; i < 14; ++i) {
+        const float angle = 2.4f*i+(wall ? .7f : 0);
+        const float distance = .76f+.047f*(i%4);
+        const float drop = .042f+.012f*(i%5);
         const float d = square(u-distance*std::cos(angle))+square(v-distance*std::sin(angle));
         alpha = std::max(alpha,.92f*unit(2-2*d/square(drop)));
     }
-    return opacity(rgb(edge > .45f ? 0x512009 : 0x823c13),alpha*(.87f+.13f*grit));
+    const bool glint=edge>.73f && v<-.24f && std::sin(a*14)>0;
+    const Color wet=glint ? rgb(0xcb8649) : edge>.44f ? rgb(0x491903) : rgb(0x78330d);
+    return opacity(wet,alpha*(.92f+.08f*grit));
 }
 
 Texture2D makeAtlas() {
@@ -270,7 +279,7 @@ Texture2D makeAtlas() {
                     case Tile::Approved: case Tile::Refused:
                         color = impression(Tile(tile) == Tile::Approved,x,y,grit);
                         break;
-                    case Tile::Spill: case Tile::Splash: case Tile::Ring:
+                    case Tile::Spill: case Tile::Splash: case Tile::Runoff:
                         color = coffee(Tile(tile),u,v,radius,grit);
                         break;
                     case Tile::Paper:
@@ -585,10 +594,13 @@ void Effects::stamp(const Hit &hit, const Floor &floor, bool approved, V right) 
 void Effects::stain(const Hit &hit, const Floor &floor, float size) {
     if (!std::isfinite(size) || size <= 0) return;
     const float pattern = impl->random();
-    const Tile tile = pattern < .18f ? Tile::Ring : pattern < .6f ? Tile::Splash : Tile::Spill;
+    const bool wall=std::abs(hit.normal.y)<.65f;
+    const Tile tile = wall ? Tile::Runoff : pattern < .5f ? Tile::Splash : Tile::Spill;
     Decal mark{hit.kind,hit.index,hit.bone,{},{},tile,0,mix(15,30,impl->random())};
-    const float aspect = mix(.70f,1,impl->random());
-    if (mark.attach(hit,floor,{},impl->random()*tau,size,aspect)) impl->stains.push(mark);
+    const float aspect = wall ? 1.28f : mix(.78f,1,impl->random());
+    const float angle = wall ? mix(-.09f,.09f,pattern) : impl->random()*tau;
+    if (hit.kind==HitKind::Person) size=std::min(size,.08f);
+    if (mark.attach(hit,floor,{},angle,size,aspect)) impl->stains.push(mark);
 }
 
 void Effects::impact(const Hit &hit,const Floor &floor,float scale) {
@@ -868,12 +880,13 @@ void Effects::project(const View &view, RenderTexture scene, Shader shader) cons
         rlEnableFramebuffer(scene.id);
     };
     bool active = false;
-    const auto projectPool = [&](const auto &pool) {
+    const auto projectPool = [&](const auto &pool,bool stain=false) {
         for (size_t i = 0; i < pool.size; ++i) {
             const Decal &mark = pool.entries[i];
             const auto &[p,x,y] = mark.world;
             // Acoustic panels extend 44.5 mm beyond the wall collider.
-            constexpr float reach = .055f;
+            const bool panel=mark.kind==HitKind::Wall && mark.tile==Tile::Runoff;
+            const float reach = stain && !panel ? .018f : .055f;
             const float radius = std::sqrt(Vector3LengthSqr(x)+Vector3LengthSqr(y)+reach*reach);
             if (!view.sees(p,radius,mark.tile==Tile::Hole ? 23.f : farPlane)) continue;
             const V normal = Vector3Normalize(Vector3CrossProduct(x,y));
@@ -891,10 +904,10 @@ void Effects::project(const View &view, RenderTexture scene, Shader shader) cons
             const Matrix box{x.x,y.x,z.x,p.x, x.y,y.y,z.y,p.y, x.z,y.z,z.z,p.z, 0,0,0,1};
             const Matrix clip = MatrixMultiply(box,vp);
             const float dry = mark.life ? mark.age/mark.life : 0;
-            const V region{float(tileStart(mark.tile)),float(tileWidth(mark.tile)),1-dry*dry};
+            const Vector4 region{float(tileStart(mark.tile)),float(tileWidth(mark.tile)),1-dry*dry,stain ? dry : 0};
             SetShaderValueMatrix(shader,boxToClip,clip);
             SetShaderValueMatrix(shader,clipToBox,MatrixInvert(clip));
-            SetShaderValue(shader,tile,&region,SHADER_UNIFORM_VEC3);
+            SetShaderValue(shader,tile,&region,SHADER_UNIFORM_VEC4);
             SetShaderValueTexture(shader,depth,scene.depth);
             SetShaderValueTexture(shader,atlas,impl->atlas);
             DrawCube({},2,2,2,WHITE);
@@ -903,7 +916,7 @@ void Effects::project(const View &view, RenderTexture scene, Shader shader) cons
     };
     projectPool(impl->marks);
     projectPool(impl->stamps);
-    projectPool(impl->stains);
+    projectPool(impl->stains,true);
     if (!active) return;
     EndShaderMode();
     rlSetCullFace(RL_CULL_FACE_BACK);

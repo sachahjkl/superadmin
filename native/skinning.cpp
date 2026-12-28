@@ -68,12 +68,17 @@ SkinMesh bindSkin(const Staff &staff) {
     return skin;
 }
 
-Palette skinPose(const Skeleton &bones,const RestPose &rest,bool fallen) {
+Palette skinPose(const Skeleton &bones,const RestPose &rest,Vector2 planted) {
     Palette result;
     for (int b=0;b<SkinCount;++b) {
-        const auto &shin=bones[parent[b]];
-        const Pose joint=b<BoneCount ? bones[b] :
-            Pose{shin.point(rest[b]-rest[parent[b]]),fallen ? shin.rot : bones[Hips].rot};
+        Pose joint;
+        if (b<BoneCount) joint=bones[b];
+        else {
+            const auto &shin=bones[parent[b]];
+            const float plant=b==LeftShoe ? planted.x : planted.y;
+            joint.pos=shin.point(rest[b]-rest[parent[b]]);
+            joint.rot=plant==1 ? bones[Hips].rot : QuaternionSlerp(shin.rot,bones[Hips].rot,plant);
+        }
         const auto q=QuaternionNormalize(joint.rot);
         const V t=(joint.pos-rotate(q,rest[b]))*.5f;
         result[2*b]=q;

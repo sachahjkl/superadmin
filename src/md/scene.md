@@ -93,7 +93,7 @@ Give an idle employee something to read. A prop in an animation belongs to the g
 Keep the keyboard fixed. Alternate key presses with glances at the screen. Stagger short walks by session ID.
 Use two legs so the employee clears the chair before turning into the aisle. Check each leg against the
 player and the physics world. Retrace the route when a request arrives or the way ahead closes.
-Keep the walk inside the station's visibility bounds. Drive the stride from distance so a greeting stops the feet.
+Keep routine walks near the desk. Drive the stride from distance so a greeting stops the feet.
 Resolve a conversation from the body under the pointer. Keep the greeting in a local notice, outside the transcript.
 
 Use one reversible movement for getting up and sitting down. Set the feet before lifting the hips.
@@ -204,6 +204,17 @@ At arm's length the desk has to stand up to inspection. Run cables in curves tow
 Give the keyboard, mouse, paper and tape their working details. Put small objects on the desk surface.
 Preserve the aisle, the controls and enough space to put down a mug.
 
+Use the proportions of a compact mechanical keyboard. Leave space between the plate, switches
+and sculpted keycaps. Match fingertip contact and sound to the key tops. Keep AZERTY legends
+readable. Give the mouse a palm arch, distinct buttons, a textured wheel and thumb controls.
+Use a stitched mat and one restrained accent per desk. Keep the warm work lamp as the main light.
+The same workstation repeats across large teams. Budget detail according to its size on screen.
+
+Give the offices a set of original computer science prints. Start from the idea behind each
+algorithm and draw an example that can be checked at the wall. A large diagram identifies the
+subject from the aisle. Put the construction, notation and source credit close to the diagram.
+Keep the existing illustrated office notices. Only the original artwork ships with the game.
+
 ## Visibility and monitor storage
 
 The floor worker groups nearby bounds in balanced trees. Separate trees let the camera use the
@@ -211,9 +222,10 @@ long exterior view for masonry and shorter ranges for desk objects and lettering
 forward depth. A wide lens can see much farther at the edges. Keep shadow casters behind the eye.
 Test the current snapshot when drawing a sign. A spatial index cannot cache its colour or text.
 
-Index the swing of a hinged door and the walking space around a seat. Query physics for loose objects
-and fallen employees because they can cross the floor. Grumbo and the player's shortcut doors have
-their own live positions. A floor switch must replace all these candidate sets.
+Index the swing of a hinged door and the monitor beside each seat. Query physics for loose objects
+and people because they can cross the floor. Use one hip per person, including Grumbo. A person
+who gets up far from a desk stays visible on the return walk. Shortcut doors have their own live
+positions. A floor switch must replace all these candidate sets.
 
 Share one set of monitor targets across floors. Give the nearest eight panels full resolution for
 reading at a desk. Keep up to 120 more at quarter width for distant desks. This covers 64 pairs

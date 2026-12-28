@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="768" height="1024" viewBox="0 0 768 1024">
+  <title>Courbe de Hilbert — 256 cases, un seul chemin</title>
+  <defs>
+    <g id="h1"><path d="M0 1V0H1V1"/></g>
+    <g id="h2">
+      <use xlink:href="#h1" transform="matrix(0 -1 -1 0 1 3)"/>
+      <use xlink:href="#h1"/><use xlink:href="#h1" x="2"/>
+      <use xlink:href="#h1" transform="matrix(0 1 1 0 2 2)"/>
+      <path d="M0 2V1M1 1H2M3 1V2"/>
+    </g>
+    <g id="h3">
+      <use xlink:href="#h2" transform="matrix(0 -1 -1 0 3 7)"/>
+      <use xlink:href="#h2"/><use xlink:href="#h2" x="4"/>
+      <use xlink:href="#h2" transform="matrix(0 1 1 0 4 4)"/>
+      <path d="M0 4V3M3 3H4M7 3V4"/>
+    </g>
+    <pattern id="cells" width="36" height="36" x="96" y="182" patternUnits="userSpaceOnUse">
+      <path d="M0 36V0H36" stroke="#b2b1aa" stroke-width="1.4" fill="none"/>
+      <circle cx="18" cy="18" r="2" fill="#9c9b95"/>
+    </pattern>
+    <g id="h4" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-width=".34">
+      <path d="M0 8V7M7 7H8M15 7V8" stroke="#242b37"/>
+      <use xlink:href="#h3" transform="matrix(0 -1 -1 0 7 15)" stroke="#ce4126"/>
+      <use xlink:href="#h3" stroke="#ed8523"/>
+      <use xlink:href="#h3" x="8" stroke="#128775"/>
+      <use xlink:href="#h3" transform="matrix(0 1 1 0 8 8)" stroke="#254b9d"/>
+    </g>
+  </defs>
+  <path fill="#f5efdf" d="M0 0H768V1024H0Z"/>
+  <g font-family="DejaVu Sans" fill="#212938">
+    <g font-family="DejaVu Sans Mono" font-size="17" font-weight="bold" letter-spacing="2">
+      <text x="46" y="52">FROMENT   /   INFORMATIQUE</text>
+      <text x="722" y="52" text-anchor="end" fill="#b6321e">02   ESPACE</text>
+    </g>
+    <path d="M46 69H722M46 950H722" stroke="#817e73" stroke-width="2"/>
+    <text x="42" y="138" font-size="68" letter-spacing="-3" font-weight="bold">Courbe de Hilbert</text>
+    <path fill="url(#cells)" stroke="#b2b1aa" d="M96 182H672V758H96Z"/>
+    <path stroke="#827967" stroke-dasharray="4 4" stroke-width="2" d="M96 470H672M384 182V758"/>
+    <use xlink:href="#h4" transform="translate(114 200) scale(36)"/>
+    <g fill="#fff9eb" stroke="#212938" stroke-width="4">
+      <circle cx="114" cy="740" r="10"/><circle cx="654" cy="740" r="10"/>
+    </g>
+    <g font-family="DejaVu Sans Mono" font-weight="bold" font-size="22">
+      <text x="56" y="748" fill="#b6321e">0</text><text x="688" y="748" fill="#254b9d">255</text>
+      <text x="44" y="498" fill="#b6321e">63</text><text x="44" y="461" fill="#a34900">64</text>
+      <text x="688" y="498" fill="#254b9d">192</text><text x="688" y="461" fill="#126d60">191</text>
+    </g>
+    <g fill="none" stroke="#222e41" stroke-linecap="round" stroke-linejoin="round">
+      <use xlink:href="#h1" transform="translate(52 807) scale(56)" stroke-width=".09"/>
+      <use xlink:href="#h2" transform="translate(160 801) scale(22)" stroke-width=".2"/>
+      <use xlink:href="#h3" transform="translate(271 798) scale(10.5)" stroke-width=".31"/>
+    </g>
+    <g font-family="DejaVu Sans Mono" font-size="18" text-anchor="middle" font-weight="bold">
+      <text x="80" y="914">n = 1</text><text x="193" y="914">n = 2</text><text x="308" y="914">n = 3</text>
+    </g>
+    <text x="390" y="820" font-weight="bold" font-size="25">Ordre 4 · 256 cases</text>
+    <g font-size="21">
+      <text x="390" y="858">Le tracé relie quatre copies</text>
+      <text x="390" y="888">du motif précédent. Il passe</text>
+      <text x="390" y="918">une fois par case.</text>
+    </g>
+    <text x="46" y="989" font-size="17">D. Hilbert · Ueber die stetige Abbildung einer Linie auf ein Flächenstück · 1891</text>
+  </g>
+</svg>

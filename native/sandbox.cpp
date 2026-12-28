@@ -4,6 +4,7 @@
 namespace office {
 
 void Game::sandboxImpact(const Hit &contact,V direction,bool pressure) {
+    hitMarker.record(contact,clock);
     const int index=contact.index;
     const V force=Vector3Normalize(direction+up*.31f);
     if (contact.kind==HitKind::Person) {

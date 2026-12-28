@@ -2,10 +2,12 @@
 #include "monitor_arm.hpp"
 #include "decals.hpp"
 #include "liquid.hpp"
+#include "mug.hpp"
 #include "materials.hpp"
 #include "optics.hpp"
 #include "monitors.hpp"
 #include "staff_props.hpp"
+#include "rise.hpp"
 #include <rlgl.h>
 #include <cstdio>
 #include <stdexcept>
@@ -474,8 +476,10 @@ struct Renderer::Impl {
     const Floor *screenFloor=nullptr;
     ScreenSlots slots;
     std::array<Monitor,ScreenSlots::capacity> monitors;
-    vector<int> moving,fallen;
+    vector<int> moving,people;
     vector<Draw> opaque,glass,shadows;
+    struct Serving { Pose pose; V surface; };
+    vector<Serving> mugs;
     size_t playerOpaque=0,playerGlass=0,playerShadows=0;
     Vector2 scan{};
     const Floor *sunFloor=nullptr;
@@ -574,6 +578,7 @@ struct Renderer::Impl {
 
     void gather(const Frame &frame,const Floor &floor,const View &view,Gallery &g,bool castShadows) {
         opaque.clear(); glass.clear(); shadows.clear();
+        mugs.clear();
         auto queue=[&](const Model &model,Pose pose,V centre,float radius,float limit,float glow,float accent,
                        const Character *character=nullptr,const Employee *damaged=nullptr,float length=1) {
             const bool cast=castShadows && model.solid.mesh.vaoId && view.casts(centre,radius);
@@ -609,6 +614,12 @@ struct Renderer::Impl {
             else if (auto it=props.find(o.prop);it!=props.end()) model=&it->second;
             if (!model) return;
             const Pose pose=floor.physics.object(i);
+            if (e.use==Use::Coffee && e.mass>0 && o.fill>=-.028f && view.sees(pose.pos,.09f,10.f) &&
+                pose.local(frame.eye.pos).y>.05f) {
+                const V surface=Coffee::deskSurface(pose,o.fill);
+                if (surface.z>=-.028f)
+                    mugs.push_back({pose.at(ceramic::desk.point(0,0,0)),surface});
+            }
             if (e.use==Use::Command) {
                 if (e.value>=5 && e.value<10) {
                     const int col=e.value%5;
@@ -647,35 +658,33 @@ struct Renderer::Impl {
             return view.sees(p,r,objectRange) || (castShadows && view.casts(p,r));
         },object);
         for (int i:floor.shortcuts) object(i);
-        floor.physics.nearby(view.eye.pos,view.movingExtent(index.movingRadius),moving,fallen);
+        floor.physics.nearby(view.eye.pos,view.movingExtent(index.movingRadius),moving,people);
         for (int i:moving) object(i);
 
-        auto person=[&](int i) {
+        for (int i:people) {
             const auto &employee=floor.staff[i];
             const auto &bones=employee.bones;
-            if (Vector3DistanceSqr(bones[Hips].pos,view.eye.pos)>staffRange*staffRange) return;
+            if (Vector3DistanceSqr(bones[Hips].pos,view.eye.pos)>staffRange*staffRange) continue;
             const bool caretaker=i==floor.grumbo.index;
             auto &character=caretaker ? grumbo : g.staff[i];
-            character.palette=skinPose(bones,character.rest,floor.physics.fallen(i));
+            const bool fallen=floor.physics.fallen(i);
+            Vector2 planted=fallen ? Vector2{} : Vector2{1,1};
+            if (!fallen && employee.recovery)
+                planted=footPlants(employee.recovery->fallen,employee.recovery->progress);
+            character.palette=skinPose(bones,character.rest,planted);
             queue(character.model,bones[Chest],bones[Hips].pos,1.42f,31,1,0,&character,
                   !caretaker && employee.damage.active() ? &employee : nullptr);
+            if (fallen || employee.recovery) continue;
             if (caretaker) {
-                if (!floor.physics.fallen(i)) {
-                    const auto job=floor.grumbo.job;
-                    const auto pose=burdenPose(bones,job);
-                    queue(burdens[size_t(job)],pose,pose.pos,1.24f,31,1,0);
-                }
-                return;
+                const auto job=floor.grumbo.job;
+                const auto pose=burdenPose(bones,job);
+                queue(burdens[size_t(job)],pose,pose.pos,1.24f,31,1,0);
+                continue;
             }
-            if (employee.gesture < 1 || (employee.initialized && !employee.connected)) return;
-            if (auto prop=staffPropPose(bones,employee.last,floor.physics.fallen(i)))
+            if (employee.gesture < 1 || (employee.initialized && !employee.connected)) continue;
+            if (auto prop=staffPropPose(bones,employee.last))
                 queue(staffProps[size_t(prop->prop)],prop->pose,prop->pose.pos,.25f,22,1,0);
-        };
-        index.staff.query([&](V p,float r) {
-            return Vector3DistanceSqr(p,view.eye.pos)<=(staffRange+r)*(staffRange+r);
-        },[&](int i) { if (!floor.physics.fallen(i)) person(i); });
-        for (int i:fallen) if (i!=floor.grumbo.index) person(i);
-        if (floor.grumbo.index>=0) person(floor.grumbo.index);
+        }
         // The player ends each batch. Switch uniforms once for the whole avatar.
         playerOpaque=opaque.size();
         playerGlass=glass.size();
@@ -913,6 +922,7 @@ struct Renderer::Impl {
                     case Face::Neon: return neon;
                     case Face::Halo: return pictures[8];
                     case Face::Notice: return pictures[std::clamp(mark.design,0,3)];
+                    case Face::Poster: return pictures[9+std::clamp(mark.design,0,posterCount-1)];
                     case Face::Rug: return pictures[4];
                     case Face::Founder: return pictures[5];
                     case Face::Landscape: return pictures[6];
@@ -953,15 +963,17 @@ struct Renderer::Impl {
         return frame.tool==Tool::Baton && frame.approved ? approved : tools[int(frame.tool)];
     }
 
-    void coffee(const Frame &frame,const Settings &settings,Pose pose,Matrix vp) {
-        if (frame.surface.z<-.028f) return;
+    void coffee(const Frame &frame,const Settings &settings,Pose pose,Matrix vp,
+                V surface,float wave,float inset=0) {
+        if (surface.z<-.028f) return;
         fluid.start();
-        fluid.set("world",transform(pose*equipment::viewFrame(Tool::Coffee)));
+        fluid.set("world",transform(pose));
         fluid.set("viewProjection",vp);
         fluid.set("eye",frame.eye.pos);
         fluid.set("clockTime",float(frame.time));
-        fluid.set("surface",frame.surface);
-        fluid.set("wave",frame.wave);
+        fluid.set("surface",surface);
+        fluid.set("wave",wave);
+        fluid.set("inset",inset);
         fluid.set("brightness",settings.brightness);
         drink.solid.draw();
         rlDisableVertexArray();
@@ -1032,7 +1044,8 @@ struct Renderer::Impl {
                     carried(frame,slides[int(frame.tool)-int(Tool::Shotgun)],frame.slidePose(pose),nullptr);
                 if (frame.tool==Tool::Coffee) {
                     const auto proj=MatrixPerspective(equipment::field*DEG2RAD,screen.x/screen.y,nearPlane,farPlane);
-                    coffee(frame,settings,frame.eye*pose,MatrixMultiply(rlGetMatrixModelview(),proj));
+                    coffee(frame,settings,frame.eye*pose*equipment::viewFrame(Tool::Coffee),
+                           MatrixMultiply(rlGetMatrixModelview(),proj),frame.surface,frame.wave);
                 }
                 EndMode3D();
                 // Down the sights, the receiver hides the thumb on the forward grip.
@@ -1290,9 +1303,11 @@ struct Renderer::Impl {
         BeginMode3D(view.camera);
         setup(frame,settings,floor,state,view,gallery);
         const auto arcs=paint(opaque,false);
+        for (const auto &mug:mugs)
+            coffee(frame,settings,mug.pose,projection(),mug.surface,0,(ceramic::held.radius-ceramic::desk.radius)*.001f);
         if (frame.avatar && frame.tool==Tool::Coffee &&
             (scan.y==0 || frame.avatar->poses[frame.avatar->right].pos.y+.09f<scan.x))
-            coffee(frame,settings,frame.avatar->tool,projection());
+            coffee(frame,settings,frame.avatar->tool*equipment::viewFrame(Tool::Coffee),projection(),frame.surface,frame.wave);
         signage(frame,settings,floor,state,view);
         effects.project(view,scene.rt,decals.shader);
         paint(glass,true);

@@ -74,6 +74,7 @@ struct Surface {
     vector<unsigned short> indices;
     Finish finish = Finish::Matte;
 };
+inline constexpr int posterCount = 4;
 struct Imprint {
     Pose pose;
     Vector2 size;
@@ -81,7 +82,7 @@ struct Imprint {
     Color color;
     bool mono;
     float radius = 0, taper = 0;
-    enum class Face { Text, Print, Neon, Halo, Notice, Rug, Founder, Landscape, YellowKing } face = Face::Text;
+    enum class Face { Text, Print, Neon, Halo, Notice, Poster, Rug, Founder, Landscape, YellowKing } face = Face::Text;
     int design = 0;
 };
 struct Parts {
@@ -285,6 +286,7 @@ struct Level {
 
 // All dimensions are metres. The builder runs on a worker and never calls a window API.
 Level buildLevel(const Snapshot &snapshot, const string &focus);
+Pose posterPose(Pose entry,int index);
 void addOffice(Level &level, const Snapshot &snapshot, const Suite &suite);
 void addExecutive(Level &level);
 void addThrone(Level &level);
@@ -322,6 +324,9 @@ struct Staff {
 };
 Staff makeStaff(const Person &p);
 float chairTravel(float stand);
+// The standing hips lie this far in front of the seat anchor.
+inline constexpr float standingReach=.168f;
+Skeleton standingPose(const Person &p,Pose anchor,double time);
 Skeleton animate(const Person &p, Pose seat, double time, float stand, float look, float flinch,
                  float walk = 0, float motion = 0);
 

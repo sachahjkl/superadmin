@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "life.hpp"
 #include "monitor_arm.hpp"
 #include "sip.hpp"
 #include <rlgl.h>
@@ -15,6 +16,22 @@ Pose lookAt(V pos,V target) {
 
 Pose gaze(Pose origin,V position,V target) {
     return origin*lookAt(position,target);
+}
+
+int pourSample(Floor &floor,Pose seat,Coffee &cup,Effects &effects,Audio &audio) {
+    auto &physics=floor.physics;
+    const auto mug=std::ranges::find_if(floor.movable,[&](int i) {
+        return floor.level.objects[i].use==Use::Coffee && physics.present(i) &&
+               Vector3DistanceSqr(physics.object(i).pos,seat.pos)<2;
+    });
+    if (mug==floor.movable.end()) throw std::runtime_error("Missing desk mug.");
+    // Leave the first splash on the desk while the rest pours from the rim.
+    for (int tick=0;tick<88;++tick) {
+        physics.moveObject(*mug,seat.at({.36f,1.03f,-.655f},compose(rz(.013f*tick),ry(.36f))));
+        cup.step(floor,effects,audio,1.f/120);
+    }
+    if (cup.drops().empty() || !effects.count()) throw std::runtime_error("Missing spray or coffee stains.");
+    return *mug;
 }
 }
 
@@ -50,6 +67,10 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"04-lcd-off",computer,54,Tool::Hands,false,false,Page::Closed,{},Moment::LcdOff},
         {"04-lcd-colour",computer,54,Tool::Hands,false,false,Page::Closed,{},Moment::LcdColour},
         {"04-lcd-motion",computer,54,Tool::Hands,false,false,Page::Closed,{},Moment::LcdMotion},
+        {"desk-keyboard",gaze(employee->seat,{.16f,1.106f,-.242f},{.11f,.767f,-.49f}),47,Tool::Hands,false,false,Page::Closed,employee->id,Moment::Peripherals},
+        {"desk-mouse",gaze(employee->seat,{.187f,.829f,-.414f},{.27f,.786f,-.49f}),44,Tool::Hands,false,false,Page::Closed,employee->id,Moment::Peripherals},
+        {"desk-typing",gaze(employee->seat,{-.38f,.877f,-.54f},{0,.81f,-.462f}),47,Tool::Hands,false,false,Page::Closed,employee->id,Moment::Typing},
+        {"desk-pour",gaze(employee->seat,{.72f,1.39f,-.19f},{.265f,.93f,-.63f}),53,Tool::Grab,false,false,Page::Closed,employee->id,Moment::Pour},
         {"05-employee",person,54,Tool::Coffee,true},
         {"06-entrance",gaze(room,{1.54f,1.68f,5.25f},{-.82f,1.56f,-1.38f}),67,Tool::Door},
         {"07-directory",lookAt({-2.85f,1.59f,7.01f},{-3.63f,1.31f,5.58f}),62,Tool::Hands,false},
@@ -148,6 +169,20 @@ vector<Shot> tour(const Level &level,bool panorama) {
     shots.push_back({"express-closed",door,67,Tool::Hands,false,false,Page::Closed,{},Moment::ExpressClosed});
     shots.push_back({"express-opening",door,67,Tool::Hands,false,false,Page::Closed,{},Moment::ExpressOpening});
     shots.push_back({"express-open",door,67,Tool::Hands,false,false,Page::Closed,{},Moment::ExpressOpen});
+    std::array<bool,posterCount> displayed{};
+    for (const auto &office:level.suites) {
+        for (int i=0;i<2;++i) {
+            const int design=(stableHash(office.address)%posterCount+i)%posterCount;
+            if (std::exchange(displayed[design],true)) continue;
+            const auto eye=gaze(posterPose(office.entry,i),{-.15f,-.062f,1.51f},{0,0,.04f});
+            shots.push_back({"poster-"+std::to_string(design),eye,52,Tool::Hands,false});
+        }
+    }
+    if (std::ranges::find(displayed,false)!=displayed.end()) throw std::runtime_error("Missing technical poster.");
+    for (auto [name,moment]:{std::pair{"hit-body",Moment::BodyHit},{"hit-head",Moment::HeadHit}})
+        shots.push_back({name,employee->seat,65,Tool::Pistol,true,true,Page::Closed,station->id,moment});
+    for (auto [name,moment]:{std::pair{"rise-brace",Moment::Brace},{"rise-plant",Moment::Plant},{"rise-stand",Moment::Stand}})
+        shots.push_back({name,employee->seat,52,Tool::Hands,false,false,Page::Closed,station->id,moment});
     return shots;
 }
 
@@ -176,7 +211,34 @@ void Game::capture() {
         menu.close();
         if (s.menu!=Page::Closed) menu.open(s.menu,*state,s.id);
     }
-    player.warp(s.eye);
+    Pose eye=s.eye;
+    if (s.moment==Moment::BodyHit || s.moment==Moment::HeadHit) {
+        const auto i=floor->stationIndex.at(s.id);
+        auto &worker=floor->staff[i];
+        if (s.moment==Moment::BodyHit) {
+            worker.bones=standingPose(*state->find(s.id),s.eye.at({.62f,0,1.42f},ry(PI)),.5);
+            floor->physics.staff(i,worker.bones,worker.sizes);
+        }
+        const Bone part=s.moment==Moment::BodyHit ? Chest : Head;
+        eye=lookAt(s.eye.point({.43f,1.61f,3.98f}),worker.bones[part].pos);
+    } else if (s.moment>=Moment::Brace && s.moment<=Moment::Stand) {
+        const int index=int(floor->stationIndex.at(s.id));
+        auto &worker=floor->staff[index];
+        constexpr float tick=1.f/120;
+        if (s.moment==Moment::Brace) {
+            for (int i=0;i<240;++i) floor->physics.step(tick);
+            if (!recoverEmployee(*floor,index,floor->level.spawn.pos,-1))
+                throw std::runtime_error("Employee could not stand up after the shots.");
+        }
+        const float phase=s.moment==Moment::Brace ? .4f : s.moment==Moment::Plant ? .66f : .985f;
+        const auto feet=floor->level.stations[index].seat.at(worker.offset,ry(worker.turn));
+        const auto upright=standingPose(*state->find(s.id),feet,1.46);
+        for (int i=0;i<190 && worker.recovery && worker.recovery->progress<phase;++i)
+            advanceRecovery(*floor,index,upright,tick,audio);
+        if (!worker.recovery || worker.recovery->progress<phase) throw std::runtime_error("Missing recovery pose.");
+        eye=gaze(feet,{-1.85f,1.24f,-1.69f},{0,.78f,-.19f});
+    }
+    player.warp(eye);
     if (s.moment==Moment::Cabin || s.moment==Moment::Ride) {
         car.selected={floor->level.projectID,floor->level.floor};
         car.open();
@@ -193,8 +255,10 @@ void Game::capture() {
     look();
     frame={};
     effects.reset();
+    hitMarker={};
     cup.reset();
     cup.refill();
+    const int mug=s.moment==Moment::Pour ? pourSample(*floor,floor->station(s.id)->seat,cup,effects,audio) : -1;
     frame.wall.update(*state,s.moment==Moment::CommandPage ? 1 : 0,prefs.desk);
     wrist=s.moment==Moment::Watch ? 1.f : 0.f;
     zoom=s.moment==Moment::Aim || s.moment==Moment::Recoil ? 1.f : 0.f;
@@ -213,17 +277,20 @@ void Game::capture() {
     if (s.moment==Moment::Spill) cup.jolt(1);
     muzzle=s.moment==Moment::Recoil ? .96f : 0.f;
     thirdPerson=s.moment==Moment::Chase || s.moment==Moment::OutsideFire || s.moment==Moment::TeleportThird;
-    if (s.moment==Moment::HipFire || s.moment==Moment::OutsideFire || s.moment==Moment::Spall) {
-        if (hit.kind!=HitKind::Wall) throw std::runtime_error("Missing surface for a pistol shot.");
+    const bool personHit=s.moment==Moment::BodyHit || s.moment==Moment::HeadHit;
+    if (personHit || s.moment==Moment::HipFire || s.moment==Moment::OutsideFire || s.moment==Moment::Spall) {
+        if (!personHit && hit.kind!=HitKind::Wall) throw std::runtime_error("Missing surface for a pistol shot.");
         prepareFrame(0);
         frame.fov=s.fov;
         shoot();
-        const float elapsed=s.moment==Moment::Spall ? .102f : .012f;
+        if (personHit && (hitMarker.opacity(clock)!=1 || hitMarker.head!=(s.moment==Moment::HeadHit)))
+            throw std::runtime_error("Wrong hit marker.");
+        const float elapsed=personHit ? .042f : s.moment==Moment::Spall ? .102f : .012f;
         effects.update(elapsed);
         muzzle=std::max(0.f,muzzle-elapsed*17);
         attack-=elapsed;
         recoil=0;
-        player.warp(s.eye);
+        player.warp(eye);
     }
     approved=s.moment==Moment::Stamp;
     if (approved) {
@@ -271,7 +338,7 @@ void Game::capture() {
     }
     prepareFrame(tool==Tool::Coffee ? 1.f/60.f : 0.f);
     if (thirdPerson && !frame.avatar) throw std::runtime_error("No room for the chase camera.");
-    if (!frame.avatar && !adjusting) frame.eye=s.eye;
+    if (!frame.avatar && !adjusting) frame.eye=eye;
     if (!adjusting) frame.fov=s.fov;
     if (s.moment==Moment::Wave) {
         frame.pressure={frame.muzzlePoint(),s.eye.rot};
@@ -310,7 +377,16 @@ void Game::capture() {
         settings.vibration={s.moment==Moment::LcdMotion,100};
     }
     if (s.moment==Moment::Welcome) welcome();
-    else if (s.moment>=Moment::Lean && s.moment<=Moment::Present) {
+    else if (s.moment==Moment::Peripherals || s.moment==Moment::Typing) {
+        const auto index=floor->stationIndex.at(s.id);
+        const auto seat=floor->level.stations[index].seat;
+        auto &pose=floor->staff[index].bones;
+        const auto original=pose;
+        pose=s.moment==Moment::Peripherals ? standingPose(*state->find(s.id),seat.at({-1.6f,0,1.6f}),frame.time)
+                                           : animate(*state->find(s.id),seat,.84,0,0,0);
+        renderer->draw(frame,settings,*floor,*state,effects);
+        pose=original;
+    } else if (s.moment>=Moment::Lean && s.moment<=Moment::Present) {
         const auto index=floor->stationIndex.at(s.id);
         const auto &station=floor->level.stations[index];
         auto &pose=floor->staff[index].bones;
@@ -323,6 +399,10 @@ void Game::capture() {
         floor->physics.moveObject(station.chair,chair);
         pose=original;
     } else renderer->draw(frame,settings,*floor,*state,effects);
+    if (mug>=0) {
+        floor->physics.moveObject(mug,floor->objects[mug].home);
+        floor->objects[mug].fill=PropState{}.fill;
+    }
     if (s.moment==Moment::Cabin || s.moment==Moment::Ride) {
         car={};
         slideLift();
@@ -390,6 +470,35 @@ void Game::scenario() {
     };
     auto &level=floor->level;
     auto leader=std::ranges::find(level.stations,"ses_training01",&Station::id);
+    constexpr float tick=1.f/120;
+    auto tickGame=[&] {
+        clock+=tick;
+        simulate(tick);
+    };
+    auto confirmHit=[&](int index) {
+        const auto &damage=floor->staff[index].damage;
+        expect(floor->physics.fallen(index) && damage.active(),"person contact did not topple and damage the employee");
+        expect(hitMarker.started==clock && hitMarker.opacity(clock)==1 &&
+               hitMarker.head==std::ranges::any_of(damage.openings(),[](const auto &hole) { return hole.bone==Head; }),
+               "hit confirmation did not match the contact");
+    };
+    auto returnToDesk=[&](int index) {
+        const auto &employee=floor->staff[index];
+        player.warp(level.spawn);
+        for (int i=0;i<720 && floor->physics.fallen(index);++i) tickGame();
+        expect(employee.recovery.has_value(),"employee did not start getting up");
+        for (int i=0;i<240 && employee.recovery;++i) tickGame();
+        expect(!employee.recovery && employee.stand==1 &&
+               employee.bones[Head].pos.y>level.stations[index].seat.pos.y+1.25f,
+               "employee did not stand up");
+        auto seatedAtDesk=[&] {
+            return employee.route==WalkPhase::Desk && employee.chairHome && employee.typing();
+        };
+        for (int i=0;i<1200 && !seatedAtDesk();++i) tickGame();
+        expect(seatedAtDesk() && !floor->physics.fallen(index) && !employee.damage.active(),
+               "employee did not return to work");
+        expect(hitMarker.opacity(clock)==0,"hit confirmation stayed visible");
+    };
     auto aimAt=[&](int i) {
         const auto &station=level.stations[i];
         auto point=floor->staff[i].bones[Chest].pos;
@@ -475,7 +584,10 @@ void Game::scenario() {
             primary();
             const auto before=attack;
             attack=.26f;
+            const auto priorHit=hitMarker.started;
+            clock+=.47;
             advanceSandbox(.47f,before);
+            expect(hitMarker.started==priorHit,"box contact confirmed a person hit");
             const auto box=floor->physics.object(count);
             floor->physics.step(1.f/120);
             const float movement=Vector3Distance(box.pos,floor->physics.object(count).pos);
@@ -511,31 +623,37 @@ void Game::scenario() {
                 aligning=true;
                 aim={p->id,state->epoch,p->run};
                 prepareFrame(0);
+                expect(hitMarker.opacity(clock)==0,"previous hit still visible before firing");
                 primary();
                 if (weapon==Tool::Cannon) {
-                    expect(!pressureWave.active && !floor->physics.fallen(worker),"cannon skipped its charge");
-                    const float before=attack;
-                    attack=.3f;
-                    advanceSandbox(.43f,before);
+                    expect(!pressureWave.active && !floor->physics.fallen(worker) && hitMarker.opacity(clock)==0,
+                           "cannon skipped its charge or confirmed a hit before firing");
+                    for (int i=0;i<120 && !floor->physics.fallen(worker);++i) {
+                        tickGame();
+                        if (!floor->physics.fallen(worker))
+                            expect(hitMarker.opacity(clock)==0,"pressure wave confirmed a hit before contact");
+                    }
+                    expect(pressureWave.swept>0,"cannon hit the employee before the wave arrived");
                 }
-                expect(floor->physics.fallen(worker) && floor->staff[worker].damage.active(),"missing sandbox impact");
+                confirmHit(worker);
+                for (int i=0;i<18;++i) tickGame();
+                expect(hitMarker.opacity(clock)>0 && hitMarker.opacity(clock)<1,"hit confirmation did not fade");
+                for (int i=0;i<12;++i) tickGame();
+                expect(hitMarker.opacity(clock)==0,"hit confirmation did not expire");
                 expect(!aim.interrupted && p->running && loadedNote=="Keep the sandbox local.",
                        "sandbox trigger used a session action");
-                floor->physics.recover(worker);
-                floor->staff[worker].damage.clear();
-                floor->staff[worker].down=0;
-                pressureWave={};
+                returnToDesk(worker);
                 expect(aimAt(worker),"lost the employee after a sandbox hit");
             }
             loadedNote.clear();
             equip(Tool::Pistol);
+            prepareFrame(0);
             shoot();
-            expect(floor->physics.fallen(hit.index),"cosmetic shot did not topple employee");
-            expect(p->running,"a cosmetic impact interrupted work");
+            confirmHit(worker);
+            expect(!aim.interrupted && p->running,"a cosmetic impact interrupted work");
             const int index=hit.index;
             auto &physics=floor->physics;
             auto &employee=floor->staff[index];
-            expect(employee.damage.active(),"shot did not expose robot damage");
             equip(Tool::Grab);
             cooldown=0;
             primary();
@@ -553,17 +671,24 @@ void Game::scenario() {
             physics.moveObject(chair,home.at({0,.12f,1.35f},rz(.42f)));
             player.warp(level.spawn);
             look();
-            constexpr float tick=1.f/120.f;
             for (int i=0;i<120 && repairTime+tick<defibrillatorShock;++i) step({},tick);
             expect(repairTarget==index && repairTime<defibrillatorShock && physics.fallen(index) &&
                    employee.damage.active() && Vector3Distance(physics.object(chair).pos,home.pos)>.5f,
                    "employee or chair recovered before contact");
+            const auto fallen=physics.pose(index);
             step({},tick);
             expect(repairTarget==index && repairTime>=defibrillatorShock && !physics.fallen(index) &&
-                   !employee.damage.active(),"shock did not repair the original employee");
+                   employee.recovery && !employee.damage.active(),"shock did not repair the original employee");
+            for (int bone=0;bone<BoneCount;++bone) {
+                const auto &start=employee.recovery->fallen[bone];
+                expect(Vector3Distance(start.pos,fallen[bone].pos)<.0001f &&
+                       std::abs(Vector4DotProduct(start.rot,fallen[bone].rot))>.99999f,
+                       "shock lost a physical bone transform");
+            }
+            returnToDesk(index);
             const Pose restored=physics.object(chair);
             expect(floor->objects[chair].changed && Vector3Distance(restored.pos,home.pos)<.01f &&
-                   std::abs(Vector4DotProduct(restored.rot,home.rot))>.9999f,"shock did not restore the task chair");
+                   std::abs(Vector4DotProduct(restored.rot,home.rot))>.9999f,"recovery did not restore the task chair");
             expect(focus==p->id && menu.page()==Page::Closed,"repair changed the selection");
             advance();
             break;
@@ -577,7 +702,10 @@ void Game::scenario() {
             expect(p && p->running,"wrong execution selected");
             aligning=true;
             aim={p->id,state->epoch,p->run};
+            prepareFrame(0);
             shoot();
+            confirmHit(hit.index);
+            expect(aim.interrupted,"aimed pistol contact did not request an interruption");
             advance();
             break;
         }
@@ -949,6 +1077,55 @@ void Game::scenario() {
             expect(frame.drops.empty() && effects.count()>0,"the coffee missed the floor");
             effects.update(31);
             expect(effects.count()==0,"coffee stains did not dry");
+
+            equip(Tool::Grab);
+            auto &physics=floor->physics;
+            int mug=-1;
+            for (const auto &desk:level.stations) {
+                player.warp(gaze(desk.seat,{-1.32f,1.62f,.34f},{-.352f,.806f,-.657f}));
+                look();
+                if (hit.kind==HitKind::Object && level.objects[hit.index].use==Use::Coffee &&
+                    floor->objects[hit.index].fill>.03f) {
+                    mug=hit.index;
+                    break;
+                }
+            }
+            expect(mug>=0,"cannot aim at a full desk mug");
+            const float initial=floor->objects[mug].fill;
+            const auto start=physics.object(mug);
+            cooldown=0;
+            primary();
+            expect(physics.holding() && held.index==mug,"winch missed the desk mug");
+            const V axis=rotate(player.eye().rot,{1,0,0});
+            physics.turnLoad(rx(0));
+            for (int i=0;i<120;++i) {
+                reach=std::max(1.05f,reach-.008f);
+                step({},tick);
+            }
+            expect(physics.object(mug).pos.y>start.pos.y+.1f && floor->objects[mug].fill==initial,
+                   "winch did not lift the desk mug cleanly");
+            bool spilled=false;
+            auto tilt=[&](float angle) {
+                for (int i=0;i<60;++i) {
+                    physics.turnLoad(QuaternionFromAxisAngle(axis,angle/60));
+                    step({},tick);
+                    spilled|=std::ranges::any_of(cup.drops(),[&](const Drop &drop) { return drop.source==mug; });
+                }
+            };
+            tilt(.85f);
+            expect(spilled && rotate(physics.object(mug).rot,up).y<.85f,"turning the desk mug did not pour coffee");
+            const float poured=floor->objects[mug].fill;
+            tilt(-.85f);
+            // Correct the residual tilt from the weight of the mug at the off-centre grip.
+            for (int i=0;i<120;++i) {
+                const V vertical=rotate(physics.object(mug).rot,up);
+                if (vertical.y>=.999f) break;
+                physics.turnLoad(QuaternionSlerp(rx(0),QuaternionFromVector3ToVector3(vertical,up),.05f));
+                step({},tick);
+            }
+            expect(rotate(physics.object(mug).rot,up).y>=.999f && poured<initial && floor->objects[mug].fill<=poured,
+                   "righting the desk mug did not preserve the lower fill");
+            release(false);
             advance();
             break;
         }

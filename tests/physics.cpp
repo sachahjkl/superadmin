@@ -183,8 +183,17 @@ void ragdoll(Physics &physics) {
     assert(Vector3Distance(down[Head].pos, down[Chest].pos) < 0.45f);
     assert(Vector3Distance(down[LForearm].pos, down[LArm].pos) < 0.32f);
     assert(Vector3Distance(down[RShin].pos, down[RThigh].pos) < 0.46f);
-    physics.recover(0);
-    assert(!physics.fallen(0) && physics.pose(0)[Head].pos.x == newAnimation[Head].pos.x);
+    assert(physics.grab({HitKind::Person,0,LForearm,down[LForearm].pos}));
+    assert(!physics.recover(0) && physics.fallen(0) && physics.holding());
+    physics.release({});
+    assert(physics.recover(0) && !physics.fallen(0));
+    assert(!physics.recover(0));
+    const auto from = physics.pose(0);
+    for (int i=0;i<BoneCount;++i) {
+        assert(Vector3Distance(from[i].pos,down[i].pos)<.00001f);
+        assert(std::abs(Vector4DotProduct(from[i].rot,down[i].rot))>.99999f);
+    }
+    physics.staff(0,newAnimation,sizes);
     advance(physics, 30);
     assert(physics.pick({{1,1.22f,0},front}, 6).kind == HitKind::Person);
 }
@@ -256,6 +265,67 @@ void freeFall(Physics &physics) {
         momentum += masses[i]*(next[i].pos.x-relaxed[i].pos.x)/tick;
     }
     assert(std::abs(momentum-12) < .05f);
+}
+
+void resistance(Physics &physics) {
+    Person person;
+    person.id="ses_training01";
+    person.duty=Duty::Working;
+    const auto dimensions=makeStaff(person).sizes;
+    const auto upright=animate(person,{},.86,1,0,0);
+    auto place=[&](bool floor) {
+        Level level;
+        if (floor) level.solids.push_back(bounds({0,-.1f,0},{50,.2f,50}));
+        physics.reset(level);
+        physics.staff(0,upright,dimensions);
+    };
+    auto bend=[](const Skeleton &pose,Bone parent,Bone child) {
+        return Vector3Angle(up,relativeUp(pose,parent,child))*RAD2DEG;
+    };
+
+    // Measure the spring without letting the ground catch the arm.
+    place(false);
+    physics.topple(0,RForearm,{0,0,15});
+    advance(physics,49);
+    const auto recoil=physics.pose(0);
+    assert(bend(recoil,Chest,RArm)<34 && bend(recoil,RArm,RForearm)>18);
+
+    place(true);
+    physics.topple(0,Chest,{0,11,-58});
+    advance(physics,25);
+    const auto struck=physics.pose(0);
+    assert(bend(struck,Chest,Head)<25);
+    assert(std::abs(struck[Hips].pos.z-upright[Hips].pos.z)>.1f);
+
+    // A knee slows down while it still has room to flex. A hard stop alone fails this check.
+    place(true);
+    physics.topple(0,Chest,{});
+    auto knee=[&](int ticks) {
+        advance(physics,ticks);
+        return bend(physics.pose(0),LThigh,LShin);
+    };
+    const float start=knee(31),middle=knee(24),end=knee(24);
+    assert(middle-start>25 && end>middle && end<138);
+    assert(end-middle < .82f*(middle-start));
+    assert(knee(80)<75);
+
+    place(true);
+    assert(physics.grab({HitKind::Person,0,RForearm,upright[RForearm].pos}));
+    for (int n=0;n<210;++n) {
+        const V goal{.45f+1.1f*std::sin(n*tick*7),2.72f,.81f*std::sin(n*tick*11)};
+        physics.drag(Vector3Lerp(upright[RForearm].pos,goal,std::min(n/64.f,1.f)));
+        physics.step(tick);
+    }
+    const auto lifted=physics.pose(0);
+    assert(lifted[Hips].pos.y>1.3f && lifted[Head].pos.y>1.5f);
+    physics.release({});
+    advance(physics,450);
+    const auto resting=physics.pose(0);
+    assert(resting[Hips].pos.y<.35f);
+    advance(physics,60);
+    const auto settled=physics.pose(0);
+    for (int b=0;b<BoneCount;++b)
+        assert(Vector3Distance(resting[b].pos,settled[b].pos)<.005f);
 }
 
 void falls(Physics &physics) {
@@ -358,23 +428,30 @@ void compoundChair(Physics &physics) {
 }
 
 void visibility(Physics &physics) {
-    vector<int> objects{19}, fallen{31};
+    vector<int> objects{19}, people{31};
     physics.staff(0, employee(), sizes);
     const V centre{0,1,-2}, radius{4,4,4};
-    physics.nearby(centre, radius, objects, fallen);
-    assert(objects == vector<int>{0} && fallen.empty());
+    physics.nearby(centre, radius, objects, people);
+    assert(objects == vector<int>{0} && people == vector<int>{0});
     const int crate = physics.addObject(prop("crate", {9,1,1}, {1,1,1}, 2, false));
     physics.moveObject(0, {{-35,1,-3}});
     physics.moveObject(crate, {{0,1,-2}});
     physics.topple(0, Chest, {0,0,-12});
-    physics.nearby(centre, radius, objects, fallen);
-    assert(objects == vector<int>{crate} && fallen == vector<int>{0});
-    physics.nearby({-35,1,-3}, radius, objects, fallen);
-    assert(objects == vector<int>{0} && fallen.empty());
+    physics.nearby(centre, radius, objects, people);
+    assert(objects == vector<int>{crate} && people == vector<int>{0});
+    physics.nearby({-35,1,-3}, radius, objects, people);
+    assert(objects == vector<int>{0} && people.empty());
     physics.recover(0);
     physics.removeObject(crate);
-    physics.nearby(centre, radius, objects, fallen);
-    assert(objects.empty() && fallen.empty());
+    physics.nearby(centre, radius, objects, people);
+    assert(objects.empty() && people == vector<int>{0});
+    auto otherRoom=employee();
+    for (auto &part : otherRoom) part.pos.x-=35;
+    physics.staff(0,otherRoom,sizes);
+    physics.nearby({-35,1,-3}, radius, objects, people);
+    assert(people == vector<int>{0});
+    physics.nearby(centre, radius, objects, people);
+    assert(people.empty());
 }
 
 void removeSupport(Physics &physics) {
@@ -415,5 +492,6 @@ int main() {
     falls(physics);
     handoff(physics);
     freeFall(physics);
+    resistance(physics);
     std::cout << "Physics tests passed\n";
 }
