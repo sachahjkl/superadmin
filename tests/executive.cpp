@@ -245,6 +245,14 @@ void artwork(const Level &level) {
         else ++pearl;
     }
     assert(pearl==41 && onyx==40);
+    int edges=0;
+    for (const auto &edge:level.fixed.surfaces) {
+        if (edge.finish!=Finish::Cloth || edge.vertices.empty() || edge.vertices.front().point.y>.02f) continue;
+        ++edges;
+        assert(edge.indices.size()==192*4*3);
+        for (const auto &v:edge.vertices) assert(v.point.y>.003f && v.normal.y>.9f);
+    }
+    assert(edges==2);
     assert(level.clocks.empty()); // The movable dial follows the clock body.
     for (const Imprint &mark : level.fixed.marks) {
         if (mark.text=="ARCHIVES") ++archives;

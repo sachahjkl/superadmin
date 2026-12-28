@@ -79,8 +79,21 @@ void floorAndCeiling(Level &level) {
 
     p.box({0,.011f,36},{9.62f,.021f,14.42f},wine,Finish::Carpet);
     p.marks.push_back({{{0,.026f,36},rx(-PI*.5f)},{9.6f,14.4f},"",WHITE,false,0,0,Imprint::Face::Rug});
-    for (float end : {-1.f,1.f}) for (int i=0;i<192;++i) {
-        p.box({(i-95.5f)*.05f,.009f,36+end*7.26f},{.034f,.009f,.15f+.018f*(i%3)},marble,Finish::Cloth);
+    for (float end : {-1.f,1.f}) {
+        auto &fringe=p.surfaces.emplace_back();
+        fringe.finish=Finish::Cloth;
+        for (int i=0;i<192;++i) {
+            const auto first=fringe.vertices.size();
+            const float x=(i-95.5f)*.05f;
+            for (float edge:{0.f,1.f}) for (float side:{-1.f,0.f,1.f}) {
+                const float along=7.19f+edge*(.145f+.009f*(i%3));
+                const float across=side*(.018f-.003f*edge)+edge*.003f*std::sin(i*1.7f);
+                const V point{x+end*across,.016f-.005f*(std::abs(side)+edge),36+end*along};
+                fringe.vertices.push_back({point,Vector3Normalize({end*side*.44f,1,end*.04f}),marble});
+            }
+            for (int index:{0,3,1,1,3,4,1,4,2,2,4,5})
+                fringe.indices.push_back(static_cast<unsigned short>(first+index));
+        }
     }
 
     Parts coffer;

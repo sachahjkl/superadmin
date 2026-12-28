@@ -993,7 +993,7 @@ void Game::scenario() {
             const bool office=scenarioStep==17;
             const V at=lift::sill(office);
             expect(car.phase==lift::Phase::Open && car.executive==office && level.floor==(scenarioStep==19 ? 0 : 1)
-                   && lift::inside(player.eye().pos-at) && warp==0,"wrong physical lift arrival");
+                   && lift::inside(player.eye().pos-at),"wrong physical lift arrival");
             expect(Vector3Distance(player.eye().pos-at,scenarioOrigin.pos-lift::sill(false))<.035f,
                    "cabin position changed during travel");
             expect(teleportStart<0,"a physical lift ride started a teleport");

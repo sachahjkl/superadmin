@@ -18,6 +18,8 @@ Pearl has layered, milky clouds with a faint play of colour that follows the vie
 Keep the onyx dark. Give it fine pale fissures, cloudy mineral bands and scattered grains.
 The two stones must read from the throne and reward a close look. Leave a narrow joint between them.
 Pay for stone detail only on these floor surfaces. Keep the woven rug matte.
+Keep every knot in the fringe. A narrow fold gives each strand relief. Omit the faces against the floor
+so the lift and the screen supports fit within the same geometry budget.
 
 ## Gallery
 
