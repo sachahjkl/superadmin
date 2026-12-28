@@ -1,0 +1,167 @@
+{
+  "nodes": {
+    "flake-compat": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1767039857,
+        "narHash": "sha256-vNpUSpF5Nuw8xvDLj2KCwwksIbjua2LZCqhV1LNRDns=",
+        "owner": "NixOS",
+        "repo": "flake-compat",
+        "rev": "5edf11c44bc78a0d334f6334cdaf7d60d732daab",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "flake-compat",
+        "type": "github"
+      }
+    },
+    "flake-compat_2": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1767039857,
+        "narHash": "sha256-vNpUSpF5Nuw8xvDLj2KCwwksIbjua2LZCqhV1LNRDns=",
+        "owner": "NixOS",
+        "repo": "flake-compat",
+        "rev": "5edf11c44bc78a0d334f6334cdaf7d60d732daab",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "flake-compat",
+        "type": "github"
+      }
+    },
+    "formula": {
+      "inputs": {
+        "git-hooks": "git-hooks_2",
+        "nixpkgs": [
+          "trame",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797612124,
+        "narHash": "sha256-tu97UAUP8Qcj+3/dEUMNGglkkDpaTceIM+Jg8Ek3rN8=",
+        "owner": "sachahjkl",
+        "repo": "formula",
+        "rev": "669d361f02dd382c14311890f6d2018350c29152",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sachahjkl",
+        "repo": "formula",
+        "rev": "669d361f02dd382c14311890f6d2018350c29152",
+        "type": "github"
+      }
+    },
+    "git-hooks": {
+      "inputs": {
+        "flake-compat": "flake-compat",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796777749,
+        "narHash": "sha256-qcyNjaO/v0malsq7dh6Q8xyRVg1Q5GuRKPokD8iQVCM=",
+        "rev": "98ad280009bf252197b1ea9f47830b1792c48659",
+        "revCount": 1276,
+        "type": "tarball",
+        "url": "https://api.flakehub.com/f/pinned/cachix/git-hooks.nix/0.1.1276%2Brev-98ad280009bf252197b1ea9f47830b1792c48659/01a25950-a47a-7c73-811e-bb8519c1c96a/source.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://flakehub.com/f/cachix/git-hooks.nix/0.1"
+      }
+    },
+    "git-hooks_2": {
+      "inputs": {
+        "flake-compat": "flake-compat_2",
+        "nixpkgs": [
+          "trame",
+          "formula",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796777749,
+        "narHash": "sha256-qcyNjaO/v0malsq7dh6Q8xyRVg1Q5GuRKPokD8iQVCM=",
+        "rev": "98ad280009bf252197b1ea9f47830b1792c48659",
+        "revCount": 1276,
+        "type": "tarball",
+        "url": "https://api.flakehub.com/f/pinned/cachix/git-hooks.nix/0.1.1276%2Brev-98ad280009bf252197b1ea9f47830b1792c48659/01a25950-a47a-7c73-811e-bb8519c1c96a/source.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://flakehub.com/f/cachix/git-hooks.nix/0.1"
+      }
+    },
+    "jolt-source": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794689415,
+        "narHash": "sha256-Kld0Mf9VBjMfIlv2ehtRLcoLzeWELnFa7/PZiAdTfj8=",
+        "owner": "jrouwe",
+        "repo": "JoltPhysics",
+        "rev": "cf16769bb0ede9c45d57d06068ff0689e9702f5c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jrouwe",
+        "repo": "JoltPhysics",
+        "rev": "cf16769bb0ede9c45d57d06068ff0689e9702f5c",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1798352418,
+        "narHash": "sha256-HyxoX4B6qSi9OVwY6Pu7vbnonVWqjkEUvfUGelIZ3W8=",
+        "rev": "6aa7b2cef3e53e8098d6f01a7dc8f54b350f4957",
+        "revCount": 1133303,
+        "type": "tarball",
+        "url": "https://api.flakehub.com/f/pinned/NixOS/nixpkgs/0.2611.1133303%2Brev-6aa7b2cef3e53e8098d6f01a7dc8f54b350f4957/01a2b892-e241-7fb1-a348-c9b40e4375a0/source.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://flakehub.com/f/NixOS/nixpkgs/0.2611"
+      }
+    },
+    "root": {
+      "inputs": {
+        "git-hooks": "git-hooks",
+        "jolt-source": "jolt-source",
+        "nixpkgs": "nixpkgs",
+        "trame": "trame"
+      }
+    },
+    "trame": {
+      "inputs": {
+        "formula": "formula",
+        "git-hooks": [
+          "git-hooks"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798292887,
+        "narHash": "sha256-9OsA7Wz9rOOBD1vvV3C/0+WcibPCqPDicPT3hLEUmP4=",
+        "owner": "sachahjkl",
+        "repo": "trame",
+        "rev": "8ede3d4845d5f95d6b7852ddce1ea79faca05392",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sachahjkl",
+        "repo": "trame",
+        "rev": "8ede3d4845d5f95d6b7852ddce1ea79faca05392",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
