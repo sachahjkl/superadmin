@@ -30,7 +30,7 @@ int main(int argc, char **argv) {
     office::useEmbeddedAssets();
     for (const auto &entry : fs::directory_iterator(argv[1])) {
         const auto ext = entry.path().extension();
-        if (!entry.is_regular_file() || (ext != ".png" && ext != ".jpg")) continue;
+        if (!entry.is_regular_file() || (ext != ".png" && ext != ".jpg" && ext != ".ogg")) continue;
         if (!matches(entry.path(), "office")) return 1;
     }
     for (const char *name : {"DejaVuSans.ttf", "DejaVuSansCondensed-Bold.ttf", "DejaVuSansMono.ttf"}) {

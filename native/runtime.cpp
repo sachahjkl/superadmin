@@ -1579,7 +1579,7 @@ struct Projection {
 } // namespace
 
 struct Runtime::Impl {
-    using Work = std::variant<Packet, Command>;
+    using Work = std::variant<Packet, Command, std::chrono::duration<double>>;
 
     struct Views {
         std::shared_ptr<Snapshot> live, offline;
@@ -1674,10 +1674,10 @@ struct Runtime::Impl {
         changed.notify_all();
     }
 
-    void submit(Command command) {
+    bool workday() const { return options.training && options.scenario == "workday"; }
+
+    void enqueue(Work action, size_t bytes) {
         constexpr size_t MaxInput = 1024 * 1024;
-        const auto bytes = command.data.size() + command.extra.size() + command.arg.size() +
-                           command.id.size() + command.type.size() + command.option.size();
         {
             std::lock_guard guard(lock);
             if (stopping) return;
@@ -1687,7 +1687,7 @@ struct Runtime::Impl {
                 return;
             }
             ++commandCount;
-            incoming.emplace_back(std::move(command));
+            incoming.emplace_back(std::move(action));
         }
         changed.notify_all();
     }
@@ -1722,6 +1722,7 @@ struct Runtime::Impl {
             training = std::make_unique<Training>(options.seed);
             for (const auto &packet : training->start()) projection.accept(packet);
         }
+        const bool realTime = training && !workday();
         auto lastTick = Clock::now();
         vector<std::shared_ptr<Views>> retired;
         std::shared_ptr<Views> current, spare;
@@ -1734,7 +1735,7 @@ struct Runtime::Impl {
                 std::unique_lock guard(lock);
                 const auto ready = [&] { return stopping || !incoming.empty(); };
                 if (!projection.dirty) {
-                    if (training) changed.wait_until(guard, lastTick + 40ms, ready);
+                    if (realTime) changed.wait_until(guard, lastTick + 40ms, ready);
                     else changed.wait(guard, ready);
                 }
                 if (stopping) break;
@@ -1758,6 +1759,10 @@ struct Runtime::Impl {
                     projection.accept(*packet);
                     continue;
                 }
+                if (const auto *elapsed = std::get_if<std::chrono::duration<double>>(&entry)) {
+                    for (const auto &packet : training->tick(elapsed->count())) projection.accept(packet);
+                    continue;
+                }
                 auto command = projection.command(std::move(std::get<Command>(entry)));
                 if (command.type.empty()) continue;
                 if (training) {
@@ -1771,7 +1776,7 @@ struct Runtime::Impl {
                     projection.notice("The service request queue is full.", true);
                 }
             }
-            if (training) {
+            if (realTime) {
                 const auto now = Clock::now();
                 if (now - lastTick >= 40ms) {
                     const double seconds = std::chrono::duration<double>(now - lastTick).count();
@@ -1869,7 +1874,14 @@ std::shared_ptr<const Snapshot> Runtime::view() const {
     return impl->published;
 }
 
-void Runtime::submit(Command command) { impl->submit(std::move(command)); }
+void Runtime::submit(Command command) {
+    const auto bytes = command.data.size() + command.extra.size() + command.arg.size() +
+                       command.id.size() + command.type.size() + command.option.size();
+    impl->enqueue(std::move(command), bytes);
+}
+void Runtime::advanceWorkday(double seconds) {
+    if (impl->workday()) impl->enqueue(std::chrono::duration<double>(seconds), 0);
+}
 void Runtime::post(Packet packet) { impl->post(std::move(packet)); }
 int Runtime::take(Packet &packet, int timeoutMs) { return impl->take(packet, timeoutMs); }
 void Runtime::stop() { impl->stop(); }

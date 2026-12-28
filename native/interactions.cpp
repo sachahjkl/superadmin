@@ -352,6 +352,18 @@ V Game::weaponPoint(V point) const {
     return equipment::project(eye,frame.fov,frame.weapon.point(point));
 }
 
+void Game::impactAudio(const Hit &contact) {
+    if (contact.kind==HitKind::Wall) {
+        audio.at(Sound::Thud,contact.point,.67f);
+    } else if (contact.kind==HitKind::Object) {
+        const auto &item=floor->level.objects[contact.index];
+        if (item.use==Use::Glass) return;
+        const auto sound=impactSound(item);
+        audio.at(sound,contact.point,.68f);
+        if (sound==Sound::Metal) audio.at(Sound::Ricochet,contact.point,.46f);
+    }
+}
+
 void Game::shoot() {
     const auto eye=player.eye(prefs.bob);
     const auto d=direction(eye);
@@ -406,7 +418,7 @@ void Game::shoot() {
         }
     }
     effects.impact(contact,*floor);
-    audio.at(Sound::Hit,contact.point,.47f);
+    impactAudio(contact);
 }
 
 void Game::strike() {
@@ -421,7 +433,7 @@ void Game::strike() {
     const bool heavy=!stamp && strikePhoto==Photo::Overhand;
     attack=stamp ? .33f : strikeDuration(strikePhoto);
     cooldown=attack+.045f;
-    audio.sound(stamp ? Sound::Stamp : Sound::Punch,stamp ? .78f : .52f);
+    audio.sound(stamp ? Sound::Stamp : Sound::Swing,stamp ? .78f : .52f);
     if (hit.kind==HitKind::Miss || hit.distance>2.20f) return;
     const auto eye=player.eye();
     const V d=direction(eye), right=rotate(eye.rot,{1,0,0});
@@ -438,7 +450,9 @@ void Game::strike() {
             auto c=Command::forPerson("steer",*state,*p,std::exchange(loadedNote,{}));
             service->submit(std::move(c));
             effects.emit(Effect::Paper,hit.point,up,.77f);
+            audio.at(Sound::Paper,hit.point,.75f);
             notify("Delivering note  /  "+p->name);
+            return;
         } else {
             const V forward=Vector3Normalize(V{d.x,std::max(-.12f,d.y),d.z});
             V impulse=stamp ? d*34.f+up*11.f : forward*(heavy ? 137.f : 109.f)+up*(heavy ? 53.f : 43.f);
@@ -451,7 +465,7 @@ void Game::strike() {
             if (stamp) effects.emit(Effect::Confetti,hit.point,up,.68f,approved ? rgb(0x54b784) : rgb(0xfe623f));
             if (grumbo) notify(stamp ? "Grumbo: Employee of the minute!" : "Grumbo: My turn next!");
         }
-        audio.at(slap ? Sound::Slap : Sound::Hit,hit.point,slap ? .88f : .61f);
+        if (!stamp) audio.at(slap ? Sound::Slap : Sound::Punch,hit.point,slap ? .88f : heavy ? .93f : .72f);
         return;
     }
     if (hit.kind==HitKind::Object) {
@@ -463,7 +477,10 @@ void Game::strike() {
         }
     }
     if (!stamp) effects.emit(Effect::Dust,hit.point,hit.normal,.39f);
-    audio.at(slap ? Sound::Slap : Sound::Thud,hit.point,.52f);
+    if (!stamp) {
+        const Sound surface=hit.kind==HitKind::Object ? impactSound(floor->level.objects[hit.index]) : Sound::Thud;
+        audio.at(slap ? Sound::Slap : surface,hit.point,.52f);
+    }
 }
 
 void Game::primary() {
@@ -647,7 +664,7 @@ void Game::use() {
         case Use::Clock:
         case Use::Door:
             toggle();
-            audio.at(Sound::Door,at.pos);
+            audio.at(e.use==Use::Clock ? Sound::Slider : Sound::Door,at.pos);
             break;
         case Use::Coffee:
             audio.at(Sound::Coffee,at.pos,.85f);
@@ -678,8 +695,7 @@ void Game::use() {
                 passage={i,p->slot,p->id,p->projectID,p->root,{},at.local(player.eye().pos).z,p->desk};
             }
             s.switched=!s.switched;
-            audio.at(Sound::Key,at.point({-.06f,-.2f,.05f}),.65f);
-            audio.at(Sound::Door,at.pos,.62f);
+            audio.at(Sound::Fold,at.point({-.06f,-.2f,.05f}),.79f);
             break;
         }
         case Use::Intercom: case Use::Bell:

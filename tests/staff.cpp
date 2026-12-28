@@ -1,3 +1,4 @@
+#include "building.hpp"
 #include "staff_props.hpp"
 
 #include <cstdlib>
@@ -459,6 +460,60 @@ void checkSeatTransfer(Person person, const Staff &staff, const StaffMesh &mesh)
     }
 }
 
+void checkKeyPresses(const char *id, int expectedLeft, int expectedRight) {
+    currentPerson = id;
+    Person person;
+    person.id = id;
+    person.duty = Duty::Working;
+    const Staff staff = makeStaff(person);
+    Employee employee{};
+    employee.initialized = employee.connected = true;
+    employee.last = person.duty;
+    employee.sizes = staff.sizes;
+    const Pose seat{{1,.42f,2},ry(.9f)};
+    employee.bones = animate(person,seat,0,0,0,0);
+    auto touching = [&](Bone hand) {
+        const float wrist = -staff.sizes[hand].y*.5f;
+        for (const auto &surface : staff.body[hand].surfaces)
+            for (const auto &vertex : surface.vertices)
+                if (vertex.point.y < wrist-.060f && employee.bones[hand].point(vertex.point).y <= seat.pos.y+.765f)
+                    return true;
+        return false;
+    };
+    int left = 0, right = 0, quiet = 0, longest = 0;
+    // Sample one full reading cycle, including the gradual slowdown on each side of the pause.
+    constexpr double cycle = 2*PI/.91;
+    for (int frame=1; frame<=829; ++frame) {
+        const bool leftDown = touching(LForearm), rightDown = touching(RForearm);
+        const auto previous = employee.bones;
+        employee.bones = animate(person,seat,frame*cycle/829,0,0,0);
+        ++quiet;
+        for (Bone hand : {LForearm,RForearm}) {
+            const bool down = hand==LForearm ? leftDown : rightDown;
+            auto press = [&] { return employee.keyPress(hand,previous[hand],seat.pos.y); };
+            const auto point = press();
+            require(bool(point)==(!down && touching(hand)),"key sound differs from finger mesh contact");
+            if (!point) continue;
+            const V local = seat.local(*point);
+            require(std::abs(local.x)<.149f && std::abs(local.z+.47f)<.056f,"sound outside keyboard");
+            ++(hand==LForearm ? left : right);
+            quiet = 0;
+            employee.last = Duty::Standby;
+            require(!press(),"idle employee sounds a key");
+            employee.last = Duty::Working;
+            employee.connected = false;
+            require(!press(),"offline employee sounds a key");
+            employee.connected = true;
+            employee.wasFallen = true;
+            require(!press(),"fallen employee sounds a key");
+            employee.wasFallen = false;
+        }
+        longest = std::max(longest,quiet);
+    }
+    require(left==expectedLeft && right==expectedRight,"unexpected number of key presses");
+    require(longest>=100,"reading pause is not silent");
+}
+
 void checkActions(Person person, const Staff &staff) {
     person.duty = Duty::Working;
     const auto working = animate(person,{},.7,0,0,0);
@@ -507,6 +562,9 @@ void checkActions(Person person, const Staff &staff) {
 
 int main() {
     checkProps();
+    checkKeyPresses("test-staff",15,16);
+    checkKeyPresses("staff-0",15,15);
+    checkKeyPresses("staff-40",15,16);
     int peakTriangles = 0;
     int profileIrises = 0;
     for (int i = 0; i < 80; ++i) {

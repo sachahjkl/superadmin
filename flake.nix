@@ -137,6 +137,7 @@
         mkdir "$out"
         ln -s ${./assets}/*.jpg ${./assets}/executive/founder.jpg "$out/"
         ln -s ${./assets/hands}/*.png "$out/"
+        ln -s ${./assets/sound}/*/*.ogg "$out/"
         ln -s ${atlases}/*.png "$out/"
         rsvg-convert --stylesheet ${./assets/neon.css} ${./assets}/froment.svg -o "$out/neon.png"
         rsvg-convert ${./assets}/courtyard.svg -o "$out/courtyard.png"
@@ -228,6 +229,62 @@
       url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin";
       hash = "sha256-vgfgSOHlma1GNByNKhNWRQl6U4IhZ4t6zdGxkZxuGyE=";
     };
+    desktopItem = pkgs.makeDesktopItem {
+      name = "superadmin";
+      desktopName = "Superadmin";
+      comment = "Run OpenCode sessions from a first-person office";
+      exec = "superadmin";
+      icon = "superadmin";
+      categories = ["Development"];
+    };
+    speechPath = lib.makeBinPath [pkgs.pipewire pkgs.whisper-cpp];
+    # The CI executable uses nix-ld. Keep its libraries private to the game.
+    launcher = pkgs.stdenvNoCC.mkDerivation {
+      pname = "superadmin-launcher";
+      inherit version;
+      dontUnpack = true;
+      dontBuild = true;
+      nativeBuildInputs = [pkgs.copyDesktopItems pkgs.makeWrapper];
+      desktopItems = [desktopItem];
+      runtime = lib.makeLibraryPath (with pkgs; [
+        libx11
+        libxrandr
+        libxinerama
+        libxcursor
+        libxi
+        libxext
+        libglvnd
+        wayland
+        libxkbcommon
+        libdecor
+        alsa-lib
+        libpulseaudio
+        mesa
+      ]);
+      installPhase = ''
+        runHook preInstall
+        makeWrapper ${pkgs.coreutils}/bin/env "$out/bin/superadmin" \
+          --add-flags '"$HOME/.local/bin/superadmin-linux-x86_64"' \
+          --suffix NIX_LD_LIBRARY_PATH : "$runtime" \
+          --prefix PATH : ${lib.makeBinPath [pkgs.curl]}:${speechPath} \
+          --set-default SUPERADMIN_WHISPER_MODEL ${whisperModel}
+        install -Dm644 ${./assets/superadmin.svg} "$out/share/icons/hicolor/scalable/apps/superadmin.svg"
+        runHook postInstall
+      '';
+      doInstallCheck = true;
+      installCheckPhase = ''
+        export HOME="$TMPDIR/test home"
+        mkdir -p "$HOME/.local/bin"
+        ln -s ${pkgs.bash}/bin/bash "$HOME/.local/bin/superadmin-linux-x86_64"
+        "$out/bin/superadmin" -ec '
+          test "$1" = "--server=Test office"
+          test -s "$SUPERADMIN_WHISPER_MODEL"
+          test -n "$NIX_LD_LIBRARY_PATH"
+          command -v pw-record whisper-cli curl
+        ' launcher "--server=Test office"
+      '';
+      meta.mainProgram = "superadmin";
+    };
     superadmin = pkgs.stdenv.mkDerivation (native
       // {
         pname = "superadmin";
@@ -237,25 +294,19 @@
           ./build.sh build release
           runHook postBuild
         '';
-        desktopItems = [
-          (pkgs.makeDesktopItem {
-            name = "superadmin";
-            desktopName = "Superadmin";
-            comment = "Run OpenCode sessions from a first-person office";
-            exec = "superadmin";
-            icon = "superadmin";
-            categories = ["Development"];
-          })
-        ];
+        desktopItems = [desktopItem];
         installPhase = ''
           runHook preInstall
           install -Dm755 build/superadmin "$out/bin/superadmin"
           wrapProgram "$out/bin/superadmin" \
-            --prefix PATH : ${lib.makeBinPath [pkgs.pipewire pkgs.whisper-cpp]} \
+            --prefix PATH : ${speechPath} \
             --set SUPERADMIN_WHISPER_MODEL ${whisperModel}
           install -Dm644 ${./assets/superadmin.svg} "$out/share/icons/hicolor/scalable/apps/superadmin.svg"
           install -Dm644 README.md "$out/share/doc/superadmin/README.md"
           install -Dm644 ${./assets/README.md} "$out/share/doc/superadmin/artwork.md"
+          for group in ${./assets/sound}/*; do
+            install -Dm644 "$group/SOURCES.md" "$out/share/doc/superadmin/sound/$(basename "$group")/SOURCES.md"
+          done
           runHook postInstall
         '';
         doInstallCheck = true;
@@ -309,14 +360,14 @@
     };
   in {
     packages.${system} = {
-      inherit jolt formula ftlc superadmin plugin artwork;
+      inherit jolt formula ftlc superadmin launcher plugin artwork;
       desktop-inputs = desktop.inputs;
       inherit (android) apk publisher;
       web = web.package;
       default = superadmin;
     };
     checks.${system} = {
-      inherit jolt superadmin plugin;
+      inherit jolt superadmin launcher plugin;
       inherit (android) apk publisher;
       web = web.package;
       web-tests = pkgs.runCommand "superadmin-web-tests" {nativeBuildInputs = [pkgs.bun];} ''

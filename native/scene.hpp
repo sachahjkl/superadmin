@@ -178,6 +178,22 @@ struct Entity {
     int value = 0;
     float mass = 0;
     bool solid = true;
+    Finish material = Finish::Matte;
+
+    Finish contactFinish() const {
+        if (material != Finish::Matte) return material;
+        switch (use) {
+        case Use::Seat: case Use::Lamp: case Use::Fan: case Use::Vending: case Use::Equipment:
+        case Use::Copier: case Use::Lift: case Use::Screen: case Use::Command: case Use::Radio:
+        case Use::Intercom: case Use::Dryer: case Use::Bell: case Use::Bin:
+            return Finish::Metal;
+        case Use::Toilet: case Use::Sink: case Use::Plant: return Finish::Ceramic;
+        case Use::Coffee: return mass > 0 ? Finish::Ceramic : Finish::Metal;
+        case Use::Door: case Use::Clock: case Use::Throne: return Finish::Wood;
+        case Use::Paper: case Use::Tray: return Finish::Paper;
+        default: return mass > 0 ? Finish::Plastic : Finish::Matte;
+        }
+    }
 };
 struct Label {
     Pose pose;

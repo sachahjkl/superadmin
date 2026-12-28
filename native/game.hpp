@@ -64,7 +64,7 @@ enum class Moment {
     Profile, Turn, Carry, Laugh, Bending, Reach, Touch, Chair, Chase, CommandPage,
     Stamp, Damage, Repair, Shock, HipFire, OutsideFire, Spall, LcdOff, LcdColour, LcdMotion, LcdSettings, LcdTouch,
     TeleportFirst, TeleportThird, Cabin, Ride, ExpressClosed, ExpressOpening, ExpressOpen,
-    Lean, PushOff, Present, Pump, Charging, Wave
+    Lean, PushOff, Present, Pump, Charging, Wave, Mixer, MixerTouch
 };
 struct Shot {
     string name;
@@ -213,6 +213,7 @@ private:
     void release(bool launch);
     V weaponPoint(V point) const;
     void shoot();
+    void impactAudio(const Hit &contact);
     void fireSandbox();
     void advanceSandbox(float dt,float previousAttack);
     void sandboxImpact(const Hit &contact,V direction,bool pressure);

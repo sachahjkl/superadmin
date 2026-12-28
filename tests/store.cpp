@@ -60,13 +60,17 @@ const SavedFloor furnished{
 
 const SavedFloor another{"floor/second", {{"floor mat", "", "", {{1, 0, 2}, identity}}}, 3, true};
 const Settings adjusted{1.25f, 82.0f, 0.25f, 1.5f, false, false, false, false, false, true, true, 1, 83, 0, false,
-                        Settings::Layout::Touch, {false, 78}, {true, 43}};
+                        Settings::Layout::Touch, {false, 78}, {true, 43}, {}, 0, .35f, .72f, .91f};
 
 void expectSettings(const Settings &actual, const Settings &expected) {
     assert(actual.desk==expected.desk);
     assert(actual.sensitivity == expected.sensitivity);
     assert(actual.fov == expected.fov);
     assert(actual.volume == expected.volume);
+    assert(actual.effectsVolume == expected.effectsVolume);
+    assert(actual.ambienceVolume == expected.ambienceVolume);
+    assert(actual.radioVolume == expected.radioVolume);
+    assert(actual.alertVolume == expected.alertVolume);
     assert(actual.brightness == expected.brightness);
     assert(actual.bob == expected.bob);
     assert(actual.effects == expected.effects);
@@ -357,6 +361,40 @@ void lcdSettings(TempState &temp) {
     expectFloor(reopened.read(furnished.key), furnished);
 }
 
+void audioSettings(TempState &temp) {
+    temp.use("audio");
+    Settings saved = adjusted;
+    saved.desk.height = Desk::rise;
+    saved.desk.adjust(0, 2, -1, Desk::travel);
+    std::swap(saved.desk.mounts[0].feed, saved.desk.mounts[14].feed);
+    {
+        Store store;
+        store.saveSettings(saved);
+        assert(store.lastError().empty());
+    }
+    {
+        sqlite3 *raw = nullptr;
+        const int code = sqlite3_open(temp.database.c_str(), &raw);
+        std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database(raw, sqlite3_close);
+        setup(code == SQLITE_OK, "Open isolated database for audio migration");
+        setup(sqlite3_exec(raw, "ALTER TABLE settings DROP COLUMN effects_volume;"
+                                "ALTER TABLE settings DROP COLUMN ambience_volume;"
+                                "ALTER TABLE settings DROP COLUMN radio_volume;"
+                                "ALTER TABLE settings DROP COLUMN alert_volume;",
+                           nullptr, nullptr, nullptr) == SQLITE_OK, "Restore pre-mixer settings");
+    }
+    {
+        Store store;
+        Settings expected = saved;
+        expected.resetMix();
+        expectSettings(store.settings(), expected);
+        store.saveSettings(saved);
+        assert(store.lastError().empty());
+    }
+    Store reopened;
+    expectSettings(reopened.settings(), saved);
+}
+
 void layouts(TempState &temp) {
     temp.use("layouts");
     Settings settings = adjusted;
@@ -452,6 +490,13 @@ void rejectedWrites() {
         expectSettings(store.settings(), adjusted);
         assert(store.lastError().empty());
     };
+    for (auto channel : {&Settings::effectsVolume, &Settings::ambienceVolume, &Settings::radioVolume, &Settings::alertVolume}) {
+        for (float value : {-.01f, 1.01f, std::numeric_limits<float>::quiet_NaN()}) {
+            Settings invalid = adjusted;
+            invalid.*channel = value;
+            rejectSetting(invalid);
+        }
+    }
     Settings bad = adjusted;
     bad.desk.mounts[1].feed=0;
     rejectSetting(bad);
@@ -611,6 +656,7 @@ int main() {
     homeFallback(temp);
     legacySettings(temp);
     lcdSettings(temp);
+    audioSettings(temp);
     layouts(temp);
     rejectedWrites();
     corruptReads(temp);

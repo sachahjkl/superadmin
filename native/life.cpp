@@ -443,14 +443,25 @@ void updateGroup(Floor &floor,DeskGroup &group,const Snapshot &state,Pose eye,do
         employee.resting = rest;
 
         const float before = employee.stand;
+        const float roll = employee.chairOffset;
         moveEmployee(employee,station,player,duty,dt,audio);
         rollChair(floor,index,player,seatIndex,before,probe);
+        if (distance < 7 && (roll < .06f) != (employee.chairOffset < .06f))
+            audio.at(Sound::Scrape,station.seat.pos,.53f);
         if (employee.chairHome && employee.stand < before && employee.chairOffset > chairTravel(employee.stand)+.012f)
             employee.stand = before;
         employee.gesture = approach(employee.gesture,1,dt*3.2f);
         const Pose anchor = station.seat.at(employee.offset,ry(employee.turn));
         trackPlayer(employee,anchor,eye,duty,time,dt,seed);
+        const Pose left = employee.bones[LForearm], right = employee.bones[RForearm];
         poseEmployee(floor,employee,index,*person,anchor,time);
+        if (distance < 4.5f) {
+            for (Bone hand : {LForearm,RForearm}) {
+                const Pose &previous = hand==LForearm ? left : right;
+                if (auto point = employee.keyPress(hand,previous,station.seat.pos.y))
+                    audio.at(Sound::Key,*point,employee.seesPlayer ? .42f : .23f);
+            }
+        }
         employee.initialized = true;
     }
 }

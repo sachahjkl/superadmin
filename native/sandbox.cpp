@@ -69,8 +69,8 @@ void Game::fireSandbox() {
             }
         }
     }
-    if (!pressure && path.contact.kind!=HitKind::Person && path.contact.kind!=HitKind::Miss)
-        audio.at(Sound::Hit,path.contact.point,.61f);
+    // The pellets share a report. One surface response keeps the action audible.
+    if (!pressure) impactAudio(path.contact);
     muzzle=path.clear ? (pressure ? .5f : 1.f) : 0;
     const float kick=pressure ? .047f : .074f;
     recoil+=kick;
@@ -79,6 +79,7 @@ void Game::fireSandbox() {
 }
 
 void Game::advanceSandbox(float dt,float previousAttack) {
+    if (tool==Tool::Shotgun && previousAttack>.49f && attack<=.49f) audio.sound(Sound::Rack);
     if (tool==Tool::Shotgun && previousAttack>.42f && attack<=.42f) {
         const auto port=equipment::viewFrame(tool).point({.027f,.036f,-.062f});
         effects.emit(Effect::Casing,weaponPoint(port),rotate(player.eye().rot,{.84f,.46f,.14f}),1.6f);

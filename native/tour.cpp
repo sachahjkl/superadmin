@@ -65,6 +65,8 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"16-settings",office,65,Tool::Hands,false,false,Page::Settings},
         {"16-lcd",office,65,Tool::Hands,false,false,Page::Settings,{},Moment::LcdSettings},
         {"16-lcd-touch",office,65,Tool::Hands,false,false,Page::Settings,{},Moment::LcdTouch},
+        {"16-audio",office,65,Tool::Hands,false,false,Page::Settings,{},Moment::Mixer},
+        {"16-audio-touch",office,65,Tool::Hands,false,false,Page::Settings,{},Moment::MixerTouch},
         {"17-casio",office,59,Tool::Hands,true,false,Page::Closed,{},Moment::Watch},
         {"18-work",gaze(employee->seat,{.274f,1.15f,-.511f},{.545f,1.09f,-.958f}),50,Tool::Hands,false},
         {"19-pair",gaze(employee->seat,{.25f,1.29f,-.26f},{.263f,1.067f,-.987f}),56,Tool::Hands,false},
@@ -343,8 +345,13 @@ void Game::capture() {
         arrange(false);
     } else if (s.overlay) hud();
     if (s.menu!=Page::Closed) {
-        if (s.moment==Moment::LcdTouch) settings.layout=Settings::Layout::Touch;
+        if (s.moment==Moment::LcdTouch || s.moment==Moment::MixerTouch) settings.layout=Settings::Layout::Touch;
         if (s.moment==Moment::LcdSettings || s.moment==Moment::LcdTouch) menu.showLcdSettings(settings.layout);
+        if (s.moment==Moment::Mixer || s.moment==Moment::MixerTouch) {
+            settings.ambienceVolume=.72f;
+            settings.radioVolume=.47f;
+            menu.showAudioSettings(settings.layout);
+        }
         menu.draw(renderer->type(),*service,state,&floor->level,s.id,settings);
         if (!menu.ready()) {
             if (clock>nextStamp+8) throw std::runtime_error("The training panel did not finish loading.");
@@ -488,6 +495,7 @@ void Game::scenario() {
             loadedNote="Check the east wing as well.";
             strike();
             expect(loadedNote.empty(),"note was not delivered");
+            service->advanceWorkday(1);
             advance();
             break;
         }

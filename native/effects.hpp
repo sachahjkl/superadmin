@@ -5,6 +5,7 @@ namespace office {
 
 struct Hit;
 struct Floor;
+class Physics;
 struct View;
 
 enum class Effect {
@@ -32,7 +33,7 @@ public:
     // Both endpoints are world positions. One cable stays live until cleared.
     void cable(V from, V to);
     void clearCable();
-    void update(float dt);
+    std::optional<V> update(float dt, const Physics *world = nullptr);
     // The active 3D target must have a sampleable depth texture.
     void project(const View &view, RenderTexture scene, Shader shader) const;
     // Called in a depth-tested 3D pass. Keep the current framebuffer and camera.

@@ -23,6 +23,7 @@ Run its live HTTP checks on a private server. A normal build needs no running Op
 - [Scene](scene.md): the look of the office, interaction, materials and simulation.
 - [Player](player.md): camera placement, floating hands, strikes and rubber stamp impressions.
 - [Field repairs](repairs.md): robot impacts, desk recovery and collision sounds.
+- [Sound](sound.md): recorded layers, spatial playback and mixing.
 - [Facilities](facilities.md): Grumbo's errands and separation from real sessions.
 - [Grumbo](grumbo-model.md): character proportions, movement and hand-held props.
 - [Layout](layout.md): control layout, input devices and settings.

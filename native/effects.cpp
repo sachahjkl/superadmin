@@ -89,10 +89,13 @@ struct Pool {
         }
     }
 
-    void update(float dt) {
+    void update(float dt) { update(dt, [](const T &) { return false; }); }
+
+    template<class Contact>
+    void update(float dt, Contact contact) {
         for (size_t i = 0; i < size;) {
             T &entry = entries[i];
-            if (dt >= entry.life-entry.age) {
+            if (dt >= entry.life-entry.age || contact(entry)) {
                 entry = entries[--size];
             } else {
                 entry.age += dt;
@@ -157,12 +160,7 @@ struct Decal {
 };
 
 bool hardSurface(const Entity &object) {
-    switch (object.use) {
-        case Use::Seat: case Use::Lamp: case Use::Fan: case Use::Vending: case Use::Equipment:
-        case Use::Copier: case Use::Lift: case Use::Screen: case Use::Command: case Use::Radio:
-        case Use::Intercom: case Use::Dryer: case Use::Bell: case Use::Bin: return true;
-        default: return false;
-    }
+    return object.contactFinish() == Finish::Metal;
 }
 
 struct Burst {
@@ -692,7 +690,7 @@ void Effects::emit(Effect effect, V pos, V normal, float scale, Color tint) {
             burst({ShapeFX::Cloud,4,.34f,.038f,.85f,.18f,.76f,1.66f,rgb(0xcbc7c2,76)});
             break;
         case Effect::Casing:
-            burst({ShapeFX::Brass,1,.68f,.012f,2.3f,.33f,-9.8f,.2f,rgb(0xe6b95d)});
+            burst({ShapeFX::Brass,1,1.56f,.012f,2.3f,.33f,-9.8f,.2f,rgb(0xe6b95d)});
             break;
         case Effect::Arrival:
             form(ShapeFX::Ring,.79f,.84f,rgb(0xb8ffe1,212));
@@ -740,12 +738,26 @@ void Effects::clearCable() {
     impl->cable.reset();
 }
 
-void Effects::update(float dt) {
-    if (!std::isfinite(dt) || dt <= 0) return;
-    impl->particles.update(dt);
+std::optional<V> Effects::update(float dt, const Physics *world) {
+    if (!std::isfinite(dt) || dt <= 0) return {};
+    std::optional<V> landed;
+    // Use the rendered path so a desk can catch a case before it reaches the floor.
+    impl->particles.update(dt, [&](const Particle &p) {
+        if (!world || p.shape != ShapeFX::Brass) return false;
+        Particle next = p;
+        next.age += dt;
+        const V from = location(p), delta = location(next) - from;
+        const float distance = Vector3Length(delta);
+        if (distance < .00001f) return false;
+        const auto hit = world->pick({from,delta / distance},distance);
+        if (hit.kind == HitKind::Miss) return false;
+        landed = hit.point;
+        return true;
+    });
     impl->marks.update(dt);
     impl->stains.update(dt);
     impl->beams.update(dt);
+    return landed;
 }
 
 size_t Effects::count() const {

@@ -131,6 +131,10 @@ constexpr SettingNumber settingNumbers[] = {
     {&Settings::fov, 1, 179},
     {&Settings::volume, 0, 1},
     {&Settings::brightness, 0, 10},
+    {&Settings::effectsVolume, 0, 1},
+    {&Settings::ambienceVolume, 0, 1},
+    {&Settings::radioVolume, 0, 1},
+    {&Settings::alertVolume, 0, 1},
 };
 
 constexpr bool Settings::*settingFlags[] = {
@@ -195,6 +199,17 @@ void addLayoutSetting(sqlite3 *db) {
     if (!column.row()) exec(db, "ALTER TABLE settings ADD COLUMN layout INTEGER NOT NULL DEFAULT 0");
 }
 
+void addAudioSettings(sqlite3 *db) {
+    Statement column(db, "SELECT 1 FROM pragma_table_info('settings') WHERE name = 'effects_volume'");
+    if (column.row()) return;
+    exec(db, R"sql(
+        ALTER TABLE settings ADD COLUMN effects_volume REAL NOT NULL DEFAULT 1;
+        ALTER TABLE settings ADD COLUMN ambience_volume REAL NOT NULL DEFAULT 1;
+        ALTER TABLE settings ADD COLUMN radio_volume REAL NOT NULL DEFAULT 1;
+        ALTER TABLE settings ADD COLUMN alert_volume REAL NOT NULL DEFAULT 1;
+    )sql");
+}
+
 void addLcdSettings(sqlite3 *db) {
     Statement column(db, "SELECT 1 FROM pragma_table_info('settings') WHERE name = 'aberration'");
     if (column.row()) return;
@@ -244,6 +259,7 @@ struct Store::Impl {
             addGraphicsSettings(raw);
             addLayoutSetting(raw);
             addLcdSettings(raw);
+            addAudioSettings(raw);
             transaction.commit();
         } catch (const std::runtime_error &failure) {
 #ifdef __EMSCRIPTEN__
@@ -273,7 +289,8 @@ Settings Store::settings() const {
     Settings result;
     impl->run("Read settings", [&](sqlite3 *db) {
         Statement query(db, R"sql(
-            SELECT sensitivity, fov, volume, brightness, bob, effects, lcd, hints, shadows, invert, fullscreen,
+            SELECT sensitivity, fov, volume, brightness, effects_volume, ambience_volume, radio_volume, alert_volume,
+                   bob, effects, lcd, hints, shadows, invert, fullscreen,
                    occlusion, quality, resolution, frame_limit, layout, aberration, vibration,
                    aberration_strength, vibration_strength
             FROM settings WHERE id = 1
@@ -324,10 +341,11 @@ void Store::saveSettings(const Settings &settings) {
             require(effect.strength >= 0 && effect.strength <= 100, "LCD strength is out of range");
         Statement write(db, R"sql(
             REPLACE INTO settings
-            (id, sensitivity, fov, volume, brightness, bob, effects, lcd, hints, shadows, invert, fullscreen,
+            (id, sensitivity, fov, volume, brightness, effects_volume, ambience_volume, radio_volume, alert_volume,
+                 bob, effects, lcd, hints, shadows, invert, fullscreen,
                  occlusion, quality, resolution, frame_limit, layout, aberration, vibration,
                  aberration_strength, vibration_strength)
-            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         )sql");
         int index = 1;
         for (const auto &number : settingNumbers) {

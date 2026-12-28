@@ -1,10 +1,10 @@
 function(embed_office target assets fonts)
-    file(GLOB images LIST_DIRECTORIES false CONFIGURE_DEPENDS
-        "${assets}/*.png" "${assets}/*.jpg")
-    if(NOT images)
-        message(FATAL_ERROR "No office images in ${assets}")
+    file(GLOB office LIST_DIRECTORIES false CONFIGURE_DEPENDS
+        "${assets}/*.png" "${assets}/*.jpg" "${assets}/*.ogg")
+    if(NOT EXISTS "${assets}/inside.ogg" OR NOT EXISTS "${assets}/founder.jpg")
+        message(FATAL_ERROR "Missing office images or recordings in ${assets}")
     endif()
-    set(inputs ${images}
+    set(inputs ${office}
         "${fonts}/DejaVuSans.ttf"
         "${fonts}/DejaVuSansCondensed-Bold.ttf"
         "${fonts}/DejaVuSansMono.ttf")
@@ -26,7 +26,7 @@ function(embed_office target assets fonts)
             message(FATAL_ERROR "Missing office file: ${path}")
         endif()
         get_filename_component(name "${path}" NAME)
-        if(path IN_LIST images)
+        if(path IN_LIST office)
             set(prefix office)
         else()
             set(prefix fonts)

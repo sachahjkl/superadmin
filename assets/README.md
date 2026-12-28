@@ -34,3 +34,13 @@ The artists published them under [CC0 1.0](https://creativecommons.org/publicdom
 | [Terrazzo Tiles](https://polyhaven.com/a/terrazzo_tiles) | Amal Kumar |
 
 `native/building.cpp` places each pair of maps in matching atlas cells. Keep the two files together.
+
+## Sound recordings
+
+The game uses 48 kHz mono Ogg Vorbis recordings. The source lists give each creator, licence and edit.
+
+- [Weapons, impacts and electricity](sound/action/SOURCES.md)
+- [Footsteps, clothing and contact sounds](sound/foley/SOURCES.md)
+- [Keyboards, doors and office equipment](sound/office/SOURCES.md)
+- [Ambience, machinery and radio](sound/rooms/SOURCES.md)
+- [Coffee, water and Grumbo](sound/water/SOURCES.md)

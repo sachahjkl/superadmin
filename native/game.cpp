@@ -8,6 +8,9 @@
 
 namespace office {
 namespace {
+Volumes volumes(const Settings &settings) {
+    return {settings.volume,settings.effectsVolume,settings.ambienceVolume,settings.radioVolume,settings.alertVolume};
+}
 bool includes(const Floor &floor,const string &id,const Snapshot &state) {
     auto p=state.find(id);
     if (!p) return false;
@@ -188,7 +191,7 @@ void Game::observe() {
             catalog=std::move(resources->catalog);
             prefs.fullscreen=prefs.fullscreen || !options.windowed;
             renderer=std::make_unique<Renderer>(*signs,*resources);
-            audio.volume(prefs.volume);
+            audio.volume(volumes(prefs));
         }
     }
     if (renderer) {
@@ -675,7 +678,7 @@ bool Game::runFrame(bool controls) {
                                         menuNotice(notifications,clock));
             decide(decision);
             if (!automated && previous==Page::Settings && menu.page()!=previous) builder.save(prefs);
-            audio.volume(prefs.volume);
+            audio.volume(volumes(prefs));
         }
         if (renderer) overlay();
     }

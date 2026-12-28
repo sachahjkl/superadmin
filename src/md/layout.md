@@ -9,14 +9,15 @@ Reserve amber text for an active selection. Do not use coloured edge accents.
 Reserve space for the icon as well as the full action label. Truncate variable session titles only
 when they exceed the available space.
 
-Show the shape and finish of each of the seven tools and each office prop before a player
+Show the shape and finish of each tool and each office prop before a player
 chooses one. Use the office models for props and tools. Use a clenched hand for the unarmed slot.
 Render these small 3D images in advance. Share the resulting two sheets between menus and actions.
 A defibrillator with paddles identifies a restart. Separate picking up a chair from sitting down.
 Show both choices when both make sense. A player can lift a chair without first selecting a tool.
 Keep the image of the action next to its name when the result is easy to confuse.
 Use the three preview lines to distinguish lifting a chair from sitting, drinking coffee from offering it,
-and the two stamp impressions.
+and the two stamp impressions. Fit the full description at touch size. Both sandbox weapons keep
+sessions running. Leave this distinction visible before a player equips one.
 
 ## Status display
 
@@ -63,6 +64,13 @@ A continuous horizontal panorama loops without a cut. A baked blur keeps the cos
 of the office size. Keep the title, controls and saved servers sharp at display resolution.
 Use large controls with a neutral graphite finish. Avoid a solid green screen. Keep the company
 icon green. A saved server takes one tap to open. Offer other servers and training separately.
+
+## Audio mixer
+
+Keep the master level on the main Settings page for quick changes. Put the mixer beside it.
+Use the same master value on both pages. Give effects, ambience, radio and alerts independent levels.
+Start each channel at full level so existing players keep their saved volume.
+Reset only the four channels. A player who muted the master must stay muted after a reset.
 
 ## Input
 

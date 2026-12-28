@@ -189,6 +189,24 @@ void trajectories() {
           "A chase shot originated from the camera.");
 }
 
+void casings() {
+    Level level;
+    level.wall({},{0,-.05f,0},{9,.1f,9},GRAY);
+    level.wall({},{0,.71f,0},{9,.08f,9},GRAY);
+    Physics physics;
+    physics.reset(level);
+    Effects effects;
+    effects.emit(Effect::Casing,{0,1.42f,0},{.9f,.4f,0});
+    int impacts=0;
+    for (int i=0; i<200; ++i) {
+        if (auto contact=effects.update(1.f/120,&physics)) {
+            ++impacts;
+            check(std::abs(contact->y-.75f)<.002f,"The case rang under the desk.");
+        }
+    }
+    check(impacts==1 && effects.count()==0,"A case must ring once at the first contact.");
+}
+
 void impacts() {
     Floor floor;
     Effects effects;
@@ -363,6 +381,7 @@ int main(int argc, char **argv) {
     capacity();
     invalidInputs();
     trajectories();
+    casings();
     impacts();
     surfaces();
     if (argc == 2 && string_view(argv[1]) == "--graphics") graphics();

@@ -62,6 +62,11 @@ struct Settings {
     };
     LcdEffect aberration{true, 20}, vibration{true, 15};
     Desk desk;
+    float effectsVolume = 1, ambienceVolume = 1, radioVolume = 1, alertVolume = 1;
+
+    constexpr void resetMix() {
+        effectsVolume = ambienceVolume = radioVolume = alertVolume = 1;
+    }
 
     constexpr bool touchLayout() const {
 #if defined(__ANDROID__)
@@ -124,6 +129,7 @@ public:
     bool ready() const;
     void open(Page page, const Snapshot &snapshot, const string &id);
     void showLcdSettings(Settings::Layout layout);
+    void showAudioSettings(Settings::Layout layout);
     void close();
     Decision draw(const Type &type, Runtime &runtime, const std::shared_ptr<const Snapshot> &snapshot,
                   const Level *level, const string &focus, Settings &settings, const Toast *notice = nullptr);

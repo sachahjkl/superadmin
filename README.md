@@ -13,7 +13,7 @@ The `build` field in [latest.json](https://workhorse.panthera-python.ts.net/supe
 - **Linux x86-64:** Install `superadmin-linux-x86_64` as `~/.local/bin/superadmin` with mode `0755`.
   Keep the directory writable only by your user. Install `curl`, the X11 and Wayland client libraries and an OpenGL driver.
   A live launch checks for a signed update in the background. Restart the game to use the new build.
-  Run `superadmin --update` to check now. Nix installations use the Nix package manager instead.
+  Run `superadmin --update` to check now. On NixOS, use the [portable launcher](#nixos-launcher-for-the-portable-download).
 - **Apple silicon, macOS 14 or later:** Open `Superadmin-macos-arm64.zip`. Move **Superadmin** to **Applications**.
   The app has an ad hoc signature and no Apple notarization. If macOS blocks the first launch, verify the download first.
   Use **System Settings → Privacy & Security → Open Anyway** for this app. Sparkle checks for updates during live play.
@@ -88,6 +88,17 @@ Two tools can act immediately:
   When locked, left-click or tap Fire to interrupt that execution. Release aim to change targets.
   An interrupt keeps session history and queued input. An unaimed shot only affects the office.
 
+### Dictate a draft
+
+Open a message, a note or the first task for a new session. Select **Dictate**.
+If prompted, allow speech and microphone access. Speak, then select **Stop** or finish in the system recognizer.
+Review the draft before sending it. **Cancel** discards the recording. Dictation never submits a request.
+
+- **Android and browser:** Open the text editor first. The speech provider can process your audio. Keep secrets out of recordings.
+- **Mac:** Use a language that supports on-device speech recognition.
+- **Linux:** The Nix package and launcher include PipeWire, Whisper and a multilingual model.
+  For a standalone download, install `pw-record` and `whisper-cli`. Set `SUPERADMIN_WHISPER_MODEL` to a local multilingual model file.
+
 ## Controls
 
 | Action | Keyboard and mouse | Touch |
@@ -95,10 +106,10 @@ Two tools can act immediately:
 | Move and look | WASD and mouse. Hold Shift to run. | Drag the lower-left stick. Push farther to run. Drag open space to look. |
 | Jump, crouch, fly through walls | Space, Ctrl, V | Jump, Crouch, Noclip |
 | Switch first and third person | F5 | Camera |
-| Use an object or inspect a session | E to use, T to inspect | Use or Inspect |
+| Use an object or inspect a session | E to use, T to inspect | Tap the action label or the Use or Inspect icon. |
 | Dispatch, next request, return | Tab, F, Backspace or Mouse 4 | Dispatch, Attention, Back |
 | Check the time | Hold C. | Hold the watch. |
-| Choose equipment | Q, number keys 1–7 or wheel | Tools |
+| Choose equipment | Q, number keys 1–9 or wheel | Tools |
 | Visit the executive office | F6 | Dispatch → Places → Executive office |
 | Sit on a chair or stand up | E to sit. Move to stand. | Tap Sit. Move to stand. |
 | Lift a chair or another object, then release it | G, then G again | Pick up, then Drop |
@@ -110,9 +121,30 @@ Use Shift + 1–9 to pin a session. During play, use Alt + 1–9 to visit it. On
 
 ## Around the office
 
-- **Executive office:** Sit on the throne.
-  The 15 screens show requests first, then running work and available employees. Aim at a screen and press E or tap Inspect.
-  Change pages with Page Up and Page Down or the desk buttons. Press F6 to return to the atrium.
+### Travel and the executive office
+
+- **Passenger lift:** Press **Call**. Walk fully inside and clear the threshold.
+  Select an occupied floor with **−** or **+**, then press **Go**. Use **Open** to reopen the doors.
+  Press the burgundy **Executive office** button inside the car to ride upstairs.
+  The crown outside the lift takes the express route.
+- **Express doors:** Equip the label maker. Right-click or tap **Destination** and select a session.
+  Face a clear wall. Left-click or tap **Fit**. Use the handle, wait for the panels to fold, then walk through.
+  If you opened the door at the threshold, step back first. Use the handle again to close it.
+- **Executive office:** Sit on the throne. The 15 screens show requests first, followed by active work and available employees.
+  Aim at a screen and press E or tap **Inspect**. Use Page Up and Page Down or the desk buttons to change pages.
+- **Screens and seat:** While seated, press M or tap **Arrange**. Use **Raise** and **Lower** or the arrow keys to adjust the seat.
+  Select a screen. Select another to swap their feeds, or use the controls to move the arm.
+  **Read** zooms in. Tap or click the picture to return. **Return** retracts that arm. **Done** closes the controls.
+  The office saves the arrangement and seat height.
+- **Gallery:** Enter the trophy room through the gilt doorway. The grandfather clock hides a second passage.
+  Use the winding key to open it. Inside the bunker, use **Exit** to reopen it.
+
+### Equipment and employees
+
+- **Employees:** Inspect a session at its desk or follow its employee into the aisle. Walking does not change the session.
+- **Pump shotgun (8):** Fire a spread of pellets. Hold aim for a narrower spread.
+- **Impulse cannon (9):** Fire to charge a pressure wave. The wave pushes people and furniture.
+  Both weapons affect only the office. Only the aimed service pistol can interrupt an execution.
 - **Coffee:** Equip the mug. Look away from employees and left-click or tap the mug for a sprint boost.
   Aim away from monitors and in trays too. They also target sessions.
   Offer coffee to a nearby idle employee to open a Steer draft. Only **Send steer** submits it.
@@ -124,7 +156,9 @@ Use Shift + 1–9 to pin a session. During play, use Alt + 1–9 to visit it. On
 - **Grumbo:** Follow the facilities goblin on his rounds. Use the interaction button to tease him or help him up.
   Coffee speeds up his errands. Grumbo has no OpenCode session.
 
-## Diagnostics and graphics
+The safety sign at HR counts full days since the last incident in this building. Training starts with a sample count.
+
+## Diagnostics, graphics and sound
 
 On Linux, run `superadmin --check-service` with the same server options to check session, running and attention counts.
 If sign-in fails, check the address and password. If only shared addresses fail, check the plugin.
@@ -136,7 +170,14 @@ In **Settings**, choose **Auto**, **Desktop** or **Touch** for the controls.
 Auto uses touch on Android and a mouse on Linux. In the browser, Auto follows the primary pointer.
 In **Settings → Graphics**, choose **Economy**, **Balanced** or **High**.
 If movement stutters, lower the render scale or disable shadows and ambient occlusion.
-Set a frame limit to reduce GPU use. On Linux, use `--no-audio` to start without an audio device.
+Set a frame limit to reduce GPU use.
+
+In **Graphics → LCD settings**, adjust **Chromatic aberration** and **Image vibration** separately.
+Disable either effect or set its strength to zero. These controls affect the screens inside the office.
+
+In **Controls → Audio mixer**, adjust the master volume, effects, ambience, radio and alerts.
+**Reset mix** restores the four channel levels and keeps your master volume.
+On Linux, use `--no-audio` to start without an audio device.
 
 ## Build and run
 
@@ -150,6 +191,19 @@ nix develop --accept-flake-config
 ./build.sh
 ./build/superadmin --training
 ```
+
+### NixOS launcher for the portable download
+
+Enable `programs.nix-ld.enable` on the host. From the repository root, install the signed download and the launcher:
+
+```sh
+install -Dm700 ~/Downloads/superadmin-linux-x86_64 ~/.local/bin/superadmin-linux-x86_64
+nix profile add --accept-flake-config --option post-build-hook '' .#launcher
+superadmin --version
+```
+
+The launcher supplies the runtime libraries and speech tools. The portable game updates its own file on the next live launch.
+If you install the full `.#superadmin` package instead, update it through Nix.
 
 ### Android
 
@@ -189,7 +243,7 @@ The workhorse service checks the repository, current commit, workflow result and
 It signs the APK, the Linux update manifest and the Mac update archive locally.
 See [private updates](src/md/updates.md) for the trust boundary and file names.
 
-Use `./build/admintool portable` in `nix develop .#desktop` for a debug build with embedded artwork.
+Use `./build/admintool portable` in `nix develop --accept-flake-config .#desktop` for a debug build with embedded assets.
 The CI release uses the target system compiler. The Apple silicon runner also verifies the application signature.
 Keep the signing files outside the checkout and all Nix inputs. Never upload local build directories.
 
@@ -197,4 +251,5 @@ Keep the signing files outside the checkout and all Nix inputs. Never upload loc
 
 Read the [contributor rules](AGENTS.md) and [design notes](src/md/README.md).
 In the Linux development shell, run `./build/admintool test` for fast tests and `./build/admintool check` before delivery.
-Use isolated headless displays for graphics checks. Test live changes only against an isolated server with synthetic sessions.
+The checks include a workday and 111 training views. Use isolated headless displays for graphics checks.
+Test live changes only against an isolated server with synthetic sessions.

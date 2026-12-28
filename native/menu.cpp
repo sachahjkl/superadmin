@@ -9,17 +9,6 @@ using namespace menus;
 
 constexpr std::array<const char *, 5> filterNames{"All", "Needs you", "Running", "Standby", "History"};
 constexpr std::array<const char *, 5> inspectorTabs{"Conversation", "Changes", "Requests", "Inbox", "Session"};
-constexpr std::array<const char *, int(Tool::Count)> toolDescriptions{
-    "Use switches, doors and office equipment.",
-    "Aim, then fire to interrupt the targeted execution.",
-    "Pick up chairs. Choose Sit down to take a seat.",
-    "Choose a destination and place a service door.",
-    "Prepare a note for the session you target.",
-    "Drink to sprint or offer coffee to an employee.",
-    "Leave an ACCEPTÉ or REFUSÉ stamp on a surface.",
-    "Fire a spread of pellets. Aim to narrow the spread. Sessions keep running.",
-    "Fire a pressure wave after a short charge. Push props and staff. Sessions keep running."
-};
 
 enum class Pane { Replies, Diff, Requests, Inbox, Session };
 
@@ -98,7 +87,8 @@ struct Menu::Impl {
     bool captured = false, inspected = false, child = false;
     bool follow = true, landmarks = false, reset = false, spawnProps = false, setPins = false;
     int settingsTab = 0;
-    bool lcdPage = false;
+    enum class Panel { Main, Lcd, Audio };
+    Panel panel = Panel::Main;
     Filter filter = Filter::All;
     Pane pane = Pane::Replies;
     List picker = List::None;
@@ -139,7 +129,7 @@ struct Menu::Impl {
         presses.cancel();
         focus.reset();
         settingsTab = 0;
-        lcdPage = false;
+        panel = Panel::Main;
         setPins = false;
         reveal = follow = true;
         boardTop = documentTop = pickerTop = inboxTop = reviewNext = 0;
@@ -157,7 +147,7 @@ struct Menu::Impl {
         child = !id.empty();
         reset = spawnProps = setPins = false;
         settingsTab = 0;
-        lcdPage = false;
+        panel = Panel::Main;
         follow = true;
         pane = Pane::Replies;
         confirm = Confirm::None;
@@ -204,9 +194,9 @@ struct Menu::Impl {
     }
 
     void goBack() {
-        if (current == Page::Settings && lcdPage) {
-            lcdPage = false;
-            focus.id = "lcd.open";
+        if (current == Page::Settings && panel != Panel::Main) {
+            focus.id = panel == Panel::Audio ? "audio.open" : "lcd.open";
+            panel = Panel::Main;
             return;
         }
         if (current == Page::Inspect && pane == Pane::Requests && inspector.form.review != Document::None) {
@@ -431,7 +421,14 @@ void Menu::close() { impl->close(); }
 
 void Menu::showLcdSettings(Settings::Layout layout) {
     impl->applyLayout(layout);
-    impl->lcdPage = true;
+    impl->settingsTab = 0;
+    impl->panel = Impl::Panel::Lcd;
+}
+
+void Menu::showAudioSettings(Settings::Layout layout) {
+    impl->applyLayout(layout);
+    impl->settingsTab = 1;
+    impl->panel = Impl::Panel::Audio;
 }
 
 Decision Menu::draw(const Type &type, Runtime &runtime, const std::shared_ptr<const Snapshot> &snapshot,
@@ -451,7 +448,7 @@ Decision Menu::draw(const Type &type, Runtime &runtime, const std::shared_ptr<co
     }
 #endif
     if (IsKeyPressed(KEY_ESCAPE) || (page == Page::Dispatch && IsKeyPressed(KEY_TAB))) {
-        if (menu.back == Page::Inspect || menu.lcdPage) menu.goBack();
+        if (menu.back == Page::Inspect || menu.panel != Impl::Panel::Main) menu.goBack();
         else menu.close();
         return {};
     }
@@ -1720,7 +1717,8 @@ bool Menu::Impl::equipment(UI &ui, bool showProps, const string &worldFocus) {
     }
     ui.panel(preview);
     model(items.selected, {848, 177, 318, 223});
-    const string description = showProps ? "Leave room in front of you." : toolDescriptions[items.selected];
+    static_assert(std::size(EquipmentGrid::descriptions) == int(Tool::Count));
+    const string_view description = showProps ? "Leave room in front of you." : EquipmentGrid::descriptions[items.selected];
     ui.block(description, {856, 411, 302, 92}, 17, muted, 3);
     const string action = showProps ? "Place" : "Equip";
     if (ui.button({852, 509, 310, 59}, action, "apply." + items.id(showProps), true, true) ||
@@ -1788,7 +1786,10 @@ void Menu::Impl::help(UI &ui) {
         Row{"V", "Toggle noclip"}, Row{"Home", "Return to the atrium"},
         Row{"F5", "Switch between first and third person.", Icon::Camera},
         Row{"F6", "Visit the executive office or return to the atrium."},
-        Row{"Page Up / Page Down", "Change the screens on the command wall."},
+        Row{"Lift", "Walk inside. Select a floor and press Go, or press the crown to ride upstairs."},
+        Row{"M", "Arrange the screens from the throne. Select two to swap feeds."},
+        Row{"Up / Down", "Raise or lower the throne."},
+        Row{"Page Up / Page Down", "Change the page on the command wall."},
         Row{"Mouse 4 / Backspace", "Go back", Icon::Back}, Row{"E", "Use or inspect", Icon::Use},
         Row{"G", "Lift an object, including a chair. Press G again to drop it.", Icon::Pickup},
         Row{"E", "Sit on a chair or stand up.", Icon::Sit},
@@ -1817,6 +1818,7 @@ void Menu::Impl::help(UI &ui) {
         Row{"Ctrl + Enter", "Queue a message after current work"},
         Row{"Ctrl + Shift + Enter", "Steer before the next model call"},
 #endif
+        Row{"Dictate", "Speak into a draft. Review the text before sending."},
         Row{"Ctrl + A / C / X / V", "Select all / copy / cut / paste"},
         Row{"Tools", ""},
         Row{"Service pistol", "Hold the right mouse button to aim. Click the left mouse button to interrupt."},
@@ -1825,7 +1827,8 @@ void Menu::Impl::help(UI &ui) {
         Row{"Winch", "Hold the left mouse button to lift. Right-click to push or throw."},
         Row{"Winch with load", "Hold E and move the mouse to rotate the load."},
         Row{"Rubber stamp", "Right-click to change the ink. Click to stamp. Press X to remove a placed prop."},
-        Row{"Label maker", "Right-click to choose a destination. Left-click to fit the door."}
+        Row{"Label maker", "Right-click to choose a destination. Left-click to fit the door."},
+        Row{"Express door", "Press E to open or close it. Walk through the open door to travel."}
     };
     constexpr std::array mobile{
         Row{"Movement", ""},
@@ -1834,7 +1837,9 @@ void Menu::Impl::help(UI &ui) {
         Row{"Camera", "Switch between first and third person.", Icon::Camera},
         Row{"Executive office", "Open Places in Dispatch. Tap the office to visit the command wall."},
         Row{"Command wall", "Aim at a screen and tap Inspect. Use the desk buttons to change pages.", Icon::Inspect},
-        Row{"Use", "Tap to use the object in view.", Icon::Use},
+        Row{"Arrange", "Sit on the throne. Adjust the seat or select two screens to swap feeds."},
+        Row{"Lift", "Walk inside. Select a floor and tap Go, or tap the crown to ride upstairs."},
+        Row{"Use", "Tap the action label or its icon to use the object in view.", Icon::Use},
         Row{"Pick up", "Tap to lift an object, including a chair. Tap Drop to release it.", Icon::Pickup},
         Row{"Sit", "Tap to sit on a chair.", Icon::Sit},
         Row{"Defibrillator", "Tap to revive a fallen employee.", Icon::Revive},
@@ -1844,6 +1849,7 @@ void Menu::Impl::help(UI &ui) {
         Row{"Android Back", "Return from a review or close the menu."},
 #endif
         Row{"Text fields", "Tap to open the system editor. Press Done to keep the draft."},
+        Row{"Dictate", "Speak into a draft. Review the text before sending."},
         Row{"Queue", "Send the draft after current work."},
         Row{"Steer", "Send the draft before the next model call."},
         Row{"Tools", ""},
@@ -1853,7 +1859,8 @@ void Menu::Impl::help(UI &ui) {
         Row{"Winch with load", "Hold Rotate and drag to turn the load."},
         Row{"Rubber stamp", "Tap Mode to change the ink. Tap the stamp to leave an impression."},
         Row{"Remove", "Remove a placed prop with the rubber stamp equipped.", Icon::Remove},
-        Row{"Label maker", "Tap Destination to choose a session. Tap Fit to place the door."}
+        Row{"Label maker", "Tap Destination to choose a session. Tap Fit to place the door."},
+        Row{"Express door", "Tap the handle action. Walk through once the door is fully open."}
     };
     const std::span<const Row> rows = ui.touchLayout ? std::span<const Row>(mobile) : std::span<const Row>(desktop);
     constexpr Rect panel{24, 108, 1152, 478};
@@ -1911,20 +1918,22 @@ void Menu::Impl::settings(UI &ui, const Snapshot &snapshot, Settings &settings) 
             if (ui.button({24 + 386.f * i, 108, 380, 49}, groups[i], "settings.tab." + std::to_string(i),
                           true, false, settingsTab == int(i))) {
                 settingsTab = int(i);
-                lcdPage = false;
+                panel = Panel::Main;
             }
         }
     }
 
+    const float labelWidth = ui.touchLayout ? 256 : 174;
     const auto slider = [&](Rect row, const char *label, const char *id, float value, float low, float high,
                             float step, int precision, const char *suffix = "") {
-        const float labelWidth = ui.touchLayout ? 256 : 174;
         const float valueWidth = ui.touchLayout ? 106 : 94;
         const Rect target{row.x + labelWidth, row.y, row.width - labelWidth - valueWidth, rowHeight};
         const Rect track{target.x + 10, row.y + (rowHeight - 16) / 2, target.width - 20, 16};
         const bool clicked = ui.target(target, id, true, false);
         const bool focused = focus.id == id;
-        if (clicked || (focused && ui.pointerDown && ui.over(target))) {
+        const bool dragging = UI::deviceInput ? touch.finger >= 0 && touch.dragged && touch.control == id
+                                              : focused && ui.pointerDown && ui.over(target);
+        if (clicked || dragging) {
             const float fraction = std::clamp((ui.mouse.x - track.x) / track.width, 0.f, 1.f);
             value = std::clamp(low + step * std::round((high - low) * fraction / step), low, high);
         }
@@ -1951,7 +1960,7 @@ void Menu::Impl::settings(UI &ui, const Snapshot &snapshot, Settings &settings) 
                value ? paper : muted);
     };
 
-    if (lcdPage) {
+    if (panel == Panel::Lcd) {
         ui.panel(graphics);
         const Rect body = inset(graphics, 17);
         const float step = rowHeight + gap;
@@ -1989,7 +1998,6 @@ void Menu::Impl::settings(UI &ui, const Snapshot &snapshot, Settings &settings) 
         }
 
         y += step;
-        const float labelWidth = ui.touchLayout ? 256 : 174;
         ui.one(ui.type.regular, "Detail", {body.x, y, labelWidth - 8, rowHeight}, 18);
         constexpr std::array detailLabels{"Low", "Medium", "High"};
         const float detailWidth = (body.width - labelWidth - 2 * gap) / 3;
@@ -2021,12 +2029,34 @@ void Menu::Impl::settings(UI &ui, const Snapshot &snapshot, Settings &settings) 
         y += step;
         toggle({body.x, y, half, rowHeight}, "Effects", "effects", settings.effects);
         if (ui.button({body.x + half + gap, y, half, rowHeight}, "LCD settings", "lcd.open")) {
-            lcdPage = true;
+            panel = Panel::Lcd;
             focus.id = "lcd.back";
         }
     }
 
-    if (!ui.touchLayout || settingsTab == 1) {
+    const auto volume = [&](Rect row, const char *label, const char *id, float &level) {
+        const float percent = level * 100;
+        const float next = slider(row, label, id, percent, 0, 100, 1, 0, "%");
+        if (next != percent) level = std::round(next) / 100;
+    };
+    if (panel == Panel::Audio) {
+        ui.panel(controls);
+        const Rect body = inset(controls, 17);
+        const float half = (body.width - gap) / 2;
+        if (!ui.touchLayout) ui.one(ui.type.bold, "Audio mixer", {body.x, body.y - 7, body.width, 26}, 15, muted);
+        float y = body.y + (ui.touchLayout ? 0 : 25);
+        if (ui.button({body.x, y, half, rowHeight}, "Back to Controls", "audio.back")) goBack();
+        if (ui.button({body.x + half + gap, y, half, rowHeight}, "Reset mix", "audio.reset")) settings.resetMix();
+        const auto channel = [&](const char *label, const char *id, float &level) {
+            y += rowHeight + gap;
+            volume({body.x, y, body.width, rowHeight}, label, id, level);
+        };
+        channel("Master", "audio.master", settings.volume);
+        channel("Effects", "audio.effects", settings.effectsVolume);
+        channel("Ambience", "audio.ambience", settings.ambienceVolume);
+        channel("Radio", "audio.radio", settings.radioVolume);
+        channel("Alerts", "audio.alerts", settings.alertVolume);
+    } else if (!ui.touchLayout || settingsTab == 1) {
         ui.panel(controls);
         const Rect body = inset(controls, 17);
         const float step = rowHeight + gap;
@@ -2038,7 +2068,11 @@ void Menu::Impl::settings(UI &ui, const Snapshot &snapshot, Settings &settings) 
         y += step;
         settings.fov = slider({body.x, y, body.width, rowHeight}, "Field of view", "fov", settings.fov, 45.f, 110.f, 1.f, 0, "°");
         y += step;
-        settings.volume = slider({body.x, y, body.width, rowHeight}, "Volume", "volume", settings.volume, 0.f, 1.f, .05f, 2);
+        if (ui.button({body.x, y, labelWidth - gap, rowHeight}, "Audio mixer", "audio.open")) {
+            panel = Panel::Audio;
+            focus.id = "audio.back";
+        }
+        volume({body.x, y, body.width, rowHeight}, "", "volume", settings.volume);
         y += step;
         settings.brightness = slider({body.x, y, body.width, rowHeight}, "Brightness", "brightness",
                                      settings.brightness, .4f, 1.8f, .05f, 2);

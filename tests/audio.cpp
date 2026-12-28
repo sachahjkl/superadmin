@@ -1,4 +1,4 @@
-#include "audio.hpp"
+#include "mixer.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -42,10 +42,10 @@ const auto gameThread = std::this_thread::get_id();
 
 void disabledAudio() {
     Audio audio(false);
-    audio.update({}, {.office=1.f, .radio=true}, 0.f);
+    audio.update({}, {.office=1.f, .radio=true});
     audio.sound(Sound::Request);
     audio.at(Sound::Gun, {2.f, 1.f, -1.f});
-    audio.volume(.5f);
+    audio.volume({.master=.5f});
 
     const std::lock_guard lock(device.mutex);
     assert(device.opened == 0);
@@ -60,7 +60,7 @@ void missingDevice() {
     {
         Audio audio(true);
         device.wait([] { return device.checked == 1; });
-        audio.update({}, {.outside=1.f}, .1f);
+        audio.update({}, {.outside=1.f});
         audio.sound(Sound::Land);
         audio.at(Sound::ShortCircuit, {1.f, 0.f, 0.f});
         audio.sound(Sound::Defibrillator);
@@ -91,272 +91,243 @@ void shutdownDuringInit() {
     assert(!device.playing);
 }
 
-constexpr unsigned blockFrames = 512;
+using namespace office::mix;
+using office::Volumes;
+using office::Ambience;
+using office::Pose;
+using office::V;
+using Samples = std::vector<Stereo>;
+constexpr unsigned ms = sampleRate / 1000;
 
-template<class Start>
-std::vector<float> capture(Start start, unsigned blocks) {
-    std::vector<float> samples;
-    unsigned before;
-    {
-        const std::lock_guard lock(device.mutex);
-        before = device.closed;
-        device.releasePlay = false;
+Samples record(Mixer &mixer, unsigned duration, Volumes levels = {}) {
+    Samples output;
+    output.reserve(duration * ms + blockFrames);
+    while (output.size() < duration * ms) {
+        const auto &block = mixer.render(levels);
+        for (auto frame : block) {
+            assert(std::isfinite(frame.left) && std::isfinite(frame.right));
+            assert(std::max(std::abs(frame.left), std::abs(frame.right)) <= .91001f);
+        }
+        output.insert(output.end(), block.begin(), block.end());
     }
+    return output;
+}
+
+Samples cue(const Bank &bank, Event event, unsigned duration, Scene scene = {}, Volumes levels = {}) {
+    Mixer mixer(bank, levels);
+    mixer.scene(scene);
+    mixer.start(event);
+    return record(mixer, duration, levels);
+}
+
+double energy(const Samples &samples, unsigned first, unsigned end, bool right = false) {
+    double sum = 0;
+    assert(first < end && end * ms <= samples.size());
+    for (unsigned i = first * ms; i < end * ms; ++i) {
+        const float value = right ? samples[i].right : samples[i].left;
+        sum += value * value;
+    }
+    return sum / ((end - first) * ms);
+}
+
+void materials() {
+    office::Entity prop;
+    prop.use = office::Use::Coffee;
+    assert(impactSound(prop) == Sound::Metal);
+    prop.mass = .34f;
+    assert(impactSound(prop) == Sound::Mug);
+    prop.use = office::Use::Door;
+    assert(impactSound(prop) == Sound::Wood);
+    prop.use = office::Use::None;
+    assert(impactSound(prop) == Sound::Plastic);
+    prop.material = office::Finish::Paper;
+    assert(impactSound(prop) == Sound::Paper);
+    prop.material = office::Finish::Leather;
+    assert(impactSound(prop) == Sound::Thud);
+}
+
+void recordings(const Bank &bank) {
+    assert(bank.count() == 80);
+    // Compare the unpitched lift bell with its original PCM throughout the sustain.
+    const auto lift = cue(bank, {Sound::Lift}, 2450);
+    const auto chime = LoadWave(SA_ASSET_DIRECTORY "/chime.ogg");
+    assert(IsWaveValid(chime) && chime.sampleSize == 16 && chime.channels == 1 && chime.frameCount > 2050*ms);
+    const auto pcm = static_cast<const int16_t *>(chime.data);
+    for (unsigned i = 250*ms; i < 2050*ms; ++i) {
+        const float original = pcm[i] / 32768.f;
+        assert(std::abs(lift[i].left - original*.42f*.96f) < .000001f);
+    }
+    UnloadWave(chime);
+    assert(energy(lift,0,10) < energy(lift,40,80));
+    assert(energy(lift,390,800) > 1e-6);
+    assert(energy(lift,2330,2450) == 0);
+
+    for (int code = 0; code < int(Sound::Count); ++code) {
+        const auto samples = cue(bank, {Sound(code)}, 490);
+        assert(samples.front().left == 0 && samples.front().right == 0);
+        if (energy(samples,0,480) < 1e-7) {
+            std::fprintf(stderr, "Silent recording for sound %d\n",code);
+            std::abort();
+        }
+    }
+
+    const auto gun = cue(bank,{Sound::Gun},1470);
+    assert(energy(gun,0,27) > .0001);
+    assert(energy(gun,160,360) > .000001);
+    assert(energy(gun,1340,1470) == 0);
+    const auto quiet = cue(bank,{Sound::Gun},290,{},{.master=.25f});
+    const double ratio = energy(quiet,0,240) / energy(gun,0,240);
+    assert(ratio > .0624 && ratio < .0626);
+
+    const auto charge = cue(bank,{Sound::Defibrillator},820);
+    const auto shock = cue(bank,{Sound::Shock},1100);
+    assert(energy(charge,190,360) > .0001 && energy(charge,420,820) == 0);
+    assert(energy(shock,0,45) > .0001 && energy(shock,255,360) > 1e-6);
+    assert(energy(shock,930,1100) == 0);
+    const auto portal = cue(bank,{Sound::Portal},1020);
+    assert(energy(portal,75,165) > 2*energy(portal,75,165,true));
+    assert(energy(portal,490,580,true) > 2*energy(portal,490,580));
+
+    for (auto sound : {Sound::Step, Sound::Key, Sound::Metal, Sound::Slap, Sound::Pump}) {
+        Mixer mixer(bank);
+        mixer.start({sound});
+        const auto first = record(mixer,1700);
+        mixer.start({sound});
+        const auto second = record(mixer,300);
+        double delta = 0;
+        for (size_t i = 0; i < second.size(); ++i)
+            delta += std::abs(first[i].left - second[i].left);
+        assert(delta > 1);
+    }
+}
+
+void positioning(const Bank &bank) {
+    const auto local = cue(bank,{Sound::Chuckle},470);
+    const auto right = cue(bank,{Sound::Chuckle,{3,0,0},1,true},470);
+    const auto distant = cue(bank,{Sound::Chuckle,{14,0,0},1,true},470);
+    const auto turn = cue(bank,{Sound::Chuckle,{3,0,0},1,true},470,{{{},office::ry(PI)}});
+    assert(energy(local,18,450) == energy(local,18,450,true));
+    assert(energy(right,18,450,true) > 15*energy(right,18,450));
+    assert(energy(right,18,450,true) > 8*energy(distant,18,450,true));
+    assert(energy(turn,18,450) > 15*energy(turn,18,450,true));
+
+    Mixer listener(bank);
+    listener.start({Sound::Lift,{3,0,0},1,true});
+    const auto start = record(listener,150);
+    listener.scene({{{},office::ry(PI)}});
+    const auto rotated = record(listener,150);
+    assert(energy(start,20,145,true) > 15*energy(start,20,145));
+    assert(energy(rotated,20,145) > 15*energy(rotated,20,145,true));
+    assert(std::abs(start.back().right - rotated.front().right) < .08f);
+
+    const auto dry = cue(bank,{Sound::Slap},720);
+    const auto tiled = cue(bank,{Sound::Slap},720,{{},{.office=1,.washroom=1}},{.ambience=0});
+    assert(energy(dry,255,430) == 0 && energy(tiled,255,430) > 1e-12);
+    assert(energy(tiled,600,720) < energy(tiled,255,430));
+}
+
+void rooms(const Bank &bank) {
+    const auto background = [&](Ambience ambience, unsigned duration, Volumes levels = {}) {
+        Mixer mixer(bank,levels);
+        mixer.scene({{},ambience});
+        return record(mixer,duration,levels);
+    };
+    const auto office = background({.office=1},10500);
+    const auto courtyard = background({.outside=1},1200);
+    const auto washroom = background({.washroom=1},1200);
+    const auto motor = background({.motor=1},4660);
+    const auto radio = background({.radio=true,.radioPosition={2,0,0}},15500);
+    for (const auto *stream : {&office,&courtyard,&washroom,&motor,&radio})
+        assert(energy(*stream,150,1190) > 1e-8);
+    assert(energy(radio,200,1190,true) > 8*energy(radio,200,1190));
+    assert(energy(office,0,10) < .05*energy(office,500,680));
+    // The sample after the loop point continues the splice. No zero padding or abrupt restart.
+    const auto seam = [](const Samples &samples,unsigned i) {
+        float largest = 0;
+        for (unsigned j = i-400; j < i+400; ++j) {
+            if (j != i) largest = std::max(largest,std::abs(samples[j].left-samples[j-1].left));
+        }
+        assert(largest > 0);
+        assert(std::abs(samples[i].left-samples[i-1].left) <= largest*1.35f+.0001f);
+    };
+    seam(office,9570*ms);
+    seam(radio,14928*ms);
+    assert(energy(motor,3700,3900) > 1e-6);
+
+    Mixer room(bank);
+    room.scene({{},{.office=1,.busy=1,.radio=true,.grab=true,.alarm=true,.motor=1}});
+    const auto playing = record(room,600);
+    room.scene({});
+    const auto tail = record(room,2450);
+    assert(energy(playing,240,600) > .0001);
+    assert(energy(tail,0,32) > .000001);
+    assert(energy(tail,2100,2450) < 1e-12);
+    assert(energy(background({.office=1,.busy=1},500,{.ambience=0}),0,500) == 0);
+    assert(energy(background({.radio=true},500,{.radio=0}),0,500) == 0);
+    assert(energy(background({.alarm=true},500,{.alerts=0}),0,500) == 0);
+    assert(energy(background({.grab=true,.motor=1},500,{.effects=0}),0,500) == 0);
+    assert(energy(cue(bank,{Sound::Gun},500,{},{.effects=0}),0,500) == 0);
+    assert(energy(cue(bank,{Sound::Request},500,{},{.alerts=0}),0,500) == 0);
+}
+
+void mixdown(const Bank &bank) {
+    Mixer crowded(bank);
+    crowded.scene({{},{.office=1,.washroom=1,.busy=1,.radio=true,.grab=true,.alarm=true,.motor=1}});
+    for (int i=0; i<128; ++i) crowded.start({Sound::Gun,{2,0,0},1,true});
+    const auto barrage = record(crowded,25);
+    float loudest = 0;
+    for (auto s : barrage) loudest=std::max(loudest,std::abs(s.right));
+    assert(loudest > .89f);
+    assert(energy(barrage,0,25,true) > 5*energy(barrage,0,25));
+    for (int i=0; i<128; ++i) crowded.start({Sound::Request});
+    const auto replacement = record(crowded,500);
+    assert(energy(replacement,150,360) > .001);
+    const auto muted = record(crowded,400,{.master=0});
+    assert(energy(muted,0,5) > 0 && energy(muted,315,400) == 0);
+
+    Mixer music(bank), combined(bank), bell(bank);
+    music.scene({{},{.radio=true}});
+    combined.scene({{},{.radio=true}});
+    auto original = record(music,500);
+    record(combined,500);
+    bell.start({Sound::Request});
+    combined.start({Sound::Request});
+    const auto clean = record(bell,550);
+    const auto total = record(combined,550);
+    original = record(music,550);
+    Samples bed(total.size());
+    for (size_t i=0; i<bed.size(); ++i) bed[i].left=total[i].left-clean[i].left;
+    assert(energy(bed,15,250) < .8*energy(original,15,250));
+}
+
+void callback() {
     {
         Audio audio(true);
         device.wait([] { return device.playing; });
-        start(audio);
-        const auto limit = Clock::now() + 5s;
+        audio.update({}, {});
+        audio.sound(Sound::Gun);
+        audio.volume({.master=.8f});
         {
             const std::lock_guard lock(device.mutex);
+            std::array<float, 4096> silence;
+            silence.fill(1);
+            device.callback(silence.data(),silence.size()/2);
+            assert(std::ranges::all_of(silence,[](float s) { return s==0; }));
             device.releasePlay = true;
             device.changed.notify_all();
         }
-
-        for (unsigned block = 0; block < blocks;) {
-            std::array<float, 2 * blockFrames> data;
-            {
-                const std::lock_guard lock(device.mutex);
-                assert(device.callback);
-                device.callback(data.data(), blockFrames);
-            }
-            if (std::ranges::any_of(data, [](float sample) { return sample != 0.f; })) {
-                samples.insert(samples.end(), data.begin(), data.end());
-                ++block;
-            }
-            if (Clock::now() >= limit) std::abort();
+        // Only the device boundary needs a real worker. Signal checks above retain silent blocks.
+        const auto limit = Clock::now()+5s;
+        bool heard = false;
+        while (!heard && Clock::now()<limit) {
+            std::array<float,blockFrames*2> data;
+            device.callback(data.data(),blockFrames);
+            heard=std::ranges::any_of(data,[](float s) { return std::abs(s)>.001f; });
             std::this_thread::yield();
         }
+        assert(heard);
     }
-    device.wait([before] { return device.closed > before; });
-    return samples;
-}
-
-double energy(const std::vector<float> &samples, unsigned first, unsigned end, unsigned channel) {
-    double sum = 0;
-    assert(end * 2 <= samples.size());
-    for (unsigned i = first; i < end; ++i) {
-        const float sample = samples[2*i + channel];
-        assert(std::isfinite(sample));
-        assert(std::abs(sample) < 1.f);
-        sum += sample*sample;
-    }
-    return sum / (end - first);
-}
-
-void envelopes() {
-    const auto fire = [](Audio &audio) { audio.sound(Sound::Gun); };
-    const auto gun = capture(fire, 40);
-    assert(gun == capture(fire, 40));
-    assert(gun[0] == 0.f);
-    assert(energy(gun, 0, 1440, 0) > .02);
-    assert(energy(gun, 14500, 18500, 0) < .001);
-    assert(energy(gun, 660, 850, 0) != energy(gun, 660, 850, 1));
-    const auto quiet = capture([fire](Audio &audio) { audio.volume(.25f); fire(audio); }, 12);
-    const double ratio = energy(quiet, 4500, 6000, 0) / energy(gun, 4500, 6000, 0);
-    assert(ratio > .06 && ratio < .07);
-
-    const auto step = capture([](Audio &audio) { audio.sound(Sound::Step); }, 12);
-    const auto carpet = capture([](Audio &audio) { audio.sound(Sound::Carpet); }, 12);
-    assert(energy(step, 0, 2400, 0) > 2 * energy(carpet, 0, 2400, 0));
-
-    const auto flush = capture([](Audio &audio) { audio.sound(Sound::Flush); }, 250);
-    const double rush = energy(flush, 15000, 24000, 0);
-    assert(rush > .007);
-    assert(energy(flush, 101000, 112000, 0) > .00002);
-    assert(energy(flush, 118000, 126000, 0) < rush * .18);
-}
-
-void playerSounds() {
-    constexpr unsigned ms = 48;
-    const auto check = [](const char *name, const std::vector<float> &samples,
-                          float low, float high, unsigned earliest, unsigned latest) {
-        float peak = 0;
-        unsigned last = 0;
-        bool stereo = false;
-        for (unsigned i = 0; i < samples.size(); ++i) {
-            const float level = std::abs(samples[i]);
-            assert(std::isfinite(level));
-            peak = std::max(peak, level);
-            if (level > .001f) last = i/2;
-            if (i%2 && samples[i] != samples[i-1]) stereo = true;
-        }
-        if (std::getenv("AUDIO_METRICS"))
-            std::printf("%s peak %.3f, last sample above -60 dBFS %.1f ms\n", name, peak, last/48.f);
-        assert(stereo && peak > low && peak < high);
-        assert(last > earliest*ms && last < latest*ms);
-        assert(last + ms < samples.size()/2);
-    };
-    const auto play = [](Sound sound, unsigned blocks) {
-        return capture([sound](Audio &audio) { audio.sound(sound); }, blocks);
-    };
-    const auto pump = play(Sound::Pump, 63);
-    const auto charge = play(Sound::Charge, 35);
-    const auto impulse = play(Sound::Impulse, 58);
-    check("pump", pump, .12f, .98f, 530, 790);
-    check("charge", charge, .06f, .98f, 260, 390);
-    check("impulse", impulse, .12f, .98f, 340, 700);
-    assert(energy(pump, 540*ms, 570*ms, 0) > energy(pump, 390*ms, 415*ms, 0));
-    const auto slosh = play(Sound::Slosh, 22);
-    const auto spill = play(Sound::Spill, 31);
-    const auto gulp = play(Sound::Gulp, 29);
-    const auto slap = play(Sound::Slap, 18);
-    const auto punch = play(Sound::Punch, 23);
-    const auto stamp = play(Sound::Stamp, 27);
-    const auto portal = play(Sound::Portal, 66);
-    assert(energy(portal, 70*ms, 170*ms, 0) > 2*energy(portal, 70*ms, 170*ms, 1));
-    assert(energy(portal, 470*ms, 570*ms, 1) > 2*energy(portal, 470*ms, 570*ms, 0));
-    check("slosh", slosh, .08f, .29f, 130, 220);
-    check("spill", spill, .14f, .47f, 245, 330);
-    check("gulp", gulp, .18f, .45f, 180, 300);
-    check("slap", slap, .31f, .64f, 75, 190);
-    check("punch", punch, .35f, .65f, 145, 245);
-    check("stamp", stamp, .32f, .62f, 175, 280);
-
-    const double gap = energy(slosh, 73*ms, 85*ms, 0);
-    assert(energy(slosh, 16*ms, 32*ms, 0) > 8*gap);
-    assert(energy(slosh, 105*ms, 122*ms, 0) > 8*gap);
-    assert(energy(spill, 245*ms, 255*ms, 0) > .0001);
-    assert(energy(gulp, 97*ms, 120*ms, 0) > 5*energy(gulp, 78*ms, 90*ms, 0));
-    assert(energy(punch, 20*ms, 65*ms, 0) > 4*energy(slap, 20*ms, 65*ms, 0));
-    assert(energy(stamp, 110*ms, 130*ms, 0) > 4*energy(stamp, 72*ms, 90*ms, 0));
-
-    const auto running = capture([](Audio &audio) {
-        audio.sound(Sound::Land);
-        audio.sound(Sound::Slosh);
-        audio.at(Sound::Spill, {.6f, -1.f, -.5f});
-    }, 31);
-    const auto strike = capture([](Audio &audio) {
-        audio.sound(Sound::Punch);
-        audio.at(Sound::ShortCircuit, {-.4f, 0.f, -1.f});
-        audio.at(Sound::Thud, {-.5f, -.6f, -1.f});
-    }, 27);
-    check("landing with spill", running, .26f, .7f, 230, 330);
-    check("robot strike", strike, .32f, .73f, 200, 330);
-}
-
-void repairs() {
-    const auto hit = capture([](Audio &audio) { audio.sound(Sound::ShortCircuit); }, 28);
-    const auto rescue = capture([](Audio &audio) { audio.sound(Sound::Defibrillator); }, 79);
-    const auto overlap = capture([](Audio &audio) {
-        audio.sound(Sound::Gun);
-        for (unsigned i = 0; i < 4; ++i) {
-            audio.sound(Sound::ShortCircuit);
-            audio.sound(Sound::Defibrillator);
-        }
-    }, 79);
-
-    for (auto *cue : {&hit, &rescue})
-        assert(std::ranges::all_of(*cue, [](float sample) { return std::abs(sample) < .40f; }));
-    assert(std::ranges::all_of(overlap, [](float sample) { return std::abs(sample) < .80f; }));
-
-    constexpr unsigned ms = 48;
-    assert(energy(hit, 0, 10*ms, 0) > .003);
-    assert(energy(hit, 135*ms, 210*ms, 0) > .0001);
-    assert(energy(hit, 260*ms, 290*ms, 0) < .000001);
-    assert(hit.back() == 0.f && rescue.back() == 0.f);
-
-    assert(energy(rescue, 60*ms, 290*ms, 0) > .001);
-    assert(energy(rescue, 320*ms, 350*ms, 0) > .003);
-    // The discharge starts at contact with a zero attack sample.
-    constexpr unsigned contact = 420*ms;
-    assert(energy(rescue, contact - ms, contact + 1, 0) < 1e-12);
-    assert(std::abs(rescue[2*(contact + 1)]) > .0001f);
-    const double gap = energy(rescue, 446*ms, 454*ms, 0);
-    assert(energy(rescue, contact, 430*ms, 0) > 5 * gap);
-    assert(energy(rescue, 454*ms, 464*ms, 0) > 5 * gap);
-    assert(energy(rescue, 570*ms, 690*ms, 0) > .001);
-    assert(energy(rescue, 810*ms, 842*ms, 0) < .000001);
-}
-
-void positionAndRooms() {
-    const auto local = capture([](Audio &audio) { audio.sound(Sound::Lift); }, 8);
-    const auto nearRight = capture([](Audio &audio) {
-        audio.at(Sound::Lift, {4.f, 0.f, 0.f});
-    }, 8);
-    const auto farRight = capture([](Audio &audio) {
-        audio.at(Sound::Lift, {12.f, 0.f, 0.f});
-    }, 8);
-    const auto turn = capture([](Audio &audio) {
-        audio.update({{}, office::ry(PI)}, {}, .01f);
-        audio.at(Sound::Lift, {4.f, 0.f, 0.f});
-    }, 8);
-    assert(energy(local, 40, 630, 0) == energy(local, 40, 630, 1));
-    assert(energy(nearRight, 40, 630, 1) > 10 * energy(nearRight, 40, 630, 0));
-    assert(energy(nearRight, 40, 630, 1) > 3 * energy(farRight, 40, 630, 1));
-    assert(energy(turn, 40, 630, 0) > 10 * energy(turn, 40, 630, 1));
-
-    const auto office = capture([](Audio &audio) { audio.update({}, {.office=1.f}, .01f); }, 12);
-    const auto courtyard = capture([](Audio &audio) { audio.update({}, {.outside=1.f}, .01f); }, 12);
-    const auto washroom = capture([](Audio &audio) { audio.update({}, {.washroom=1.f}, .01f); }, 12);
-    const auto radio = capture([](Audio &audio) {
-        audio.update({}, {.radio=true, .radioPosition={2.f, 0.f, 0.f}}, .01f);
-    }, 12);
-    assert(office != courtyard && courtyard != washroom && washroom != office);
-    assert(energy(radio, 1000, 6000, 1) > 5 * energy(radio, 1000, 6000, 0));
-}
-
-void hardware() {
-    constexpr std::array cues{
-        Sound::Grab, Sound::WinchRelease, Sound::WinchPush, Sound::DoorFit, Sound::DoorUnfit
-    };
-    std::array<std::vector<float>, cues.size()> samples;
-    for (unsigned i = 0; i < cues.size(); ++i) {
-        samples[i] = capture([sound = cues[i]](Audio &audio) { audio.sound(sound); }, 12);
-        assert(samples[i].front() == 0.f);
-        const double level = energy(samples[i], 0, 5500, 0);
-        assert(level > .00008 && level < .014);
-        for (unsigned previous = 0; previous < i; ++previous)
-            assert(samples[i] != samples[previous]);
-    }
-
-    const auto held = capture([](Audio &audio) { audio.update({}, {.grab=true}, .01f); }, 20);
-    const double level = energy(held, 4500, 9500, 0);
-    assert(level > .000002 && level < .00015);
-}
-
-void grumbo() {
-    const auto play = [](Sound sound, unsigned blocks) {
-        return capture([sound](Audio &audio) { audio.sound(sound); }, blocks);
-    };
-    const auto laugh = play(Sound::Chuckle, 38);
-    const auto swish = play(Sound::Mop, 18);
-    const auto clinks = play(Sound::Cups, 14);
-    for (const auto *cue : {&laugh, &swish, &clinks}) {
-        const double level = energy(*cue, 0, 6200, 0);
-        assert(level > .00008 && level < .025);
-        assert(std::ranges::all_of(*cue, [](float sample) { return std::abs(sample) < .40f; }));
-    }
-
-    // The laugh has three separate voiced pulses.
-    for (unsigned first : {0u, 6080u, 12000u}) {
-        const double pulse = energy(laugh, first + 1200, first + 2600, 0);
-        const double opening = energy(laugh, first, first + 700, 0);
-        assert(pulse > 2 * opening);
-        assert(pulse > .00020);
-    }
-    // The swish builds with the stroke. The cups strike immediately and again after a gap.
-    assert(energy(swish, 1920, 3360, 0) > 5 * energy(swish, 0, 480, 0));
-    const double gap = energy(clinks, 2040, 2640, 0);
-    assert(energy(clinks, 72, 600, 0) > 4 * gap);
-    assert(energy(clinks, 2880, 3400, 0) > 4 * gap);
-
-    // Measure the faster sample changes of the cloth hiss against the voiced vowel.
-    const auto roughness = [](const std::vector<float> &samples) {
-        constexpr unsigned first = 1680, end = 2400;
-        double changes = 0;
-        for (unsigned i = first; i < end; ++i) {
-            const float delta = samples[2*i] - samples[2*(i-1)];
-            changes += delta*delta;
-        }
-        return changes / ((end - first) * energy(samples, first, end, 0));
-    };
-    assert(roughness(swish) > 3 * roughness(laugh));
-
-    const auto nearby = capture([](Audio &audio) { audio.at(Sound::Chuckle, {4.f, 0.f, 0.f}); }, 10);
-    const auto distant = capture([](Audio &audio) { audio.at(Sound::Chuckle, {12.f, 0.f, 0.f}); }, 10);
-    assert(energy(nearby, 800, 3600, 1) > 10 * energy(nearby, 800, 3600, 0));
-    assert(energy(nearby, 800, 3600, 1) > 3 * energy(distant, 800, 3600, 1));
+    device.wait([] { return device.closed == 2; });
 }
 
 } // namespace
@@ -436,13 +407,22 @@ void UnloadAudioStream(AudioStream) {
 }
 
 int main() {
+    SetTraceLogLevel(LOG_WARNING);
     disabledAudio();
     missingDevice();
     shutdownDuringInit();
-    envelopes();
-    playerSounds();
-    repairs();
-    positionAndRooms();
-    hardware();
-    grumbo();
+    callback();
+    materials();
+
+    office::mix::Bank bank;
+    std::atomic<bool> stop{true};
+    assert(!bank.load(stop) && !bank.count());
+    stop=false;
+    assert(bank.load(stop));
+    recordings(bank);
+    positioning(bank);
+    rooms(bank);
+    mixdown(bank);
+    std::printf("Audio: %zu recordings, %d cues, spatial mix, levels, loops and device shutdown passed.\n",
+                bank.count(),int(office::Sound::Count));
 }

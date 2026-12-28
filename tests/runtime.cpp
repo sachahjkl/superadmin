@@ -34,7 +34,8 @@ struct TestState {
 };
 
 struct Fixture {
-    Runtime runtime{Options{}};
+    explicit Fixture(const Options &options = {}) : runtime(options) {}
+    Runtime runtime;
     int64_t epoch = 1;
     int64_t eventID = 0;
 
@@ -106,6 +107,35 @@ struct Fixture {
         assert(runtime.take(packet, 0) == 0);
     }
 };
+
+void workdayClock() {
+    Options options;
+    options.training = true;
+    options.scenario = "workday";
+    Fixture fixture(options);
+    const string id = "ses_training01";
+    const auto start = fixture.wait([&](const Snapshot &s) { return s.online && s.find(id); });
+    const auto run = start->find(id)->run;
+    assert(start->find(id)->running);
+
+    const string note = "Check the east wing as well.";
+    fixture.command(*start, "steer", id, note);
+    fixture.runtime.advanceWorkday(1);
+    const auto delivered = fixture.wait([&](const Snapshot &s) {
+        return s.find(id)->transcript.find(note) != string::npos;
+    });
+    assert(delivered->find(id)->inbox.empty() && delivered->find(id)->run == run);
+
+    // The run spends five seconds working and four testing. Interrupt just before completion.
+    fixture.runtime.advanceWorkday(5);
+    const auto testing = fixture.wait([&](const Snapshot &s) { return s.find(id)->duty == Duty::Testing; });
+    assert(testing->find(id)->running && testing->find(id)->run == run);
+    fixture.runtime.advanceWorkday(3.999);
+    fixture.command(*delivered, "interrupt", id);
+    fixture.runtime.advanceWorkday(1);
+    const auto stopped = fixture.wait([&](const Snapshot &s) { return !s.find(id)->running; });
+    assert(stopped->find(id)->duty == Duty::Interrupted);
+}
 
 Json session(string id, int created, string project = "prj_alpha", string parent = {}, bool archived = false) {
     Json time = {{"created", created}, {"updated", created}};
@@ -854,6 +884,7 @@ void concurrentRooms() {
 
 int main() {
     TestState state;
+    workdayClock();
     inventory();
     actions();
     permissionDecisions();

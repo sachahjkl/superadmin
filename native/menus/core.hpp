@@ -81,6 +81,17 @@ struct Line { size_t begin, end; };
 struct EquipmentGrid {
     static constexpr int columns = 4, capacity = columns * 2;
     static constexpr int toolColumns = 5;
+    static constexpr string_view descriptions[] = {
+        "Use switches, doors and office equipment.",
+        "Aim, then fire to interrupt the targeted execution.",
+        "Pick up chairs. Choose Sit down to take a seat.",
+        "Pick a session and fit a door to a wall.",
+        "Prepare a note for the session you target.",
+        "Drink to sprint or offer coffee to an employee.",
+        "Leave an ACCEPTÉ or REFUSÉ stamp on a surface.",
+        "Aim for a tighter spread. Sessions keep running.",
+        "Push staff and props. Sessions keep running."
+    };
     int selected = 0;
 
     int first() const { return selected / capacity * capacity; }

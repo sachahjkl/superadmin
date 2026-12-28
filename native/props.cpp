@@ -553,14 +553,15 @@ struct Prop {
     float mass;
     void (*build)(Parts &);
     Use use = Use::None;
+    Finish material = Finish::Matte;
 };
 
 constexpr Prop catalog[] = {
     {"Coffee mug",       {0.124f,0.104f,0.092f},  0.34f, deskMug,      Use::Coffee},
     {"Office chair",     {0.63f,1.03f,0.65f},    12.5f,  chair,        Use::Seat},
-    {"Cardboard box",    {0.48f,0.344f,0.37f},    0.74f, cardboard},
+    {"Cardboard box",    {0.48f,0.344f,0.37f},    0.74f, cardboard,    Use::None, Finish::Paper},
     {"Traffic cone",     {0.36f,0.60f,0.36f},     2.1f,  cone},
-    {"Soda can",         {0.069f,0.12f,0.069f},   0.37f, soda},
+    {"Soda can",         {0.069f,0.12f,0.069f},   0.37f, soda,         Use::None, Finish::Metal},
     {"Paper plane",      {0.218f,0.044f,0.306f},  0.006f,plane,        Use::Paper},
     {"Potted plant",     {0.35f,0.436f,0.35f},    2.5f,  plant,        Use::Plant},
     {"Water cooler",     {0.35f,1.255f,0.40f},  26.0f,  cooler,       Use::Fountain},
@@ -570,14 +571,14 @@ constexpr Prop catalog[] = {
     {"Desk fan",         {0.36f,0.52f,0.27f},     1.8f,  fan,          Use::Fan},
     {"CRT monitor",      {0.414f,0.40f,0.436f}, 13.6f,  monitor},
     {"Desk telephone",   {0.23f,0.154f,0.25f},    0.83f, telephone},
-    {"Stapler",          {0.044f,0.078f,0.17f},   0.24f, stapler},
+    {"Stapler",          {0.044f,0.078f,0.17f},   0.24f, stapler,      Use::None, Finish::Metal},
     {"Task lamp",        {0.24f,0.56f,0.40f},     1.4f,  lamp,         Use::Lamp},
     {"Wastebasket",      {0.30f,0.348f,0.30f},    0.65f, wastebasket,  Use::Bin},
     {"Desk radio",       {0.31f,0.232f,0.15f},    0.67f, radio,        Use::Radio},
     {"Floppy disk",      {0.09f,0.007f,0.094f},   0.019f,disk},
-    {"Roller briefcase", {0.444f,0.408f,0.208f},  4.5f,  briefcase},
-    {"Rubber duck",      {0.113f,0.117f,0.19f},   0.045f,duck},
-    {"Fire extinguisher",{0.215f,0.475f,0.16f},   6.4f,  extinguisher},
+    {"Roller briefcase", {0.444f,0.408f,0.208f},  4.5f,  briefcase,    Use::None, Finish::Leather},
+    {"Rubber duck",      {0.113f,0.117f,0.19f},   0.045f,duck,         Use::None, Finish::Rubber},
+    {"Fire extinguisher",{0.215f,0.475f,0.16f},   6.4f,  extinguisher, Use::None, Finish::Metal},
 };
 
 } // namespace
@@ -595,6 +596,7 @@ Entity makeProp(string_view name, string key, Pose centre) {
     entity.bounds.size = prop->size;
     entity.mass = prop->mass;
     entity.use = prop->use;
+    entity.material = prop->material;
     entity.label = prop->name;
     prop->build(entity.parts);
     return entity;

@@ -84,6 +84,29 @@ struct Employee {
     bool chairHome = true, seesPlayer = false, wasFallen = false, resting = false;
     bool repairChair = false;
     bool observed = false, connected = false, wasRunning = false, delegated = false;
+
+    bool typing() const {
+        return initialized && connected && last==Duty::Working && !wasFallen && stand==0 && gesture==1 && flinch==0;
+    }
+
+    std::optional<V> keyPress(Bone hand, const Pose &previous, float seatY) const {
+        if (!typing()) return {};
+        // Roll determines which pad lands first. Sample the 78% sections in staff_hand.hpp.
+        const V size = sizes[hand];
+        const float width = (hand==LForearm ? -size.x : size.x)/.083f;
+        const float wrist = -size.y*.5f;
+        auto pad = [&](const Pose &pose) {
+            const V little = pose.point({width*.02337f,wrist-.06652f,-.006356f});
+            const V edge = pose.point({width*.02690808f,wrist-.06652f,-.00765632f});
+            const V ring = pose.point({width*.00792f,wrist-.07676f,-.005668f});
+            const V lowest = little.y < edge.y ? little : edge;
+            return ring.y < lowest.y ? ring : lowest;
+        };
+        const float top = seatY+.765f;
+        const V point = pad(bones[hand]);
+        if (point.y <= top && pad(previous).y > top) return point;
+        return {};
+    }
 };
 struct Block {
     V centre;

@@ -49,6 +49,11 @@ and office artwork so an update cannot mix old assets with new code. A worker ch
 validates the download and replaces the same user's executable atomically. The next launch runs the
 new build. Never modify a store path. Nix manages store installations.
 
+The NixOS launcher supplies graphics, audio and speech tools to a portable download under the player's
+persistent `.local/bin` directory. Keep the executable outside the Nix store so that the normal signed update works.
+Scope the library path to this process. A headless host can use Mesa. A desktop keeps its own drivers.
+The full Nix build remains immutable and independent of the update channel.
+
 On Apple silicon, ship `Superadmin-macos-arm64.zip` with a native application. Sparkle consumes the
 signed appcast enclosures. Let the player finish an office visit before a restart. No client needs
 access to the private GitHub API.

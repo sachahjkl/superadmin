@@ -237,17 +237,21 @@ void Game::tickObjects(float dt) {
     float courtyard=std::clamp((8.f-std::max(std::abs(eye.x),std::abs(eye.z)))*.28f,0.f,1.f);
     float wash=std::clamp(std::min({eye.x-3.7f,eye.z-11.8f,23.f-eye.z})*.7f,0.f,1.f);
     float busy=0;
+    V typing{};
     for (const auto &group:floor->deskGroups) {
         if (!group.near(eye,7)) continue;
         for (size_t i=group.first;i<group.end;++i) {
             const auto &desk=level.stations[i];
-            if (Vector3DistanceSqr(eye,desk.seat.pos)>49) continue;
-            if (auto *p=state->find(desk.id);p && p->running) busy+=.22f;
+            const float d2=Vector3DistanceSqr(eye,desk.seat.pos+up*1.35f);
+            if (d2<4.5f*4.5f || d2>49 || !floor->staff[i].typing()) continue;
+            const float strength=(49-d2)/29;
+            typing+=desk.seat.point({0,.75f,-.47f})*strength;
+            busy+=strength;
         }
-        if (busy>=1) break;
     }
-    audio.update(player.eye(),{1-courtyard,courtyard,wash,std::min(1.f,busy),radio,physics.holding(),
-                              alarm>0,radioPosition,car.speed()},dt);
+    if (busy>0) typing=typing/busy;
+    audio.update(player.eye(),{1-courtyard,courtyard,wash,std::min(1.f,busy*.53f),radio,physics.holding(),
+                              alarm>0,radioPosition,car.speed(),typing});
 }
 
 void Game::step(Motion motion,float dt) {
@@ -274,9 +278,13 @@ void Game::step(Motion motion,float dt) {
     if (repairTarget>=0) {
         const float before=repairTime;
         repairTime+=dt;
-        if (before<defibrillatorShock && repairTime>=defibrillatorShock &&
-            repairTarget!=slotHeld && recoverEmployee(*floor,repairTarget,eye.pos,seatIndex))
-            notify("Back at the desk.");
+        if (before<defibrillatorShock && repairTime>=defibrillatorShock && repairTarget!=slotHeld) {
+            const V contact=floor->staff[repairTarget].bones[Chest].pos;
+            if (recoverEmployee(*floor,repairTarget,eye.pos,seatIndex)) {
+                audio.at(Sound::Shock,contact,.95f);
+                notify("Back at the desk.");
+            }
+        }
         if (repairTime>=defibrillatorDuration) repairTarget=-1;
     }
     updateStaff(*floor,*state,eye,time,dt,slotHeld,effects,audio,seatIndex);
@@ -320,12 +328,15 @@ void Game::step(Motion motion,float dt) {
                 changed=true;
             }
         }
-        if (c.previousSpeed<=1.6f && c.speed>1.6f && Vector3DistanceSqr(eye.pos,c.point)<14*14)
-            audio.at(c.speed>5 ? Sound::Hit : Sound::Thud,c.point,std::min(.7f,c.speed*.089f));
+        if (c.previousSpeed<=1.6f && c.speed>1.6f && Vector3DistanceSqr(eye.pos,c.point)<14*14) {
+            const int index=c.object>=0 ? c.object : c.other;
+            const auto sound=index<0 || c.employee>=0 ? Sound::Thud : impactSound(floor->level.objects[index]);
+            audio.at(sound,c.point,std::min(.78f,c.speed*.103f));
+        }
     }
     cup.step(*floor,effects,audio,dt);
     effects.follow(*floor);
-    effects.update(dt);
+    if (auto casing=effects.update(dt,&physics)) audio.at(Sound::Casing,*casing,.66f);
 }
 
 void Game::simulate(float dt) {
@@ -347,6 +358,8 @@ void Game::simulate(float dt) {
     const auto previousAttack=attack;
     reduce(attack,dt);
     advanceSandbox(dt,previousAttack);
+    if (tool==Tool::Coffee && previousAttack>sipDuration-.55f && attack<=sipDuration-.55f)
+        audio.sound(Sound::Sip,.8f);
     if (tool==Tool::Coffee && previousAttack>sipDuration-sipSwallow && attack<=sipDuration-sipSwallow) {
         cup.drink();
         coffee=12;

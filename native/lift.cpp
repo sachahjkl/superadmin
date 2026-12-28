@@ -97,7 +97,7 @@ void Game::useLift(const Entity &button) {
     preparing=false;
     returning.reset();
     car.close(office ? count : current,toOffice ? count : choice,toOffice);
-    audio.at(Sound::Door,at+up,.6f);
+    audio.at(Sound::Slider,at+up,.73f);
     if (here==car.selected) return;
     liftSession=stops[choice].session;
     for (auto it=cache.begin();it!=cache.end();++it) {
@@ -118,6 +118,7 @@ void Game::tickLift(float dt) {
         if (lift::inside(local) || lift::threshold(local) ||
             floor->physics.occupied(at+V{0,1.15f,0},{.75f,1.15f,.23f})) car.elapsed=0;
         else if (car.elapsed>6) {
+            if (car.aperture==1) audio.at(Sound::Slider,at+up,.73f);
             car.aperture=std::max(0.f,car.aperture-dt*1.15f);
             slideLift();
             if (!car.aperture) car.phase=Phase::Closed;
@@ -142,6 +143,8 @@ void Game::tickLift(float dt) {
             notify("Lift blocked. Doors reopening.",true);
         }
     }
+    if (car.phase==Phase::Opening && car.elapsed==0 && car.aperture<1)
+        audio.at(Sound::Slider,at+up,.73f);
     const float before=car.aperture;
     car.step(dt,liftSession.empty() || landing!=nullptr);
     if (before!=car.aperture) slideLift();

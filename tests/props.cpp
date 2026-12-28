@@ -177,21 +177,25 @@ int main() {
     const std::set<string> unique(names.begin(),names.end());
     require(names.size() == 22 && unique.size() == names.size(),"Catalog","need 22 unique names");
 
-    struct Expected { string_view name; Use use; };
+    struct Expected { string_view name; Use use; Finish material; };
     const Expected required[] = {
-        {"Coffee mug",Use::Coffee}, {"Office chair",Use::Seat}, {"Cardboard box",Use::None},
-        {"Traffic cone",Use::None}, {"Soda can",Use::None}, {"Paper plane",Use::Paper},
-        {"Potted plant",Use::Plant}, {"Water cooler",Use::Fountain}, {"Vending machine",Use::Vending},
-        {"Toilet",Use::Toilet}, {"Beach ball",Use::None}, {"Desk fan",Use::Fan},
-        {"Task lamp",Use::Lamp}, {"Wastebasket",Use::Bin}, {"Desk radio",Use::Radio},
-        {"CRT monitor",Use::None}, {"Desk telephone",Use::None}, {"Stapler",Use::None},
-        {"Floppy disk",Use::None}, {"Roller briefcase",Use::None}, {"Rubber duck",Use::None},
-        {"Fire extinguisher",Use::None}
+        {"Coffee mug",Use::Coffee,Finish::Ceramic}, {"Office chair",Use::Seat,Finish::Metal},
+        {"Cardboard box",Use::None,Finish::Paper}, {"Traffic cone",Use::None,Finish::Plastic},
+        {"Soda can",Use::None,Finish::Metal}, {"Paper plane",Use::Paper,Finish::Paper},
+        {"Potted plant",Use::Plant,Finish::Ceramic}, {"Water cooler",Use::Fountain,Finish::Plastic},
+        {"Vending machine",Use::Vending,Finish::Metal}, {"Toilet",Use::Toilet,Finish::Ceramic},
+        {"Beach ball",Use::None,Finish::Plastic}, {"Desk fan",Use::Fan,Finish::Metal},
+        {"Task lamp",Use::Lamp,Finish::Metal}, {"Wastebasket",Use::Bin,Finish::Metal},
+        {"Desk radio",Use::Radio,Finish::Metal}, {"CRT monitor",Use::None,Finish::Plastic},
+        {"Desk telephone",Use::None,Finish::Plastic}, {"Stapler",Use::None,Finish::Metal},
+        {"Floppy disk",Use::None,Finish::Plastic}, {"Roller briefcase",Use::None,Finish::Leather},
+        {"Rubber duck",Use::None,Finish::Rubber}, {"Fire extinguisher",Use::None,Finish::Metal}
     };
     for (const auto &expected : required) {
         require(unique.contains(string(expected.name)),expected.name,"missing catalog entry");
         const Entity entity = makeProp(expected.name,"required",{});
         require(entity.use == expected.use,expected.name,"incorrect use");
+        require(entity.contactFinish() == expected.material,expected.name,"incorrect contact material");
     }
 
     const Entity soda = makeProp("Soda can","soda",{});

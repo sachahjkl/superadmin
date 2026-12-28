@@ -180,6 +180,7 @@ public:
     Runtime &operator=(const Runtime &) = delete;
     std::shared_ptr<const Snapshot> view() const;
     void submit(Command command);
+    void advanceWorkday(double seconds);
     bool notice(Notice &notice);
     void post(Packet packet);
     int take(Packet &packet, int timeoutMs);

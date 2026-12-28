@@ -29,6 +29,11 @@ Show its text once. An earlier history read must not erase a later update. Bound
 Test with generated people and isolated OpenCode services. A training office must identify itself and must never
 send its actions to live sessions. The live game must not create training records on any server.
 
+Interactive training follows wall time. The automated workday advances training time explicitly through the
+same worker queue as its actions. One second after the note lets the employee read it. Keep training time
+fixed during the repair so slow rendering cannot finish the execution before the player interrupts it.
+The worker still processes actions immediately. Physics and the scenario deadlines keep their own clocks.
+
 When OpenCode requests a form, keep the types and bounds of its fields. A hidden answer cannot authorize
 another action. Validate visible fields before sending them. Read decimal answers with the same decimal
 point on every platform. Reject partial numbers and values outside the range of a double.

@@ -39,6 +39,29 @@ void pixelBounds() {
     }
 }
 
+void audioMixer() {
+    constexpr Settings defaults;
+    static_assert(defaults.effectsVolume == 1 && defaults.ambienceVolume == 1 &&
+                  defaults.radioVolume == 1 && defaults.alertVolume == 1);
+    Settings settings;
+    settings.volume = 0;
+    settings.effectsVolume = .2f;
+    settings.ambienceVolume = .4f;
+    settings.radioVolume = .6f;
+    settings.alertVolume = .8f;
+    settings.resetMix();
+    assert(settings.volume == 0);
+    assert(settings.effectsVolume == 1 && settings.ambienceVolume == 1);
+    assert(settings.radioVolume == 1 && settings.alertVolume == 1);
+
+    Menu menu;
+    menu.open(Page::Settings, {}, {});
+    for (auto layout : {Settings::Layout::Touch, Settings::Layout::Desktop}) {
+        menu.showAudioSettings(layout);
+        assert(menu.page() == Page::Settings);
+    }
+}
+
 void layoutSwitch() {
     using Layout = Settings::Layout;
     constexpr Settings defaults;
@@ -152,6 +175,11 @@ void equipmentSelection() {
     EquipmentGrid grid;
     Focus focus;
     const int tools = int(Tool::Count);
+    // The touch preview has room for three lines at the minimum font size.
+    for (string_view text : EquipmentGrid::descriptions) {
+        assert(!text.empty());
+        assert(lines(text, 19).size() <= 3);
+    }
     for (int i = 0; i < tools; ++i) focus.current.push_back(EquipmentGrid{i}.id(false));
     focus.end();
     focus.start(true, false);
@@ -630,6 +658,7 @@ int main() {
     menuNotices();
     pixelBounds();
     layoutSwitch();
+    audioMixer();
     editUtf8();
     wrapDocuments();
     touchLifts();
