@@ -1,0 +1,408 @@
+#include "building.hpp"
+#ifdef __EMSCRIPTEN__
+#include "database_web.hpp"
+#else
+#include "database_unix.hpp"
+#endif
+
+#include <sqlite3.h>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+namespace office {
+namespace {
+
+constexpr int maxFloors = 4096;
+constexpr int maxChanges = 4096;
+constexpr int maxKey = 2048;
+constexpr int maxProp = 128;
+constexpr double maxPosition = 10000;
+
+void require(bool valid, const char *message) {
+    if (!valid) throw std::runtime_error(message);
+}
+
+void check(sqlite3 *db, int code) {
+    if (code != SQLITE_OK) throw std::runtime_error(db ? sqlite3_errmsg(db) : sqlite3_errstr(code));
+}
+
+void exec(sqlite3 *db, const char *sql) {
+    check(db, sqlite3_exec(db, sql, nullptr, nullptr, nullptr));
+}
+
+class Transaction {
+public:
+    explicit Transaction(sqlite3 *db) : db(db) { exec(db, "BEGIN IMMEDIATE"); }
+    ~Transaction() {
+        if (!committed) sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+    }
+    void commit() {
+        exec(db, "COMMIT");
+        committed = true;
+    }
+
+private:
+    sqlite3 *db;
+    bool committed = false;
+};
+
+bool validText(string_view text, size_t max, bool allowEmpty = false) {
+    return (allowEmpty || !text.empty()) && text.size() <= max && text.find('\0') == string_view::npos;
+}
+
+class Statement {
+public:
+    Statement(sqlite3 *db, const char *sql) : db(db) {
+        sqlite3_stmt *raw = nullptr;
+        int code = sqlite3_prepare_v2(db, sql, -1, &raw, nullptr);
+        statement.reset(raw);
+        check(db, code);
+    }
+
+    void bind(int index, const string &value) {
+        check(db, sqlite3_bind_text(statement.get(), index, value.data(), int(value.size()), SQLITE_TRANSIENT));
+    }
+    void bind(int index, double value) {
+        check(db, sqlite3_bind_double(statement.get(), index, value));
+    }
+    void bind(int index, int value) {
+        check(db, sqlite3_bind_int(statement.get(), index, value));
+    }
+    bool row() {
+        int code = sqlite3_step(statement.get());
+        if (code == SQLITE_ROW) return true;
+        if (code != SQLITE_DONE) check(db, code);
+        return false;
+    }
+    void run() {
+        require(!row(), "Unexpected row in furnishings write");
+    }
+    void reset() {
+        check(db, sqlite3_reset(statement.get()));
+    }
+    bool null(int column) const {
+        return sqlite3_column_type(statement.get(), column) == SQLITE_NULL;
+    }
+    int integer(int column, int min, int max) const {
+        require(sqlite3_column_type(statement.get(), column) == SQLITE_INTEGER, "Invalid stored integer type");
+        auto value = sqlite3_column_int64(statement.get(), column);
+        require(value >= min && value <= max, "Stored integer is out of range");
+        return int(value);
+    }
+    bool flag(int column) const {
+        return integer(column, 0, 1) != 0;
+    }
+    float number(int column, double min, double max) const {
+        int type = sqlite3_column_type(statement.get(), column);
+        require(type == SQLITE_FLOAT || type == SQLITE_INTEGER, "Invalid stored number type");
+        double value = sqlite3_column_double(statement.get(), column);
+        require(value >= min && value <= max, "Stored number is out of range");
+        return float(value);
+    }
+    string text(int column, size_t max, bool allowEmpty = false) const {
+        require(sqlite3_column_type(statement.get(), column) == SQLITE_TEXT, "Invalid stored text type");
+        auto value = sqlite3_column_text(statement.get(), column);
+        require(value != nullptr, "Cannot read stored text");
+        string_view bytes(reinterpret_cast<const char *>(value), sqlite3_column_bytes(statement.get(), column));
+        require(validText(bytes, max, allowEmpty), "Invalid stored text length or content");
+        return string(bytes);
+    }
+
+private:
+    sqlite3 *db;
+    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement{nullptr, sqlite3_finalize};
+};
+
+struct SettingNumber {
+    float Settings::*field;
+    float min, max;
+};
+
+constexpr SettingNumber settingNumbers[] = {
+    {&Settings::sensitivity, 0.01f, 10},
+    {&Settings::fov, 1, 179},
+    {&Settings::volume, 0, 1},
+    {&Settings::brightness, 0, 10},
+};
+
+constexpr bool Settings::*settingFlags[] = {
+    &Settings::bob, &Settings::effects, &Settings::lcd, &Settings::hints,
+    &Settings::shadows, &Settings::invert, &Settings::fullscreen, &Settings::occlusion,
+};
+
+void validatePose(const Pose &pose) {
+    for (double coordinate : {pose.pos.x, pose.pos.y, pose.pos.z}) {
+        require(std::abs(coordinate) <= maxPosition, "Object position is out of range");
+    }
+    const auto &q = pose.rot;
+    double lengthSquared = double(q.x) * q.x + double(q.y) * q.y
+                         + double(q.z) * q.z + double(q.w) * q.w;
+    require(std::abs(lengthSquared - 1) <= 0.02, "Object rotation is not a unit quaternion");
+}
+
+constexpr char schema[] = R"sql(
+    CREATE TABLE IF NOT EXISTS settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        sensitivity REAL NOT NULL, fov REAL NOT NULL, volume REAL NOT NULL, brightness REAL NOT NULL,
+        bob INTEGER NOT NULL, effects INTEGER NOT NULL, lcd INTEGER NOT NULL, hints INTEGER NOT NULL,
+        shadows INTEGER NOT NULL, invert INTEGER NOT NULL, fullscreen INTEGER NOT NULL,
+        occlusion INTEGER NOT NULL, quality INTEGER NOT NULL, resolution INTEGER NOT NULL, frame_limit INTEGER NOT NULL,
+        layout INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS floors (
+        key TEXT PRIMARY KEY NOT NULL, incidents INTEGER NOT NULL, lights INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS changes (
+        floor TEXT NOT NULL REFERENCES floors (key) ON DELETE CASCADE,
+        ordinal INTEGER NOT NULL, key TEXT NOT NULL, prop TEXT NOT NULL, target TEXT NOT NULL,
+        x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL,
+        qx REAL NOT NULL, qy REAL NOT NULL, qz REAL NOT NULL, qw REAL NOT NULL,
+        removed INTEGER NOT NULL, switched INTEGER NOT NULL,
+        PRIMARY KEY (floor, ordinal), UNIQUE (floor, key)
+    ) STRICT, WITHOUT ROWID;
+)sql";
+
+void addGraphicsSettings(sqlite3 *db) {
+    Statement column(db, "SELECT 1 FROM pragma_table_info('settings') WHERE name = 'quality'");
+    if (column.row()) return;
+
+    constexpr Settings defaults;
+    const string sql =
+        "ALTER TABLE settings ADD COLUMN quality INTEGER NOT NULL DEFAULT " + std::to_string(defaults.quality) +
+        "; ALTER TABLE settings ADD COLUMN resolution INTEGER NOT NULL DEFAULT " + std::to_string(defaults.resolution) +
+        "; ALTER TABLE settings ADD COLUMN frame_limit INTEGER NOT NULL DEFAULT " + std::to_string(defaults.frameLimit) +
+        "; ALTER TABLE settings ADD COLUMN occlusion INTEGER NOT NULL DEFAULT " + std::to_string(defaults.occlusion);
+    exec(db, sql.c_str());
+}
+
+void addLayoutSetting(sqlite3 *db) {
+    Statement column(db, "SELECT 1 FROM pragma_table_info('settings') WHERE name = 'layout'");
+    if (!column.row()) exec(db, "ALTER TABLE settings ADD COLUMN layout INTEGER NOT NULL DEFAULT 0");
+}
+
+} // namespace
+
+struct Store::Impl {
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database{nullptr, sqlite3_close};
+    mutable string error;
+#ifdef __EMSCRIPTEN__
+    bool persistent = false;
+#endif
+
+    explicit Impl(bool ephemeral) {
+        try {
+#ifdef __EMSCRIPTEN__
+            persistent = !ephemeral;
+            sqlite3 *raw = nullptr;
+            int code = sqlite3_open(":memory:", &raw);
+            database.reset(raw);
+            check(raw, code);
+            if (persistent) web::restore(raw, web::Furnishings);
+#else
+            string path = ephemeral ? ":memory:" : privateDatabase("furnishings.sqlite").string();
+            int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW;
+            if (ephemeral) flags |= SQLITE_OPEN_CREATE;
+            sqlite3 *raw = nullptr;
+            int code = sqlite3_open_v2(path.c_str(), &raw, flags, nullptr);
+            database.reset(raw);
+            check(raw, code);
+#endif
+            check(raw, sqlite3_busy_timeout(raw, 250));
+            check(raw, sqlite3_db_config(raw, SQLITE_DBCONFIG_DEFENSIVE, 1, nullptr));
+            check(raw, sqlite3_db_config(raw, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, nullptr));
+            sqlite3_limit(raw, SQLITE_LIMIT_LENGTH, 64 * 1024);
+            exec(raw, "PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL");
+            Transaction transaction(raw);
+            exec(raw, schema);
+            addGraphicsSettings(raw);
+            addLayoutSetting(raw);
+            transaction.commit();
+        } catch (const std::runtime_error &failure) {
+#ifdef __EMSCRIPTEN__
+            if (persistent) web::disable();
+#endif
+            error = string("Open furnishings: ") + failure.what();
+            database.reset();
+        }
+    }
+
+    template<class Operation>
+    void run(const char *action, Operation operation) const {
+        if (!database) return;
+        error.clear();
+        try {
+            operation(database.get());
+        } catch (const std::runtime_error &failure) {
+            error = string(action) + ": " + failure.what();
+        }
+    }
+};
+
+Store::Store(bool ephemeral) : impl(std::make_unique<Impl>(ephemeral)) {}
+Store::~Store() = default;
+
+Settings Store::settings() const {
+    Settings result;
+    impl->run("Read settings", [&](sqlite3 *db) {
+        Statement query(db, R"sql(
+            SELECT sensitivity, fov, volume, brightness, bob, effects, lcd, hints, shadows, invert, fullscreen,
+                   occlusion, quality, resolution, frame_limit, layout
+            FROM settings WHERE id = 1
+        )sql");
+        if (!query.row()) return;
+        Settings loaded;
+        int column = 0;
+        for (const auto &number : settingNumbers) {
+            loaded.*number.field = query.number(column++, number.min, number.max);
+        }
+        for (auto flag : settingFlags) loaded.*flag = query.flag(column++);
+        loaded.quality = query.integer(column++, 0, 2);
+        loaded.resolution = query.integer(column++, Settings::minResolution, Settings::maxResolution);
+        loaded.frameLimit = query.integer(column++, 0, Settings::frameLimits.back());
+        require(Settings::validFrameLimit(loaded.frameLimit), "Invalid stored frame limit");
+        loaded.layout = Settings::Layout(query.integer(column, int(Settings::Layout::Auto), int(Settings::Layout::Touch)));
+        result = loaded;
+    });
+    return result;
+}
+
+void Store::saveSettings(const Settings &settings) {
+    impl->run("Save settings", [&](sqlite3 *db) {
+        require(settings.quality >= 0 && settings.quality <= 2, "Quality is out of range");
+        require(settings.resolution >= Settings::minResolution && settings.resolution <= Settings::maxResolution,
+                "Resolution is out of range");
+        require(Settings::validFrameLimit(settings.frameLimit), "Invalid frame limit");
+        const int layout = int(settings.layout);
+        require(layout >= int(Settings::Layout::Auto) && layout <= int(Settings::Layout::Touch), "Invalid layout");
+        Statement write(db, R"sql(
+            REPLACE INTO settings
+            (id, sensitivity, fov, volume, brightness, bob, effects, lcd, hints, shadows, invert, fullscreen,
+                 occlusion, quality, resolution, frame_limit, layout)
+            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        )sql");
+        int index = 1;
+        for (const auto &number : settingNumbers) {
+            float value = settings.*number.field;
+            require(value >= number.min && value <= number.max, "Setting is out of range");
+            write.bind(index++, double(value));
+        }
+        for (auto flag : settingFlags) write.bind(index++, int(settings.*flag));
+        write.bind(index++, settings.quality);
+        write.bind(index++, settings.resolution);
+        write.bind(index++, settings.frameLimit);
+        write.bind(index, layout);
+        write.run();
+#ifdef __EMSCRIPTEN__
+        if (impl->persistent) web::publish(db, web::Furnishings);
+#endif
+    });
+}
+
+SavedFloor Store::read(const string &key) const {
+    SavedFloor result;
+    result.key = key;
+    impl->run("Read floor", [&](sqlite3 *db) {
+        require(validText(key, maxKey), "Invalid floor key");
+        Statement query(db, R"sql(
+            SELECT f.incidents, f.lights, c.ordinal, c.key, c.prop, c.target,
+                   c.x, c.y, c.z, c.qx, c.qy, c.qz, c.qw, c.removed, c.switched
+            FROM floors AS f LEFT JOIN changes AS c ON c.floor = f.key
+            WHERE f.key = ? ORDER BY c.ordinal LIMIT ?
+        )sql");
+        query.bind(1, key);
+        query.bind(2, maxChanges + 1);
+        if (!query.row()) return;
+
+        int incidents = query.integer(0, 0, std::numeric_limits<int>::max());
+        bool lights = query.flag(1);
+        vector<Change> changes;
+        if (!query.null(2)) {
+            do {
+                int ordinal = query.integer(2, 0, maxChanges - 1);
+                require(ordinal == int(changes.size()), "Invalid order or number of stored changes");
+                Change change;
+                change.key = query.text(3, maxKey);
+                change.prop = query.text(4, maxProp, true);
+                change.target = query.text(5, maxKey, true);
+                change.pose = {
+                    {query.number(6, -maxPosition, maxPosition),
+                     query.number(7, -maxPosition, maxPosition),
+                     query.number(8, -maxPosition, maxPosition)},
+                    {query.number(9, -1.01, 1.01), query.number(10, -1.01, 1.01),
+                     query.number(11, -1.01, 1.01), query.number(12, -1.01, 1.01)},
+                };
+                validatePose(change.pose);
+                change.removed = query.flag(13);
+                change.switched = query.flag(14);
+                changes.push_back(std::move(change));
+            } while (query.row());
+        }
+        result = {key, std::move(changes), incidents, lights};
+    });
+    return result;
+}
+
+void Store::save(const SavedFloor &floor) {
+    impl->run("Save floor", [&](sqlite3 *db) {
+        require(validText(floor.key, maxKey), "Invalid floor key");
+        require(floor.incidents >= 0, "Negative incident count");
+        require(floor.changes.size() <= maxChanges, "Too many changes on one floor");
+        for (const auto &change : floor.changes) {
+            require(validText(change.key, maxKey), "Invalid object key");
+            require(validText(change.prop, maxProp, true), "Invalid prop name");
+            require(validText(change.target, maxKey, true), "Invalid shortcut target");
+            validatePose(change.pose);
+        }
+
+        Transaction transaction(db);
+        Statement metadata(db, R"sql(
+            INSERT INTO floors (key, incidents, lights) SELECT ?1, ?2, ?3
+            WHERE EXISTS (SELECT 1 FROM floors WHERE key = ?1)
+               OR NOT EXISTS (SELECT 1 FROM floors LIMIT 1 OFFSET ?4)
+            ON CONFLICT (key) DO UPDATE SET incidents = excluded.incidents, lights = excluded.lights
+        )sql");
+        metadata.bind(1, floor.key);
+        metadata.bind(2, floor.incidents);
+        metadata.bind(3, int(floor.lights));
+        metadata.bind(4, maxFloors - 1);
+        metadata.run();
+        require(sqlite3_changes(db) == 1, "Too many saved floors");
+
+        Statement clear(db, "DELETE FROM changes WHERE floor = ?");
+        clear.bind(1, floor.key);
+        clear.run();
+
+        Statement insert(db, R"sql(
+            INSERT INTO changes (floor, ordinal, key, prop, target, x, y, z, qx, qy, qz, qw, removed, switched)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        )sql");
+        insert.bind(1, floor.key);
+        int ordinal = 0;
+        for (const auto &change : floor.changes) {
+            insert.bind(2, ordinal++);
+            insert.bind(3, change.key);
+            insert.bind(4, change.prop);
+            insert.bind(5, change.target);
+            insert.bind(6, double(change.pose.pos.x));
+            insert.bind(7, double(change.pose.pos.y));
+            insert.bind(8, double(change.pose.pos.z));
+            insert.bind(9, double(change.pose.rot.x));
+            insert.bind(10, double(change.pose.rot.y));
+            insert.bind(11, double(change.pose.rot.z));
+            insert.bind(12, double(change.pose.rot.w));
+            insert.bind(13, int(change.removed));
+            insert.bind(14, int(change.switched));
+            insert.run();
+            insert.reset();
+        }
+        transaction.commit();
+#ifdef __EMSCRIPTEN__
+        if (impl->persistent) web::publish(db, web::Furnishings);
+#endif
+    });
+}
+
+string Store::lastError() const { return impl->error; }
+
+} // namespace office

@@ -1,0 +1,649 @@
+#include "game.hpp"
+#include "sip.hpp"
+#include <rlgl.h>
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+
+namespace office {
+namespace {
+Pose lookAt(V pos,V target) {
+    auto v=Vector3Normalize(target-pos);
+    return {pos,compose(ry(std::atan2(-v.x,-v.z)),rx(std::asin(std::clamp(v.y,-1.f,1.f))))};
+}
+
+Pose gaze(Pose origin,V position,V target) {
+    return origin*lookAt(position,target);
+}
+}
+
+vector<Shot> tour(const Level &level,bool panorama) {
+    auto suite=std::ranges::find(level.suites,"ses_training01",&Suite::id);
+    auto employee=std::ranges::find(level.stations,"ses_training01",&Station::id);
+    auto station=std::ranges::find(level.stations,"ses_training12",&Station::id);
+    if (suite==level.suites.end() || employee==level.stations.end() || station==level.stations.end())
+        throw std::runtime_error("The training tour cannot find all four night-shift desks.");
+    auto room=suite->entry;
+    if (panorama) {
+        vector<Shot> views;
+        const auto centre=room.at({.14f,1.52f,-4.41f});
+        for (int i=0;i<4;++i)
+            views.push_back({"office-"+std::to_string(i),centre*Pose{{},ry(-i*PI*.5f)},90,Tool::Hands,false});
+        return views;
+    }
+    Pose office=gaze(room,{-.75f,1.65f,-1.02f},{1.55f,1.27f,-6.f});
+    Pose atrium=lookAt({1.08f,1.66f,10.05f},{-1.6f,2.52f,-4.f});
+    Pose close=gaze(employee->seat,{.51f,1.38f,-.21f},{0,1.02f,-.88f});
+    Pose computer=gaze(employee->seat,{.099f,1.137f,-.626f},{.012f,1.09f,-.986f});
+    Pose person=gaze(station->seat,{1.44f,1.49f,-1.035f},{.01f,1.25f,-.17f});
+    const Pose wall=lookAt({0,1.39f,37},{0,3.06f,26.61f});
+    const Pose damage=gaze(employee->seat,{.72f,1.29f,.48f},{0,.97f,-.06f});
+    const Pose ink=gaze(room,{-5.12f,1.62f,-6.12f},{-5.97f,1.59f,-6.12f});
+    vector<Shot> shots{
+        {"00-welcome",office,63,Tool::Hands,false,false,Page::Closed,{},Moment::Welcome},
+        {"01-office",office,63,Tool::Grab,true,true},
+        {"02-atrium",atrium,73,Tool::Hands,true,true},
+        {"03-desk",close,61,Tool::Pistol,false},
+        {"04-lcd",computer,54,Tool::Hands,false},
+        {"05-employee",person,54,Tool::Coffee,true},
+        {"06-entrance",gaze(room,{1.54f,1.68f,5.25f},{-.82f,1.56f,-1.38f}),67,Tool::Door},
+        {"07-directory",lookAt({-2.85f,1.59f,7.01f},{-3.63f,1.31f,5.58f}),62,Tool::Hands,false},
+        {"08-workshop",lookAt({-8.51f,1.62f,13.43f},{-9.14f,1.27f,19.f}),74,Tool::Pistol},
+        {"09-break",lookAt({2.95f,1.65f,13.76f},{.08f,1.14f,18.16f}),68,Tool::Coffee},
+        {"10-washroom",lookAt({9.82f,1.64f,13.64f},{6.8f,1.28f,19.51f}),72,Tool::Hands},
+        {"11-stall",lookAt({8.55f,1.39f,19.62f},{8.27f,.47f,21.25f}),63,Tool::Hands,false},
+        {"12-dispatch",office,64,Tool::Hands,false,false,Page::Dispatch,"ses_training01"},
+        {"13-inspector",close,62,Tool::Hands,false,false,Page::Inspect,"ses_training01"},
+        {"14-request",person,60,Tool::Hands,false,false,Page::Inspect,"ses_training12"},
+        {"15-tools",office,65,Tool::Hands,false,false,Page::Tools,"ses_training01"},
+        {"16-settings",office,65,Tool::Hands,false,false,Page::Settings},
+        {"17-casio",office,59,Tool::Hands,true,false,Page::Closed,{},Moment::Watch},
+        {"18-work",gaze(employee->seat,{.274f,1.15f,-.511f},{.545f,1.09f,-.958f}),50,Tool::Hands,false},
+        {"19-pair",gaze(employee->seat,{.25f,1.29f,-.26f},{.263f,1.067f,-.987f}),56,Tool::Hands,false},
+        {"20-reception",lookAt({-8.99f,1.59f,15.18f},{-6.16f,1.64f,16.76f}),59,Tool::Hands},
+        {"21-court",lookAt({.52f,1.66f,5.75f},{-.35f,2.77f,-5.95f}),61,Tool::Coffee},
+        {"22-portrait",gaze(station->seat,{.53f,1.43f,-.77f},{.01f,1.24f,-.14f}),49,Tool::Hands,false},
+        {"23-sights",office,48,Tool::Pistol,true,false,Page::Closed,{},Moment::Aim},
+        {"24-recoil",office,48,Tool::Pistol,true,false,Page::Closed,{},Moment::Recoil},
+        {"25-jab",office,67,Tool::Hands,true,false,Page::Closed,{},Moment::Jab},
+        {"26-sip",office,67,Tool::Coffee,true,false,Page::Closed,{},Moment::Sip},
+        {"27-economy",close,61,Tool::Hands,false,false,Page::Closed,{},Moment::Rest,Settings::Preset::Economy},
+        {"28-balanced",close,61,Tool::Hands,false,false,Page::Closed,{},Moment::Rest,Settings::Preset::Balanced},
+        {"29-no-ao",close,61,Tool::Hands,false,false,Page::Closed,{},Moment::Rest,Settings::Preset::High,false},
+        {"30-lift",lookAt({-4.01f,1.55f,11.44f},{-4.31f,1.53f,14.46f}),68,Tool::Hands},
+        {"31-arrival",room.at({-.5f,1.62f,-.89f},compose(ry(-.12f),rx(-.046f))),69,Tool::Hands,true,true},
+        {"32-grumbo",lookAt({.34f,1.36f,9.23f},{1.40f,.69f,7.27f}),48,Tool::Hands,false},
+        {"33-grin",lookAt({1.02f,1.22f,7.99f},{1.35f,1.14f,7.36f}),37,Tool::Hands,false},
+        {"34-entrance",level.spawn,69,Tool::Hands},
+        {"35-profile",{},35,Tool::Hands,false,false,Page::Closed,{},Moment::Profile},
+        {"36-turn",{},38,Tool::Hands,false,false,Page::Closed,{},Moment::Turn},
+        {"37-carry",{},54,Tool::Hands,false,false,Page::Closed,{},Moment::Carry},
+        {"38-laugh",{},38,Tool::Hands,false,false,Page::Closed,{},Moment::Laugh},
+        {"39-touch",atrium,73,Tool::Hands,true,true,Page::Closed,{},Moment::Touch},
+        {"40-bend",{},53,Tool::Hands,false,false,Page::Closed,{},Moment::Bending},
+        {"41-reach",{},46,Tool::Hands,false,false,Page::Closed,{},Moment::Reach},
+        {"42-sleeve",gaze(station->seat,{.87f,1.08f,-.21f},{.16f,1.07f,-.15f}),49,Tool::Hands,false},
+        {"43-seated",gaze(employee->seat,{.594f,.399f,-.21f},{.08f,.524f,-.27f}),65,Tool::Hands,false},
+        {"44-executive",lookAt({-6.3f,2.1f,42.85f},{.65f,2.26f,32.2f}),61,Tool::Hands,false},
+        {"45-throne",lookAt({2.07f,1.59f,32.03f},{-.22f,1.47f,36.98f}),51,Tool::Hands,false},
+        {"46-command",wall,60,Tool::Hands,false},
+        {"47-page",wall,60,Tool::Hands,false,true,Page::Closed,{},Moment::CommandPage},
+        {"48-controls",lookAt({0,1.39f,37},{0,.85f,35.63f}),60,Tool::Hands,false},
+        {"49-carpet",lookAt({4.31f,5.83f,40.5f},{-.2f,.47f,35.88f}),74,Tool::Hands,false},
+        {"50-relief",lookAt({-4.92f,4.35f,.86f},{-.76f,5.02f,-5.66f}),46,Tool::Hands,false},
+        {"51-signs",lookAt({0,1.65f,12.15f},{0,2.55f,7.5f}),62,Tool::Hands,false},
+        {"52-poster",gaze(room,{-4.21f,1.81f,-9.87f},{-5.72f,1.84f,-10.16f}),51,Tool::Hands,false},
+        {"53-overhand",office,67,Tool::Hands,true,false,Page::Closed,{},Moment::Overhand},
+        {"54-slap",office,67,Tool::Hands,true,false,Page::Closed,{},Moment::Slap},
+        {"55-raise",office,67,Tool::Coffee,true,false,Page::Closed,{},Moment::Raise},
+        {"56-lower",office,67,Tool::Coffee,true,false,Page::Closed,{},Moment::Lower},
+        {"57-spill",office,67,Tool::Coffee,true,false,Page::Closed,{},Moment::Spill},
+        {"58-third",lookAt({-1.6f,1.62f,4.63f},{.53f,1.04f,-4.68f}),69,Tool::Grab,true,false,Page::Closed,{},Moment::Chase},
+        {"59-ink",ink,53,Tool::Baton,true,true,Page::Closed,{},Moment::Stamp},
+        {"60-chair",lookAt({1.57f,1.62f,10.02f},{.44f,.56f,8.33f}),68,Tool::Hands,true,true,Page::Closed,{},Moment::Chair},
+        {"61-damage",damage,49,Tool::Pistol,false,true,Page::Closed,{},Moment::Damage},
+        {"62-paddles",damage,65,Tool::Pistol,true,false,Page::Closed,{},Moment::Repair},
+        {"63-charge",damage,65,Tool::Pistol,true,false,Page::Closed,{},Moment::Shock},
+        {"64-founder",lookAt({4.12f,2.94f,33.725f},{9.72f,3.50f,33.725f}),45,Tool::Hands,false},
+        {"65-archives",lookAt({-5.86f,2.62f,42.825f},{-9.76f,3.35f,42.825f}),58,Tool::Hands,false},
+        {"66-onyx",lookAt({7.16f,1.37f,41.49f},{6.95f,.02f,40.5f}),65,Tool::Hands,false},
+        {"67-gallery",lookAt({2.25f,1.55f,43.32f},{8.66f,2.28f,34.4f}),67,Tool::Hands,false},
+    };
+    for (int i=0;i<int(Tool::Count);++i)
+        shots.push_back({"equipment-"+std::to_string(i+1),gaze(room,{-.02f,1.62f,-3.04f},{.46f,1.21f,-8.6f}),65,Tool(i)});
+    return shots;
+}
+
+void Game::capture() {
+    if (!options.training || !state->training) throw std::runtime_error("Only training rooms can be captured.");
+    if (shotIndex>=shots.size()) {
+        if (builder.flushed()) {
+            std::printf("Captured %zu training views.\n",shotIndex);
+            quit=true;
+        }
+        return;
+    }
+    const auto &s=shots[shotIndex];
+    if (menu.page()!=s.menu) {
+        menu.close();
+        if (s.menu!=Page::Closed) menu.open(s.menu,*state,s.id);
+    }
+    player.warp(s.eye);
+    tool=s.tool;
+    if (s.moment==Moment::Chair) spawn("Office chair",Pose{{.44f,.535f,8.33f},ry(-.42f)});
+    look();
+    frame={};
+    effects.reset();
+    cup.reset();
+    cup.refill();
+    frame.wall.update(*state,s.moment==Moment::CommandPage ? 1 : 0);
+    wrist=s.moment==Moment::Watch ? 1.f : 0.f;
+    zoom=s.moment==Moment::Aim || s.moment==Moment::Recoil ? 1.f : 0.f;
+    strikePhoto=s.moment==Moment::Overhand ? Photo::Overhand : s.moment==Moment::Slap ? Photo::Slap : Photo::Fist;
+    attack=s.moment==Moment::Recoil ? .22f : 0.f;
+    if (s.moment>=Moment::Jab && s.moment<=Moment::Slap)
+        attack=strikeDuration(strikePhoto)*(strikePhoto==Photo::Slap ? .51f : .62f);
+    if (s.moment>=Moment::Raise && s.moment<=Moment::Lower) {
+        const float elapsed=s.moment==Moment::Raise ? .48f : s.moment==Moment::Lower ? 1.48f : sipSwallow;
+        attack=sipDuration-elapsed;
+        if (elapsed>=sipSwallow) cup.drink();
+    }
+    if (s.moment==Moment::Spill) cup.jolt(1);
+    muzzle=s.moment==Moment::Recoil ? .96f : 0.f;
+    thirdPerson=s.moment==Moment::Chase;
+    approved=s.moment==Moment::Stamp;
+    if (approved) {
+        if (hit.kind!=HitKind::Wall) throw std::runtime_error("No wall for the ink samples.");
+        const V right=rotate(s.eye.rot,{1,0,0});
+        for (bool ink:{false,true}) {
+            auto mark=hit;
+            mark.point+=right*(ink ? .2f : -.2f);
+            effects.stamp(mark,*floor,ink,right);
+        }
+    }
+    if (s.moment==Moment::Damage) {
+        if (hit.kind!=HitKind::Person || targetingGrumbo()) throw std::runtime_error("Missing employee for repair.");
+        auto &employee=floor->staff[hit.index];
+        employee.damage.hit(hit.bone,employee.bones,hit.point,hit.normal);
+        employee.damage.update(.13f);
+        floor->physics.topple(hit.index,hit.bone,front);
+    }
+    if (s.moment==Moment::Repair || s.moment==Moment::Shock) {
+        if (!interaction().revive) throw std::runtime_error("No defibrillator action.");
+        use();
+        repairTime=s.moment==Moment::Shock ? defibrillatorShock : .29f;
+    }
+    if (s.moment==Moment::Chair && !(interaction().pickup && interaction().sit))
+        throw std::runtime_error("The visitor chair needs both actions.");
+    prepareFrame(tool==Tool::Coffee ? 1.f/60.f : 0.f);
+    if (thirdPerson && !frame.avatar) throw std::runtime_error("No room for the chase camera.");
+    if (!frame.avatar) frame.eye=s.eye;
+    frame.fov=s.fov;
+    frame.time=1.46;
+    frame.warp=0;
+    frame.highlight=-1;
+    frame.showWeapon=s.hands && !frame.avatar;
+    frame.instant=true;
+    if (tool==Tool::Clipboard) frame.subject="ses_training01";
+    auto &g=floor->grumbo;
+    auto &bones=floor->staff[g.index].bones;
+    const auto previousJob=g.job;
+    const auto previousBones=bones;
+    if (s.moment>=Moment::Profile && s.moment<=Moment::Reach) {
+        const bool carry=s.moment==Moment::Carry, turn=s.moment==Moment::Turn, laugh=s.moment==Moment::Laugh;
+        const bool bend=s.moment==Moment::Bending, reach=s.moment==Moment::Reach;
+        g.job=carry ? Errand::Deliver : bend ? Errand::Mop : reach ? Errand::Collect : Errand::Coffee;
+        bones=animateGrumbo({g.feet,ry(g.yaw)},.64f,.34f,carry || bend ? 1.f : 0.f,g.job,
+                            turn || bend || reach ? 1.f : 0.f,turn ? -.92f : 0.f,laugh ? 1.f : 0.f);
+        const auto &head=bones[Head];
+        if (carry) frame.eye=gaze({g.feet,ry(g.yaw)},{-.76f,1.45f,-1.84f},{0,.83f,-.21f});
+        else if (bend) frame.eye=gaze({g.feet,ry(g.yaw)},{1.43f,.62f,.22f},{0,.68f,-.16f});
+        else if (reach) frame.eye=gaze({g.feet,ry(g.yaw)},{-.87f,.52f,-.45f},{0,.94f,-.14f});
+        else frame.eye=gaze(head,turn ? V{-.54f,.087f,.35f} : laugh ? V{.48f,.05f,-.33f} : V{.62f,-.025f,0},
+                            {0,-.045f,0});
+    }
+    if (tool==Tool::Door) frame.subject="ses_training07";
+    auto settings=prefs;
+    settings.applyPreset(s.preset);
+    settings.occlusion=s.occlusion;
+    if (s.moment==Moment::Welcome) welcome();
+    else renderer->draw(frame,settings,*floor,*state,effects);
+    bones=previousBones;
+    g.job=previousJob;
+    repairTarget=-1;
+    if (s.moment==Moment::Touch || s.moment==Moment::Chair || s.moment==Moment::Damage ||
+        s.moment==Moment::CommandPage || s.moment==Moment::Stamp) {
+        const auto original=prefs.layout;
+        prefs.layout=Settings::Layout::Touch;
+        touch.update({float(GetScreenWidth()),float(GetScreenHeight())},{.tool=tool,.approved=approved},{});
+        hud();
+        touch.draw(renderer->type());
+        prefs.layout=original;
+        touch.cancel();
+    } else if (s.overlay) hud();
+    if (s.menu!=Page::Closed) {
+        menu.draw(renderer->type(),*service,state,&floor->level,s.id,prefs);
+        if (!menu.ready()) {
+            if (clock>nextStamp+8) throw std::runtime_error("The training panel did not finish loading.");
+            return;
+        }
+        menu.close();
+    }
+    rlDrawRenderBatchActive();
+    ::Image screen=LoadImageFromScreen();
+    if (!screen.data || screen.width<=0 || screen.height<=0) throw std::runtime_error("No image from the training display.");
+    ImageFormat(&screen,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    auto *start=static_cast<unsigned char*>(screen.data);
+    Capture capture{options.capture+"/"+s.name+".png",screen.width,screen.height,
+                    {start,start+size_t(screen.width)*screen.height*4}};
+    UnloadImage(screen);
+    builder.capture(std::move(capture));
+    ++shotIndex;
+    nextStamp=clock;
+}
+
+// This scenario uses the same actions as the player. It can only target the in-process training service.
+void Game::scenario() {
+    if (!state->training || !options.training || options.scenario!="workday")
+        throw std::runtime_error("Unknown training scenario. Use --scenario=workday.");
+    if (scenarioDeadline==0) scenarioDeadline=clock+12;
+    if (clock>scenarioDeadline) throw std::runtime_error("Training scenario stalled at action "+std::to_string(scenarioStep));
+    auto advance=[&] { ++scenarioStep; scenarioDeadline=clock+12; };
+    auto press=[&](int key) {
+        // raylib's replay format uses 2 for key down and 1 for key up.
+        PlayAutomationEvent({0,2,{key}});
+        input(0);
+        PlayAutomationEvent({0,1,{key}});
+    };
+    auto expect=[](bool pass,const char *reason) {
+        if (!pass) throw std::runtime_error(string("Training scenario: ")+reason);
+    };
+    auto &level=floor->level;
+    auto leader=std::ranges::find(level.stations,"ses_training01",&Station::id);
+    auto aimAt=[&](int i) {
+        const auto &station=level.stations[i];
+        auto point=floor->staff[i].bones[Chest].pos;
+        for (V local: {V{.73f,1.37f,.54f},V{-.84f,1.41f,.47f},V{0,1.43f,.89f}}) {
+            player.warp(lookAt(station.seat.point(local),point));
+            look();
+            if (hit.kind==HitKind::Person && hit.index==i) return true;
+        }
+        return false;
+    };
+    if (arriving) return;
+    switch (scenarioStep) {
+        case 0: {
+            expect(leader!=level.stations.end(),"missing initial office");
+            const auto &g=floor->grumbo;
+            expect(g.index==int(level.stations.size()),"Grumbo replaced a workstation");
+            player.warp(lookAt(g.feet+V{-.55f,1.37f,1.26f},floor->staff[g.index].bones[Chest].pos));
+            look();
+            expect(targetingGrumbo() && !target() && !current(),"Grumbo selected a session");
+            use();
+            expect(g.pranks==1 && menu.page()==Page::Closed,"Grumbo did not answer back");
+            loadedNote="Keep this note.";
+            strike();
+            expect(floor->physics.fallen(g.index) && loadedNote=="Keep this note.","Grumbo took a prepared note");
+            equip(Tool::Coffee);
+            cooldown=0;
+            primary();
+            expect(g.hurry>10 && menu.page()==Page::Closed,"coffee started a session");
+            auto count=level.objects.size();
+            spawn("Cardboard box",level.spawn.at({0,-.34f,-1.92f}));
+            expect(level.objects.size()==count+1,"cannot place a prop");
+            scenarioID=level.objects.back().key;
+            player.warp(lookAt(level.spawn.pos,level.objects.back().bounds.pose.pos));
+            look();
+            expect(hit.kind==HitKind::Object && size_t(hit.index)==count,"prop is not under the crosshair");
+            equip(Tool::Grab);
+            cooldown=0;
+            primary();
+            expect(floor->physics.holding(),"physics gun did not pick up a box");
+            release(true);
+            expect(!floor->physics.holding(),"physics gun did not release a box");
+            expect(aimAt(int(leader-level.stations.begin())),"cannot select seated employee");
+            equip(Tool::Hands);
+            loadedNote="Check the east wing as well.";
+            strike();
+            expect(loadedNote.empty(),"note was not delivered");
+            advance();
+            break;
+        }
+        case 1: {
+            auto p=state->find("ses_training01");
+            if (!p || p->transcript.find("east wing")==string::npos) return;
+            expect(leader!=level.stations.end() && aimAt(int(leader-level.stations.begin())),"employee left before the shot");
+            equip(Tool::Pistol);
+            shoot();
+            expect(floor->physics.fallen(hit.index),"cosmetic shot did not topple employee");
+            expect(p->running,"a cosmetic impact interrupted work");
+            const int index=hit.index;
+            auto &physics=floor->physics;
+            auto &employee=floor->staff[index];
+            expect(employee.damage.active(),"shot did not expose robot damage");
+            equip(Tool::Grab);
+            cooldown=0;
+            primary();
+            expect(physics.holding() && slotHeld==index,"cannot grab fallen employee");
+            use();
+            expect(repairTarget<0 && !interaction().revive,"repair accepted a held employee");
+            release(false);
+            expect(interaction().revive,"missing repair action after release");
+            use();
+            expect(repairTarget==index && repairTime==0,"paddles did not start charging");
+
+            const int chair=leader->chair;
+            expect(chair>=0 && physics.present(chair),"missing task chair");
+            const Pose home=floor->objects[chair].home;
+            physics.moveObject(chair,home.at({0,.12f,1.35f},rz(.42f)));
+            player.warp(level.spawn);
+            look();
+            constexpr float tick=1.f/120.f;
+            for (int i=0;i<120 && repairTime+tick<defibrillatorShock;++i) step({},tick);
+            expect(repairTarget==index && repairTime<defibrillatorShock && physics.fallen(index) &&
+                   employee.damage.active() && Vector3Distance(physics.object(chair).pos,home.pos)>.5f,
+                   "employee or chair recovered before contact");
+            step({},tick);
+            expect(repairTarget==index && repairTime>=defibrillatorShock && !physics.fallen(index) &&
+                   !employee.damage.active(),"shock did not repair the original employee");
+            const Pose restored=physics.object(chair);
+            expect(floor->objects[chair].changed && Vector3Distance(restored.pos,home.pos)<.01f &&
+                   std::abs(Vector4DotProduct(restored.rot,home.rot))>.9999f,"shock did not restore the task chair");
+            expect(focus==p->id && menu.page()==Page::Closed,"repair changed the selection");
+            advance();
+            break;
+        }
+        case 2: {
+            if (repairTarget>=0) return;
+            expect(repairTime>=defibrillatorDuration,"paddles disappeared during recovery");
+            equip(Tool::Pistol);
+            expect(leader!=level.stations.end() && aimAt(int(leader-level.stations.begin())),"cannot select recovered employee");
+            auto p=target();
+            expect(p && p->running,"wrong execution selected");
+            aligning=true;
+            aim={p->id,state->epoch,p->run};
+            shoot();
+            advance();
+            break;
+        }
+        case 3: {
+            auto p=state->find("ses_training01");
+            if (!p || p->running) return;
+            expect(p->duty==Duty::Interrupted,"interruption did not reach the training service");
+            expect(leader!=level.stations.end() && aimAt(int(leader-level.stations.begin())),"lost fallen employee");
+            use();
+            expect(repairTarget==hit.index,"cannot start repair before travel");
+            visit("ses_training07");
+            advance();
+            break;
+        }
+        case 4:
+            if (focus!="ses_training07") return;
+            expect(level.floor==1,"elevator took the player to the wrong floor");
+            expect(repairTarget<0,"repair followed the player to another floor");
+            back();
+            advance();
+            break;
+        case 5: {
+            if (focus!="ses_training01") return;
+            expect(std::ranges::find(level.objects,scenarioID,&Entity::key)!=level.objects.end(),"return lost the prop");
+            const auto pane=std::ranges::find(level.objects,Use::Glass,&Entity::use);
+            expect(pane!=level.objects.end(),"no breakable glass");
+            auto index=int(pane-level.objects.begin());
+            breakGlass(index,pane->bounds.pose.pos,up);
+            expect(!floor->physics.present(index),"glass remained solid");
+            auto door=std::ranges::find(level.objects,Use::Door,&Entity::use);
+            expect(door!=level.objects.end(),"missing stall door");
+            auto pose=door->bounds.pose;
+            player.warp(gaze(pose,{0,0,-.81f},{}));
+            look();
+            expect(hit.kind==HitKind::Object && hit.index==door-level.objects.begin(),"stall door is not usable");
+            use();
+            expect(floor->objects[hit.index].switched,"stall door did not open");
+            save();
+            advance();
+            break;
+        }
+        case 6: {
+            int screens=0;
+            for (const auto &panel:level.screens) {
+                if (panel.person!="ses_training01" || (panel.content!=Display::Desk && panel.content!=Display::Work)) continue;
+                player.warp(panel.pose.at({0,0,.32f}));
+                look();
+                expect(hit.kind==HitKind::Object && level.objects[hit.index].use==Use::Screen &&
+                       target()==state->find(panel.person),"screen belongs to the wrong employee");
+                use();
+                expect(menu.page()==Page::Inspect,"screen did not open its inspector");
+                menu.close();
+                ++screens;
+            }
+            expect(screens==2,"workstation must have two usable screens");
+            auto suite=std::ranges::find(level.suites,"ses_training01",&Suite::id);
+            expect(suite!=level.suites.end(),"missing the lead's suite");
+            player.warp(gaze(suite->entry,{-3.85f,1.62f,-6.12f},{-5.97f,1.22f,-6.12f}));
+            look();
+            expect(hit.kind==HitKind::Wall,"cannot select the office wall");
+            equip(Tool::Baton);
+            expect(!approved && hit.distance<2.2f,"cannot reach wall with refusal stamp");
+            auto marks=effects.count();
+            strike();
+            expect(effects.count()==marks+1 && menu.page()==Page::Closed,"missing refusal mark");
+            secondary();
+            expect(!approved,"stamp changed during a strike");
+            for (int i=0;i<60 && attack>0;++i) simulate(1.f/120.f);
+            secondary();
+            expect(approved,"stamp did not switch to approval");
+            look();
+            marks=effects.count();
+            strike();
+            expect(effects.count()==marks+1 && approved && menu.page()==Page::Closed,"missing approval mark");
+            const auto *remote=state->find("ses_training30");
+            expect(remote && remote->projectID!=level.projectID,"missing the remote department");
+            service->submit(Command::forPerson("pin",*state,*remote,"2"));
+            equip(Tool::Door);
+            doorTarget=remote->id;
+            size_t before=level.objects.size();
+            cooldown=0;
+            primary();
+            expect(level.objects.size()==before+1 && level.objects.back().use==Use::Shortcut,"door gun failed");
+            save();
+            requestFloor("ses_training01",true);
+            advance();
+            break;
+        }
+        case 7: {
+            if (state->pins[1]!="ses_training30") return;
+            auto door=std::ranges::find(level.objects,Use::Shortcut,&Entity::use);
+            expect(door!=level.objects.end() && door->person==state->pins[1],"rebuilding the floor lost the express door");
+            auto box=std::ranges::find(level.objects,scenarioID,&Entity::key);
+            expect(box!=level.objects.end() && floor->physics.present(int(box-level.objects.begin())),"rebuilding lost the box");
+            auto pane=std::ranges::find(level.objects,Use::Glass,&Entity::use);
+            expect(pane!=level.objects.end() && !floor->physics.present(int(pane-level.objects.begin())),"broken pane came back");
+            auto pos=door->bounds.pose;
+            player.warp(gaze(pos,{.102f,.418f,.43f},{0,.28f,0}));
+            scenarioOrigin=player.eye();
+            look();
+            expect(hit.kind==HitKind::Object && hit.index==door-level.objects.begin(),"cannot aim at the express door");
+            advance();
+            break;
+        }
+        case 8:
+            if (focus!="ses_training30") return;
+            expect(level.projectID==state->find(focus)->projectID,"door took the player to the wrong department");
+            back();
+            advance();
+            break;
+        case 9: {
+            if (focus!="ses_training01") return;
+            expect(Vector3Distance(player.eye().pos,scenarioOrigin.pos)<.034f &&
+                   std::abs(Vector4DotProduct(player.eye().rot,scenarioOrigin.rot))>.9999f,"return lost position or view");
+            look();
+            expect(hit.kind==HitKind::Object && level.objects[hit.index].use==Use::Shortcut,
+                   "return did not face the door");
+            int index=hit.index;
+            expect(floor->objects[index].inside,"return left the express door armed");
+            secondary();
+            expect(!floor->physics.present(index),"door gun did not remove the shortcut");
+            save();
+            advance();
+            break;
+        }
+        case 10: {
+            auto &physics=floor->physics;
+            const Pose destination{level.spawn.pos,compose(ry(.62f),rx(-.27f))};
+            const Pose chairAt{destination.pos-up*1.10f};
+            const Pose exit=lookAt(destination.pos+V{1.25f,0,0},chairAt.point({0,-.081f,-.009f}));
+            auto close=[](Pose a,Pose b) {
+                return Vector3Distance(a.pos,b.pos)<.002f &&
+                       std::abs(Vector4DotProduct(a.rot,b.rot))>.9999f;
+            };
+            const auto eyeHeight=level.spawn.pos.y;
+            auto clear=[&](V eye) {
+                return physics.standing({eye.x,eye.y-eyeHeight,eye.z},1.77f,.29f).has_value();
+            };
+            auto recovered=[&](Pose blocked,const char *reason) {
+                const Pose eye=player.eye();
+                const float distance=Vector3Distance(eye.pos,blocked.pos);
+                expect(!player.flying() && !seated && distance>.20f && distance<2.f &&
+                       clear(eye.pos) && std::abs(Vector4DotProduct(eye.rot,blocked.rot))>.9999f,reason);
+            };
+
+            jump(destination);
+            expect(close(player.eye(),destination),"clear destination changed the view");
+            remember();
+            jump(exit);
+            const int chair=int(level.objects.size());
+            spawn("Office chair",chairAt);
+            expect(physics.present(chair) && !clear(destination.pos),"chair did not block the atrium");
+            back();
+            recovered(destination,"return did not recover from a blocked position");
+            landmark(0);
+            recovered(level.spawn,"atrium jump did not recover from a blocked position");
+            expect(close(physics.object(chair),chairAt),"travel moved the chair");
+
+            jump(exit);
+            look();
+            expect(hit.kind==HitKind::Object && hit.index==chair,"cannot aim at the visitor chair");
+            use();
+            expect(seated,"cannot sit in the visitor chair");
+            remember();
+            const Pose movedChair{exit.pos-up*1.10f};
+            physics.moveObject(chair,movedChair);
+            expect(!clear(exit.pos),"chair did not block the seat exit");
+            use();
+            recovered(exit,"standing did not recover from a blocked seat exit");
+            jump(destination);
+            back();
+            recovered(exit,"seated history did not recover the standing view");
+            expect(close(physics.object(chair),movedChair),"standing or returning moved the chair");
+
+            jump(exit,true);
+            expect(player.flying() && close(player.eye(),exit),"noclip changed an explicit destination");
+            remember();
+            jump(destination);
+            back();
+            expect(player.flying() && close(player.eye(),exit),"return lost the explicit noclip view");
+            press(KEY_V);
+            recovered(exit,"switching off noclip did not recover from a blocked position");
+            jump({exit.pos+up*8.f,exit.rot},true);
+            press(KEY_V);
+            expect(!player.flying() && close(player.eye(),{level.spawn.pos,exit.rot}),
+                   "switching off noclip did not return an unsupported view to the atrium");
+            expect(close(physics.object(chair),movedChair),"switching off noclip moved the chair");
+            remove(chair);
+            save();
+            advance();
+            break;
+        }
+        case 11: {
+            press(KEY_F6);
+            auto throne=std::ranges::find(level.objects,Use::Throne,&Entity::use);
+            expect(throne!=level.objects.end() && Vector3Distance(player.eye().pos,throne->bounds.pose.pos)<8.f,
+                   "lift did not reach the executive office");
+            player.warp(gaze(throne->bounds.pose,{1.45f,1,0},{}));
+            look();
+            expect(hit.kind==HitKind::Object && hit.index==throne-level.objects.begin(),"cannot select throne");
+            press(KEY_F5);
+            look();
+            expect(thirdPerson && hit.kind==HitKind::Object && hit.index==throne-level.objects.begin(),
+                   "third person changed the interaction ray");
+            press(KEY_F5);
+            expect(!thirdPerson,"cannot return to first person");
+            use();
+            expect(seated && seatIndex==hit.index && frame.wall.count()>1,"cannot browse the wall from the throne");
+            advance();
+            break;
+        }
+        case 12:
+        case 13: {
+            constexpr int slot=7;
+            auto screen=std::ranges::find_if(level.objects,[](const Entity &e) {
+                return e.use==Use::Command && e.value==slot;
+            });
+            expect(screen!=level.objects.end(),"missing centre command screen");
+            player.warp(lookAt(player.eye().pos,screen->bounds.pose.pos));
+            look();
+            expect(seated && hit.kind==HitKind::Object && hit.index==screen-level.objects.begin(),
+                   "cannot see command screen from throne");
+            const int page=scenarioStep-12;
+            const size_t row=page*CommandWall::size+slot;
+            expect(frame.wall.number()==page+1 && row<state->order.size(),"wrong command page");
+            if (!target()) return;
+            expect(target()->id==state->order[row],"command screen selected the wrong employee");
+            use();
+            expect(menu.page()==Page::Inspect && seated,"command screen did not open inspector from throne");
+            menu.close();
+            if (!page) {
+                press(KEY_PAGE_DOWN);
+                expect(!target() && !interaction().use,"stale screen selected a new employee");
+                use();
+                expect(menu.page()==Page::Closed && seated,"stale screen opened inspector or left throne");
+            } else {
+                unseat();
+                executive(false);
+                expect(!seated && player.eye().pos.z<26,"cannot return from executive office");
+            }
+            advance();
+            break;
+        }
+        case 14: {
+            equip(Tool::Coffee);
+            player.warp(lookAt({1.57f,1.62f,10.02f},{.44f,.56f,8.33f}));
+            cup.refill();
+            constexpr float dt=1.f/60;
+            auto animate=[&] { simulate(dt); prepareFrame(dt); };
+            for (int i=0;i<36;++i) animate();
+            expect(frame.drops.empty(),"looking down tipped the mug while equipping it");
+            look();
+            const auto full=cup.surface().z;
+            primary();
+            expect(attack>0 && menu.page()==Page::Closed,"the player did not start drinking");
+            for (int i=0;i<126;++i) {
+                animate();
+                expect(frame.drops.empty(),"a steady sip spilled coffee");
+            }
+            expect(attack==0 && coffee>10 && cup.surface().z<full,"the swallow missed its boost or liquid change");
+            cup.refill();
+            effects.reset();
+            expect(player.grounded(),"not standing before jumping with a mug");
+            step({.jump=true},dt);
+            prepareFrame(dt);
+            expect(!frame.drops.empty() && cup.surface().z<full,"jump did not spill the coffee");
+            for (int i=0;i<100;++i) animate();
+            effects.update(3);
+            expect(frame.drops.empty() && effects.count()>0,"the coffee missed the floor");
+            effects.update(31);
+            expect(effects.count()==0,"coffee stains did not dry");
+            advance();
+            break;
+        }
+        case 15:
+            if (!builder.flushed()) return;
+            std::puts("Training workday passed: Grumbo, prop, grab, throw, note, cosmetic impact, repair, chair, "
+                      "interrupt, lift, return, glass, washroom, both screens, stamps, pin, saved layout, express door, "
+                      "return view, safe arrivals, throne, command wall, sip and spill.");
+            quit=true;
+            break;
+    }
+}
+} // namespace office

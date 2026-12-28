@@ -1,0 +1,73 @@
+#module client
+
+fmt :: #import "std:format"
+
+empty_message_page :: proc(body: string) -> bool {
+	messages, valid := array_response(body)
+	return valid && len(messages) == 0
+}
+
+refusal_message :: proc(verb: string, status: int, empty_history: bool = false) -> string {
+	switch status {
+	case 400, 422:
+		switch verb {
+		case "fork":
+			if status == 400 && empty_history {
+				return "This session has no messages to fork. Choose a session with conversation history."
+			}
+			return "OpenCode refused the fork. If the session has no conversation history, choose another session."
+		case "answer":
+			return "OpenCode rejected the answer. Review the form fields and submit again."
+		case "permission":
+			return "OpenCode rejected the permission reply. Refresh the session and review the request."
+		case "create":
+			return "OpenCode rejected the new session. Check the project directory and selected agent."
+		case "child":
+			return "OpenCode rejected the child session. Check the parent session and selected agent."
+		case "agent":
+			return "OpenCode rejected the agent. Refresh the catalog and select an available agent."
+		case "model":
+			return "OpenCode rejected the model. Refresh the catalog and select an available model."
+		}
+		return "OpenCode rejected the command input. Review the values you entered."
+	case 401:
+		return "OpenCode did not accept the credentials. Check the password for the selected server."
+	case 403:
+		return "This command is not allowed. Check your access on the selected server."
+	case 404:
+		switch verb {
+		case "create":
+			return "OpenCode could not find the project location. Choose an existing project directory."
+		case "child":
+			return "OpenCode could not find the parent session. Refresh the session list and select a parent."
+		case "permission":
+			return "The session, location or permission request is no longer available. Refresh the session before replying."
+		case "answer":
+			return "The session, location or form is no longer available. Refresh the session before answering."
+		case "cancel":
+			return "The session or inbox item is no longer available. Refresh the inbox before cancelling."
+		case "rooms":
+			return "Shared addresses are unavailable. Check that the Superadmin plugin is enabled on this server."
+		}
+		return "OpenCode could not find the target. Refresh the session list and select the target again."
+	case 409:
+		if verb == "answer" {
+			return "The form may already be settled. Refresh the session to see which requests remain."
+		}
+		return "The command conflicts with the current server state. Refresh the session before deciding what to do next."
+	case 429:
+		return "The server is limiting requests. Wait before sending another command."
+	case 503:
+		return "The service is temporarily unavailable. Check that OpenCode is running before sending another command."
+	}
+	if status >= 300 && status < 400 {
+		return "The server redirected the command. Check the address of the selected OpenCode server."
+	}
+	if status >= 500 {
+		if verb == "rooms" {
+			return "Could not read shared addresses. Check the connection and the Superadmin plugin."
+		}
+		return "The server could not complete the command. Check the session and the service."
+	}
+	return fmt.temp("OpenCode refused the command (HTTP {}). Refresh the office and review the target.", status)
+}

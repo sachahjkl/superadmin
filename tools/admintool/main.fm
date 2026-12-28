@@ -1,0 +1,68 @@
+#module admintool
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+changelog :: #import "trame:changelog"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+PROJECT :: toolbox.Project {name = "superadmin", repository = "https://github.com/sachahjkl/superadmin"}
+
+build_number :: proc() -> (version: string, ok: bool) {
+	version = os.get_env("SUPERADMIN_BUILD", context.temp_allocator)
+	if version == "" do version = "4"
+	number, valid := strconv.parse_int(version, 10)
+	if !valid || number < 4 || number > COLLECT_MAX_BUILD || fmt.temp("{}", number) != version {
+		_ = toolbox.done("SUPERADMIN_BUILD must be an integer from 4 to 2100000000")
+		return "", false
+	}
+	return version, true
+}
+
+main :: proc() {
+	commands := []toolbox.Command {
+		{name = "build", usage = "[release]: build the game from source", run = run_build},
+		{name = "atlas", usage = "[dir]: render the item previews and action icons", run = run_atlas},
+		{name = "android", usage = "[arm64-v8a | x86_64 | all] [release] [unsigned]: build an Android APK", run = run_android},
+		{name = "android-test", usage = "[http]: check activity recovery and optionally test a private HTTP server", run = run_android_test},
+		{name = "web", usage = "[release]: build the WebGL office", run = run_web},
+		{name = "desktop-inputs", usage = "<directory>: prepare the desktop client and artwork", run = run_desktop_inputs},
+		{name = "portable", usage = "[release]: build and test the single-file Linux game", run = run_portable},
+		{name = "publish", usage = "<directory> <build> <keys> <output>: sign and publish a verified CI build", run = run_publish},
+		{name = "collect", usage = "<keys> <output>: publish a successful private master build", run = run_collect},
+		{name = "quick", usage = "[mesh | props | staff | grumbo_model | skinning | tools | syntax]: check native changes with FTLC", run = run_quick},
+		{name = "test", usage = "Run the fast tests", run = run_test},
+		{name = "plugin", usage = "[http]: check room allocation and optionally test a private server", run = run_plugin},
+		{name = "check", usage = "Check changes, run the tests and start the game on a private display", run = run_check},
+		{name = "wayland", usage = "Test pointer lock in the training office under headless Sway", run = run_wayland},
+		{name = "capture", usage = "[dir]: capture the training office in build/capture or dir", run = run_capture},
+		{name = "panorama", usage = "[output.jpg]: capture the office panorama", run = run_panorama},
+		{name = "changelog", usage = "check | preview | new <type> <text> | assemble <version>", run = run_changelog},
+	}
+	marker := "build.sh"
+	if len(os.args) > 1 && (os.args[1] == "collect" || os.args[1] == "publish") do marker = ""
+	toolbox.tool_main("admintool", commands, marker)
+}
+
+run_changelog :: proc(args: []string) -> cli.Exit {
+	if !os.exists("CHANGELOG.md") || !os.exists("changelog.d/README.md") || !os.exists("ROADMAP.md") {
+		return toolbox.done("CHANGELOG.md, changelog.d/README.md and ROADMAP.md are required")
+	}
+	command := changelog.command(PROJECT)
+	if len(args) == 0 || args[0] != "assemble" do return command.run_with(args, command.user)
+	if len(args) != 2 {
+		_ = os.write_standard_error("Usage: admintool changelog assemble <version>\n")
+		return .Usage
+	}
+	if result := command.run_with({"check"}, command.user); result != .Done do return result
+	options := changelog.project_options((^toolbox.Project)(command.user))
+	count, errors := changelog.assemble(options, args[1])
+	for problem in collections.to_slice(&errors) {
+		_ = os.write_standard_error(fmt.temp("changelog: {}\n", problem))
+	}
+	if errors.count != 0 do return .Failed
+	_ = os.write_standard_output(fmt.temp("changelog: assembled {} entries into {}\n", count, args[1]))
+	return .Done
+}

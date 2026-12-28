@@ -1,0 +1,228 @@
+#+build linux
+#module superadmin
+
+#import "std:encoding/base"
+#import "std:encoding/json"
+#import "std:os"
+#import "std:strings"
+fmt :: #import "std:format"
+http :: #import "trame:http"
+platform :: #import "trame:platform"
+secrets :: #import "trame:secrets"
+protocol :: #import "client"
+
+Options :: struct {
+	url, server, session: string,
+}
+
+Endpoint :: struct {
+	url, key, name, tower, auth: string,
+}
+
+read_options :: proc(args: []string) -> (options: Options, problem: string) {
+	for arg in args {
+		name, equal, value := strings.partition(arg, "=")
+		switch name {
+		case "--url", "--server", "--session":
+			if equal == "" || value == "" {
+				return {}, "Use --url=, --server= or --session= with a value."
+			}
+			switch name {
+			case "--url": options.url = value
+			case "--server": options.server = value
+			case "--session": options.session = value
+			}
+		case "--password", "--server-password":
+			return {}, "Set OPENCODE_SERVER_PASSWORD in the environment."
+		}
+	}
+	if options.url != "" && options.server != "" {
+		return {}, "Select one server with --url= or --server=."
+	}
+	if options.session != "" && !protocol.valid_id(options.session, "ses") {
+		return {}, "The session ID is invalid."
+	}
+	return
+}
+
+origin :: proc(input: string) -> string {
+	if len(input) > 2048 || strings.contains_any(input, "?#@\\\r\n\t \x00") do return ""
+	url, ok := http.url_parse(input)
+	if !ok || url.path != "/" do return ""
+	bracketed := strings.has_prefix(url.host, "[") && strings.has_suffix(url.host, "]")
+	host := bracketed ?url.host[1:len(url.host) - 1]: url.host
+	if host == "" do return ""
+	canonical := strings.builder_make(len(url.host), context.temp_allocator)
+	if bracketed { _ = strings.builder_write_byte(&canonical, '[') }
+	for ch in transmute([]u8)(host) {
+		switch ch {
+		case 'A'..='Z': ch += 'a' - 'A'
+		case 'a'..='z', '0'..='9', '-', '.':
+		case ':': if !bracketed do return ""
+		case: return ""
+		}
+		_ = strings.builder_write_byte(&canonical, ch)
+	}
+	if bracketed { _ = strings.builder_write_byte(&canonical, ']') }
+	key := strings.to_string(&canonical)
+	scheme, port := url.secure ? "https": "http", url.secure ?443: 80
+	if url.port == port do return fmt.temp("{}://{}", scheme, key)
+	return fmt.temp("{}://{}:{}", scheme, key, url.port)
+}
+
+read_small_file :: proc(path: string) -> string {
+	if path == "" do return ""
+	n, err := os.file_size_path(path)
+	if err != .None || n > 1024 * 1024 do return ""
+	return string(os.read_entire_file(path, context.temp_allocator) or_else nil)
+}
+
+config_file :: proc(kind: platform.User_Dir, folder, name: string) -> string {
+	dir := platform.user_dir(kind, folder, context.temp_allocator)
+	if dir == "" do return ""
+	return read_small_file(fmt.temp("{}/{}", dir, name))
+}
+
+loopback_bind :: proc(host: string) -> string {
+	switch host {
+	case "0.0.0.0", "::", "[::]": return "127.0.0.1"
+	}
+	return host
+}
+
+local_origin_matches :: proc(address, local: string) -> bool {
+	if address == local do return true
+	left := http.url_parse(address) or { return false }
+	right := http.url_parse(local) or { return false }
+	loopback :: proc(host: string) -> bool {
+		return host == "localhost" || host == "127.0.0.1" || host == "[::1]"
+	}
+	return left.secure == right.secure && left.port == right.port && loopback(left.host) && loopback(right.host)
+}
+
+local_endpoint :: proc() -> (url, password: string) {
+	if state, ok := protocol.parse(config_file(.State, "opencode", "service.json")); ok {
+		address := origin(json.text(state, "url"))
+		if address != "" {
+			u := http.url_parse(address) or_else {}
+			if host := loopback_bind(u.host); host != u.host {
+				scheme := u.secure ? "https": "http"
+				address = origin(fmt.temp("{}://{}:{}", scheme, host, u.port))
+			}
+			password = json.text(state, "password")
+			if password == "" {
+				config, _ := protocol.parse(config_file(.Config, "opencode", "service.json"))
+				password = json.text(config, "password")
+			}
+			return address, password
+		}
+	}
+
+	config, _ := protocol.parse(config_file(.Config, "opencode", "service.json"))
+	port := json.integer(config, "port", default = 4096)
+	if port < 1 || port > 65535 { port = 4096 }
+	host := loopback_bind(json.text(config, "hostname", default = "127.0.0.1"))
+	url = origin(fmt.temp("http://{}:{}", host, port))
+	if url == "" do return "http://127.0.0.1:4096", ""
+	return url, json.text(config, "password")
+}
+
+Saved_Server :: struct {
+	name, url, field: string,
+	local: bool,
+}
+
+lookup_server :: proc(contents, name, url: string) -> Saved_Server {
+	rest := strings.trim_prefix(contents, "\uFEFF")
+	for line in strings.lines_iterator(&rest) {
+		key, tab, value := strings.partition(strings.trim_right(line, "\r"), "\t")
+		if tab == "" || strings.trim_space(key) == "" || (name != "" && key != name) do continue
+		value = strings.trim_prefix(value, "hidden\t")
+		if value == "local" {
+			if name != "" do return {name = key, local = true}
+			continue
+		}
+		address, _, field := strings.partition(value, "\t")
+		address = origin(address)
+		if address == "" || (url != "" && address != url) do continue
+		return {name = key, url = address, field = field}
+	}
+	return {}
+}
+
+server_password :: proc(field: string) -> (string, bool) {
+	if field == "" do return "", true
+	password, opened := secrets.open("tower", field, context.temp_allocator)
+	switch opened {
+	case .Not_Sealed: return field, true
+	case .Opened: return password, true
+	case .Refused: return "", false
+	}
+	return "", false
+}
+
+server_key :: proc(url, local_url: string) -> string {
+	if local_origin_matches(url, local_url) do return "local"
+	return url
+}
+
+resolve_server :: proc(options: Options) -> (endpoint: Endpoint, problem: string) {
+	password := os.get_env("OPENCODE_SERVER_PASSWORD", context.temp_allocator)
+	if options.url != "" {
+		url := origin(options.url)
+		if url == "" do return {}, "Use an HTTP or HTTPS server origin without credentials."
+		endpoint = {url = url, key = url, name = url}
+		saved := lookup_server(config_file(.Config, "FromentSoftware/Tower", "servers.txt"), "", url)
+		endpoint.tower = saved.name
+		local_url, local_password := local_endpoint()
+		endpoint.key = server_key(url, local_url)
+		if endpoint.key == "local" {
+			endpoint.tower = "This computer"
+			if password == "" { password = local_password }
+		}
+	} else if options.server == "" || options.server == "This computer" {
+		url, local_password := local_endpoint()
+		endpoint = {url = url, key = "local", name = "This computer", tower = "This computer"}
+		if password == "" { password = local_password }
+	} else {
+		saved := lookup_server(config_file(.Config, "FromentSoftware/Tower", "servers.txt"), options.server, "")
+		if saved.name == "" do return {}, "The Tower server name is not saved."
+		if saved.local {
+			url, local_password := local_endpoint()
+			endpoint = {url = url, key = "local", name = saved.name, tower = saved.name}
+			if password == "" { password = local_password }
+		} else {
+			local_url, _ := local_endpoint()
+			endpoint = {url = saved.url, key = server_key(saved.url, local_url), name = saved.name, tower = saved.name}
+			if password == "" {
+				resolved, ok := server_password(saved.field)
+				if !ok do return {}, "Unlock the saved Tower password or set OPENCODE_SERVER_PASSWORD."
+				password = resolved
+			}
+		}
+	}
+	if password != "" {
+		plain := fmt.temp("opencode:{}", password)
+		encoded := base.base64_encode(transmute([]u8)(plain), allocator = context.temp_allocator) or {
+			return {}, "Could not prepare the service credentials."
+		}
+		endpoint.auth = fmt.temp("Basic {}", encoded)
+	}
+	return
+}
+
+launch_tower :: proc(endpoint: Endpoint, id: string) -> bool {
+	if endpoint.tower == "" do return false
+	args := []string{"tower", fmt.temp("--server={}", endpoint.tower), fmt.temp("--session={}", id)}
+	null, err := os.open("/dev/null", os.File_Flags{.Read, .Write})
+	if err != .None do return false
+	defer _ = os.close(null)
+	tower, spawn_error := os.process_start({
+		command = args,
+		env = []string{"OPENCODE_SERVER_PASSWORD=", "OPENCODE_SERVER_USERNAME="},
+		stdin = null, stdout = null, stderr = null,
+	})
+	if spawn_error != .None do return false
+	_ = os.process_close(&tower)
+	return true
+}

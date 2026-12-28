@@ -1,0 +1,268 @@
+#module client
+
+#import "std:collections"
+#import "std:crypto"
+#import "std:encoding/base"
+#import "std:encoding/json"
+#import "std:strings"
+fmt :: #import "std:format"
+
+MAX_INPUT_BYTES :: 1024 * 1024
+HEX :: "0123456789ABCDEF"
+
+Packet :: struct {
+	type, id, data, arg, extra, option: string,
+	epoch, serial, code: i64,
+}
+
+Request :: struct {
+	method, path, body: string,
+}
+
+escape :: proc(text: string) -> string {
+	b := strings.builder_make(len(text), context.temp_allocator)
+	for ch in transmute([]u8)(text) {
+		switch ch {
+		case 'A'..='Z', 'a'..='z', '0'..='9', '-', '_', '.', '~':
+			_ = strings.builder_write_byte(&b, ch)
+		case:
+			_ = strings.builder_write_byte(&b, '%')
+			_ = strings.builder_write_byte(&b, HEX[ch >> 4])
+			_ = strings.builder_write_byte(&b, HEX[ch & 15])
+		}
+	}
+	return strings.to_string(&b)
+}
+
+location_query :: proc(directory: string) -> string {
+	if directory == "" do return ""
+	return fmt.temp("?location%5Bdirectory%5D={}", escape(directory))
+}
+
+valid_id :: proc(id, prefix: string) -> bool {
+	if len(id) <= len(prefix) || len(id) > 256 || !strings.has_prefix(id, prefix) do return false
+	for ch in transmute([]u8)(id) {
+		switch ch {
+		case 'A'..='Z', 'a'..='z', '0'..='9', '-', '_':
+		case: return false
+		}
+	}
+	return true
+}
+
+absolute_directory :: proc(path: string) -> bool {
+	if path == "" || strings.contains_rune(path, 0) do return false
+	if path[0] == '/' || strings.has_prefix(path, "\\\\") do return true
+	if len(path) < 3 || path[1] != ':' || (path[2] != '/' && path[2] != '\\') do return false
+	return (path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')
+}
+
+session_path :: proc(id: string) -> string {
+	return fmt.temp("/api/session/{}", escape(id))
+}
+
+parse :: proc(text: string) -> (json.Value, bool) {
+	value, err := json.parse(text, allocator = context.temp_allocator)
+	return value, err.kind == .None
+}
+
+response_data :: proc(body: string) -> (json.Value, bool) {
+	root, ok := parse(body)
+	if !ok do return {}, false
+	return json.get(root, "data")
+}
+
+array_response :: proc(body: string, bare: bool = false) -> (items: []json.Value, ok: bool) {
+	value, parsed := bare ?parse(body): response_data(body)
+	if !parsed do return
+	return json.as_array(value)
+}
+
+request_locations :: proc(status: int, body: string, historical: collections.Map(string, bool)) -> (collections.Map(string, bool), bool) {
+	// Only a blocked debug route permits probing historical worktrees.
+	if status == 403 || status == 404 || status == 405 do return historical, true
+	if status != 200 do return {}, false
+	rows, valid := array_response(body, bare = true)
+	if !valid do return {}, false
+	loaded := collections.map_make(string, bool, len(rows), historical.allocator)
+	for row in rows {
+		directory := json.text(row, "directory")
+		if !absolute_directory(directory) do return {}, false
+		saved := strings.clone(directory, historical.allocator) or_else ""
+		if saved == "" || collections.map_set(&loaded, saved, true) != .None do return {}, false
+	}
+	return loaded, true
+}
+
+new_session_id :: proc(body: string) -> string {
+	info, ok := response_data(body)
+	if !ok do return ""
+	id := json.text(info, "id")
+	return valid_id(id, "ses") ?id: ""
+}
+
+session_page :: proc(body: string) -> (people: []json.Value, next: string, ok: bool) {
+	root, parsed := parse(body)
+	if !parsed do return
+	data, found := json.get(root, "data")
+	if !found do return
+	people, ok = json.as_array(data)
+	if !ok do return
+	value, present := json.path(root, "cursor", "next")
+	if !present do return people, "", false
+	if json.is_null(value) do return people, "", true
+	next, ok = json.as_string(value)
+	return people, next, ok && next != "" && len(next) <= 8192
+}
+
+json_quote :: proc(text: string) -> string {
+	return json.quote(text, allocator = context.temp_allocator) or_else "\"\""
+}
+
+prompt :: proc(id, text, delivery: string) -> (Request, bool) {
+	if !valid_id(id, "ses") || text == "" || len(text) > MAX_INPUT_BYTES do return {}, false
+	body := json.quote(text, allocator = context.temp_allocator) or { return {}, false }
+	entropy: [16]u8
+	crypto.rand_bytes(entropy[:])
+	message_id := base.hex_encode(entropy[:], allocator = context.temp_allocator) or { return {}, false }
+	return {"POST", fmt.temp("{}/prompt", session_path(id)),
+		fmt.temp("{{\"id\":\"msg_{}\",\"text\":{},\"delivery\":{}}}", message_id, body, json_quote(delivery))}, true
+}
+
+valid_answer :: proc(text: string) -> bool {
+	value, ok := parse(text)
+	if !ok do return false
+	object, object_ok := json.as_object(&value)
+	if !object_ok do return false
+	for field in json.object_entries(object) {
+		if field.state != .Occupied do continue
+		switch entry in field.value {
+		case string, i64, f64, bool:
+		case json.Array:
+			for item in json.array_slice(&entry) {
+				if _, string_ok := json.as_string(item); !string_ok do return false
+			}
+		case: return false
+		}
+	}
+	return true
+}
+
+create :: proc(command: Packet) -> (Request, bool) {
+	b := strings.builder_make(0, context.temp_allocator)
+	w := json.writer_make(&b)
+	_ = json.write_object_begin(&w)
+	if command.type == "child" {
+		if !valid_id(command.id, "ses") do return {}, false
+		_ = json.write_key(&w, "parentID")
+		_ = json.write_string(&w, command.id)
+	} else {
+		if command.id != "" || !absolute_directory(command.data) do return {}, false
+		_ = json.write_key(&w, "location")
+		_ = json.write_object_begin(&w)
+		_ = json.write_key(&w, "directory")
+		_ = json.write_string(&w, command.data)
+		_ = json.write_object_end(&w)
+	}
+	if command.arg != "" {
+		_ = json.write_key(&w, "title")
+		_ = json.write_string(&w, command.arg)
+	}
+	if command.option != "" {
+		_ = json.write_key(&w, "agent")
+		_ = json.write_string(&w, command.option)
+	}
+	if json.write_object_end(&w) != .None do return {}, false
+	return {"POST", "/api/session", strings.to_string(&b)}, true
+}
+
+action :: proc(command: Packet) -> (Request, bool) {
+	if len(command.data) > MAX_INPUT_BYTES || len(command.arg) > MAX_INPUT_BYTES ||
+	   len(command.extra) > MAX_INPUT_BYTES || len(command.option) > MAX_INPUT_BYTES do return {}, false
+	if command.type == "create" || command.type == "child" do return create(command)
+	if !valid_id(command.id, "ses") do return {}, false
+	path := session_path(command.id)
+	switch command.type {
+	case "steer", "queue":
+		return prompt(command.id, command.data, command.type)
+	case "interrupt":
+		return {"POST", fmt.temp("{}/interrupt?resume=false", path), ""}, true
+	case "fork":
+		return {"POST", fmt.temp("{}/fork", path), "{}"}, true
+	case "rename":
+		if strings.trim_space(command.data) != "" {
+			return {"PATCH", path, fmt.temp("{{\"title\":{}}}", json_quote(command.data))}, true
+		}
+	case "archive":
+		return {"PATCH", path, `{"archived":true}`}, true
+	case "restore":
+		return {"PATCH", path, `{"archived":false}`}, true
+	case "agent":
+		if command.data != "" {
+			return {"POST", fmt.temp("{}/agent", path), fmt.temp("{{\"agent\":{}}}", json_quote(command.data))}, true
+		}
+	case "model":
+		provider, slash, model := strings.partition(command.data, "/")
+		if provider != "" && slash != "" && model != "" {
+			return {"POST", fmt.temp("{}/model", path),
+				fmt.temp("{{\"model\":{{\"providerID\":{},\"id\":{}}}}}", json_quote(provider), json_quote(model))}, true
+		}
+	case "cancel":
+		if valid_id(command.arg, "msg_") {
+			return {"DELETE", fmt.temp("{}/inbox/{}", path, escape(command.arg)), ""}, true
+		}
+	case "permission":
+		if valid_id(command.arg, "per") && (command.data == "once" || command.data == "reject") {
+			return {"POST", fmt.temp("{}/permission/{}/reply", path, escape(command.arg)),
+				fmt.temp("{{\"decision\":{}}}", json_quote(command.data))}, true
+		}
+	case "answer":
+		if valid_id(command.arg, "frm_") && valid_answer(command.data) {
+			return {"POST", fmt.temp("{}/form/{}/reply", path, escape(command.arg)),
+				fmt.temp("{{\"answer\":{}}}", command.data)}, true
+		}
+	}
+	return {}, false
+}
+
+message_body :: proc(message: string) -> string {
+	return fmt.temp("{{\"message\":{}}}", json_quote(message))
+}
+
+successful :: proc(status: int) -> bool {
+	return status >= 200 && status < 300
+}
+
+EVENT_TYPES :: string.[
+	"project.updated", "session.created", "session.forked", "session.deleted",
+	"session.renamed", "session.archived", "session.unarchived", "session.moved",
+	"session.metadata.updated", "session.agent.selected", "session.model.selected",
+	"session.usage.updated", "session.permissions", "session.viewed",
+	"session.execution.started", "session.execution.succeeded", "session.execution.failed",
+	"session.execution.interrupted", "session.retry.scheduled", "session.idle", "session.status",
+	"session.step.started", "session.step.ended", "session.tool.input.started", "session.tool.called", "session.tool.success",
+	"session.text.started", "session.text.ended",
+	"session.tool.failed", "session.shell.started", "session.shell.ended",
+	"session.inbox.delivered", "session.inbox.enqueued", "session.inbox.cancelled",
+	"session.inbox.delivery.changed", "session.asset.added", "session.asset.updated",
+	"session.asset.removed", "permission.asked", "permission.replied",
+	"form.created", "form.replied", "form.cancelled",
+]
+
+events_path :: proc() -> string {
+	b := strings.builder_make(512, context.temp_allocator)
+	_ = strings.builder_write_string(&b, "/api/event?")
+	for event, i in EVENT_TYPES {
+		if i > 0 { _ = strings.builder_write_byte(&b, '&') }
+		_ = strings.builder_write_string(&b, "types=")
+		_ = strings.builder_write_string(&b, event)
+	}
+	return strings.to_string(&b)
+}
+
+activity_event :: proc(kind: string) -> bool {
+	for event in EVENT_TYPES {
+		if kind == event do return true
+	}
+	return false
+}

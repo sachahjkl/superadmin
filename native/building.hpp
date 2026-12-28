@@ -1,0 +1,192 @@
+#pragma once
+#include "physics.hpp"
+#include "avatar.hpp"
+#include "menu.hpp"
+#include "hands.hpp"
+#include "lighting.hpp"
+#include "grumbo.hpp"
+#include "skinning.hpp"
+#include "robot.hpp"
+#include "visibility.hpp"
+#include <optional>
+#include <unordered_set>
+
+namespace office {
+
+struct Change {
+    string key, prop, target;
+    Pose pose;
+    bool removed = false, switched = false;
+};
+struct SavedFloor {
+    string key;
+    vector<Change> changes;
+    int incidents = 0;
+    bool lights = true;
+};
+
+// Only the building worker uses this class. The store contains no messages or credentials.
+class Store {
+public:
+    explicit Store(bool ephemeral = false);
+    ~Store();
+    Settings settings() const;
+    void saveSettings(const Settings &settings);
+    SavedFloor read(const string &key) const;
+    void save(const SavedFloor &floor);
+    string lastError() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+struct PropState {
+    string prop, target;
+    bool switched = false, changed = false;
+    Pose home;
+    float time = 0;
+    bool inside = false, spilled = false;
+};
+struct Employee {
+    std::array<V,BoneCount> sizes;
+    Skeleton bones;
+    RobotDamage damage;
+    float stand = 0, flinch = 0, down = 0;
+    float turn = 0, walk = 0, look = 0, activity = 0, signal = 0, timer = 0;
+    V offset{}, goal{};
+    float probe = 0, lookUp = 0;
+    int64_t epoch = 0;
+    Duty last = Duty::Standby;
+    bool initialized = false;
+    bool chairHome = true, seesPlayer = false, wasFallen = false, resting = false;
+    bool repairChair = false;
+    bool observed = false, connected = false, wasRunning = false, delegated = false;
+};
+struct Block {
+    V centre;
+    float radius;
+    Geometry mesh;
+};
+struct DeskGroup {
+    size_t first, end;
+    V low, high;
+    float sleep = 0, elapsed = 0;
+    bool near(V eye, float range) const {
+        return eye.x >= low.x-range && eye.x <= high.x+range &&
+               eye.z >= low.z-range && eye.z <= high.z+range;
+    }
+};
+struct Floor {
+    Level level;
+    uint64_t signature = 0;
+    vector<PropState> objects;
+    vector<int> movable, activeObjects, shortcuts;
+    Visibility visibility;
+    vector<Employee> staff;
+    vector<DeskGroup> deskGroups;
+    std::unordered_map<string,size_t> stationIndex;
+    const Station *station(const string &id) const {
+        const auto found=stationIndex.find(id);
+        return found==stationIndex.end() ? nullptr : &level.stations[found->second];
+    }
+    uint64_t staffRevision = 0, staffFalls = 0;
+    bool chairRestored = false;
+    int64_t staffEpoch = 0;
+    bool staffOnline = false;
+    void indexDesks();
+    Grumbo grumbo;
+    int incidents = 0;
+    bool lights = true;
+    Physics physics;
+    void track(int index);
+    SavedFloor save() const;
+};
+struct Prepared {
+    std::unique_ptr<Floor> floor;
+    uint64_t ticket = 0;
+    uint64_t revision = 0;
+    vector<Block> fixed;
+    vector<Geometry> objects;
+    vector<SkinMesh> staff;
+    Lighting lighting;
+};
+
+struct Equipment {
+    std::array<Geometry,int(Tool::Count)> tools;
+    std::array<Geometry,avatar::Count> avatar;
+    std::array<Geometry,2> paddles;
+    Geometry approved, liquid;
+    std::array<Geometry,2> staffProps;
+    SkinMesh grumbo;
+    std::array<Geometry,4> burdens;
+    std::array<V,BoneCount> grumboSizes;
+    std::unordered_map<string,Geometry> props;
+    Geometry door;
+};
+
+struct Typeface {
+    Font font{};
+    ::Image atlas{};
+    ~Typeface();
+};
+
+inline constexpr std::array pictureFiles{
+    "badges.png","copies.png","coffee.png","meeting.png","rug.png","founder.jpg","landscape.png","portrait.png"
+};
+
+struct Artwork {
+    std::array<Typeface,3> fonts;
+    Image froment, neon, icon, panorama, actions, models;
+    std::array<Image,pictureFiles.size()> pictures;
+};
+
+struct Resources {
+    std::array<Image,2> surfaces;
+    std::array<Image,handFiles.size()> hands;
+    std::unordered_map<string,Entity> catalog;
+    Settings settings;
+    Equipment equipment;
+};
+
+struct Job {
+    std::shared_ptr<const Snapshot> state;
+    string target;
+    bool force = false;
+    uint64_t signature = 0;
+    uint64_t ticket = 0;
+};
+
+struct Capture {
+    string path;
+    int w, h;
+    vector<unsigned char> rgba;
+};
+
+struct WallTime {
+    int seconds = 0;
+    short weekday = 0, day = 1;
+};
+WallTime localClock();
+
+class Builder {
+public:
+    explicit Builder(bool ephemeral);
+    ~Builder();
+    WallTime wallTime() const;
+    std::unique_ptr<Artwork> artwork();
+    std::unique_ptr<Resources> resources();
+    void prepare(Job job);
+    std::unique_ptr<Prepared> ready();
+    void save(SavedFloor floor);
+    void save(Settings settings);
+    void capture(Capture image);
+    void discard(std::unique_ptr<Floor> floor);
+    string error();
+    bool flushed() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+Entity shortcut(Pose pose, const string &key, const string &id);
+} // namespace office

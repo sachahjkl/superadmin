@@ -1,0 +1,227 @@
+#module admintool
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+cli :: #import "trame:cli"
+process :: #import "trame:process"
+toolbox :: #import "trame:toolbox"
+
+GAME :: "build/superadmin"
+JOBS :: 4
+
+Build :: struct {
+	dir, trame, jolt, fonts, assets: string,
+	release: bool,
+	objects: []string,
+}
+
+new_build :: proc(release := false) -> (build: Build, ok: bool) {
+	trame := os.get_env("TRAME", context.temp_allocator)
+	jolt := os.get_env("JOLT", context.temp_allocator)
+	fonts := os.get_env("OFFICE_FONTS", context.temp_allocator)
+	assets := os.get_env("OFFICE_ASSETS", context.temp_allocator)
+	if trame == "" || jolt == "" || fonts == "" || assets == "" {
+		_ = toolbox.done("Enter nix develop to set TRAME, JOLT, OFFICE_FONTS and OFFICE_ASSETS")
+		return {}, false
+	}
+	dir := work_directory() or_return
+	return {dir = dir, trame = trame, jolt = jolt, fonts = fonts, assets = assets, release = release}, true
+}
+
+work_directory :: proc() -> (dir: string, ok: bool) {
+	if !make_directory("build") do return "", false
+	root, root_error := os.absolute_path("build", context.temp_allocator)
+	if root_error != .None {
+		_ = toolbox.done(fmt.temp("Cannot resolve build ({})", root_error))
+		return "", false
+	}
+	path, err := os.make_directory_temp(root, ".admintool-", context.temp_allocator)
+	if err != .None {
+		_ = toolbox.done(fmt.temp("Cannot create a temporary directory in build ({})", err))
+		return "", false
+	}
+	return path, true
+}
+
+make_directory :: proc(path: string) -> bool {
+	if err := os.make_directory_all(path); err != .None {
+		_ = toolbox.done(fmt.temp("Cannot create {} ({})", path, err))
+		return false
+	}
+	return true
+}
+
+sources :: proc(dir, extension: string, optional: bool) -> (files: []string, ok: bool) {
+	entries, err := os.read_directory(dir, context.temp_allocator)
+	if optional && err == .Not_Found do return nil, true
+	if err != .None {
+		_ = toolbox.done(fmt.temp("Cannot list {} ({})", dir, err))
+		return nil, false
+	}
+	found := collections.array_make(string, len(entries), context.temp_allocator)
+	for entry in entries {
+		if entry.type != .Directory && strings.has_suffix(entry.name, extension) {
+			_ = collections.append(&found, fmt.temp("{}/{}", dir, entry.name))
+		}
+	}
+	return collections.to_slice(&found), true
+}
+
+start_command :: proc(command: []string, env: []string = nil, log: os.File = {}) -> (child: os.Process, ok: bool) {
+	_ = os.write_standard_output(fmt.temp("> {}\n", strings.join(command, " ", context.temp_allocator) or_else command[0]))
+	desc := os.Process_Desc {.command, .env, stdin = os.stdin, stdout = os.stdout, stderr = os.stderr}
+	if os.file_is_valid(log) { desc.stdout, desc.stderr = log, log }
+	child, err := process.start(desc)
+	if err != .None {
+		_ = toolbox.done(fmt.temp("Cannot start {} ({})", command[0], err))
+		return {}, false
+	}
+	return child, true
+}
+
+wait_command :: proc(child: ^os.Process, label: string) -> bool {
+	state, err := os.process_wait(child, os.TIMEOUT_INFINITE)
+	_ = os.process_close(child)
+	if err != .None {
+		_ = toolbox.done(fmt.temp("{}: wait failed ({})", label, err))
+		return false
+	}
+	if !toolbox.succeeded(state) {
+		_ = toolbox.done(fmt.temp("{} failed (exit {})", label, toolbox.exit_code(state)))
+		return false
+	}
+	return true
+}
+
+run_command :: proc(command: []string, env: []string = nil) -> bool {
+	child := start_command(command, env) or_return
+	return wait_command(&child, command[0])
+}
+
+compile_flags :: proc(build: Build) -> []string {
+	flags := collections.array_make(string, 10, context.temp_allocator)
+	_ = collections.append_slice(&flags, []string {
+		"c++", "-std=c++20", "-pthread", "-Inative",
+		fmt.temp("-I{}/include", build.jolt),
+		fmt.temp(`-DSA_FONT_DIRECTORY="{}"`, build.fonts),
+		fmt.temp(`-DSA_ASSET_DIRECTORY="{}"`, build.assets),
+		build.release ? "-O2" : "-O0", "-ffunction-sections", "-fdata-sections",
+	})
+	return collections.to_slice(&flags)
+}
+
+compiler_env :: proc(release: bool) -> []string {
+	if release do return nil
+	// Glibc's fortified functions require optimization.
+	enabled := os.get_env("NIX_HARDENING_ENABLE", context.temp_allocator)
+	if enabled == "" do return nil
+	flags := fmt.temp(" {} ", enabled)
+	for flag in ([]string {" fortify ", " fortify3 "}) {
+		flags = strings.replace_all(flags, flag, " ", context.temp_allocator) or_else flags
+	}
+	return toolbox.env_with(nil, fmt.temp("NIX_HARDENING_ENABLE={}", strings.trim_space(flags)))
+}
+
+compile_native :: proc(build: ^Build) -> bool {
+	files := sources("native", ".cpp", false) or_return
+	if len(files) == 0 {
+		_ = toolbox.done("No C++ sources match native/*.cpp")
+		return false
+	}
+	objects := collections.array_make(string, len(files), context.temp_allocator)
+	flags := compile_flags(build^)
+	env := compiler_env(build.release)
+	for base := 0; base < len(files); base += JOBS {
+		children: [JOBS]os.Process
+		logs: [JOBS]string
+		end := min(base + JOBS, len(files))
+		started := 0
+		for i in base..<end {
+			object := fmt.temp("{}/native-{}.o", build.dir, i)
+			cmd := collections.array_make(string, len(flags) + 6, context.temp_allocator)
+			if !build.release do _ = collections.append(&cmd, "ccache")
+			_ = collections.append_slice(&cmd, flags)
+			// Jolt's release headers must match the installed library.
+			_ = collections.append_slice(&cmd, []string {"-DNDEBUG", "-c", files[i], "-o", object})
+			log_path := fmt.temp("{}.log", object)
+			log, log_error := os.open(log_path, {.Write, .Create, .Inheritable})
+			if log_error != .None {
+				_ = toolbox.done(fmt.temp("Cannot open {} ({})", log_path, log_error))
+				break
+			}
+			child, ok := start_command(collections.to_slice(&cmd), env, log)
+			_ = os.close(log)
+			if !ok do break
+			children[started] = child
+			logs[started] = log_path
+			started += 1
+			_ = collections.append(&objects, object)
+		}
+		ok := started == end - base
+		for i in 0..<started {
+			if !wait_command(&children[i], files[base + i]) do ok = false
+			if output, err := os.read_entire_file(logs[i], context.temp_allocator); err == .None {
+				_ = os.write_standard_error(string(output))
+			}
+		}
+		if !ok do return false
+	}
+	build.objects = collections.to_slice(&objects)
+	return true
+}
+
+link :: proc(build: Build, command, inputs: []string, out: string) -> bool {
+	args := collections.array_make(string, len(command) + len(inputs) + len(build.objects) + 11, context.temp_allocator)
+	_ = collections.append_slice(&args, command)
+	_ = collections.append_slice(&args, inputs)
+	_ = collections.append_slice(&args, build.objects)
+	_ = collections.append_slice(&args, []string {
+		fmt.temp("-L{}/lib", build.jolt),
+		"-lJolt", "-lsqlite3", "-lraylib", "-lwebp", "-lm", "-ldl", "-pthread", "-o", out,
+	})
+	return run_command(collections.to_slice(&args), compiler_env(build.release))
+}
+
+formula_command :: proc(build: Build, verb, root: string, flags: []string) -> []string {
+	args := collections.array_make(string, len(flags) + 11, context.temp_allocator)
+	_ = collections.append_slice(&args, []string {
+		toolbox.formula_bin(), "--threads", "4", verb, "--cache", "never",
+		"--collection", fmt.temp("trame={}/src", build.trame),
+		"--collection", fmt.temp("vendor={}/vendor", build.trame), root,
+	})
+	_ = collections.append_slice(&args, flags)
+	return collections.to_slice(&args)
+}
+
+build_game :: proc(build: Build) -> (game: string, ok: bool) {
+	object := fmt.temp("{}/superadmin.o", build.dir)
+	flags := []string {"--emit", "obj", "-o", object}
+	if build.release do flags = []string {"--emit", "obj", "-o", object, "--release"}
+	if !run_command(formula_command(build, "build", "src", flags)) do return "", false
+	out := fmt.temp("{}/superadmin", build.dir)
+	return out, link(build, {"c++", "-no-pie"}, {object}, out)
+}
+
+publish_game :: proc(game: string) -> bool {
+	if err := os.rename(game, GAME); err != .None {
+		_ = toolbox.done(fmt.temp("Cannot replace {} ({})", GAME, err))
+		return false
+	}
+	_ = os.write_standard_output(fmt.temp("Built {}\n", GAME))
+	return true
+}
+
+run_build :: proc(args: []string) -> cli.Exit {
+	release := len(args) == 1 && args[0] == "release"
+	if len(args) != 0 && !release {
+		_ = os.write_standard_error("Usage: admintool build [release]\n")
+		return .Usage
+	}
+	build := new_build(release) or { return .Failed }
+	defer _ = os.remove_all(build.dir)
+	if !compile_native(&build) do return .Failed
+	game := build_game(build) or { return .Failed }
+	return toolbox.ended(publish_game(game))
+}

@@ -1,0 +1,409 @@
+#+build linux
+#module superadmin
+
+#import "std:collections"
+#import "std:encoding/json"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:threads"
+fmt :: #import "std:format"
+time :: #import "std:temporal"
+http :: #import "trame:http"
+protocol :: #import "client"
+
+Client :: struct {
+	handle: rawptr,
+	args: []string,
+	mutex: sync.Mutex,
+	stopped: bool,
+	epoch: i64,
+	connected, ready: bool,
+	endpoint: Endpoint,
+	session: string,
+	stream_stop: http.Stop,
+	write_stop: ^http.Stop,
+}
+
+post :: proc(state: ^Client, packet: Packet) {
+	value := packet
+	sa_post(state.handle, &value)
+}
+
+stop_client :: proc(state: ^Client) {
+	sync.lock(&state.mutex)
+	defer sync.unlock(&state.mutex)
+	state.stopped = true
+	http.stop_ask(&state.stream_stop)
+	if state.write_stop != nil { http.stop_ask(state.write_stop) }
+}
+
+stopping :: proc(state: ^Client) -> bool {
+	sync.lock(&state.mutex)
+	defer sync.unlock(&state.mutex)
+	return state.stopped
+}
+
+current :: proc(state: ^Client, epoch: i64) -> bool {
+	sync.lock(&state.mutex)
+	defer sync.unlock(&state.mutex)
+	return !state.stopped && state.connected && state.epoch == epoch
+}
+
+offline :: proc(state: ^Client, reason: string, code: int = 0, epoch: i64 = 0) {
+	sync.lock(&state.mutex)
+	defer sync.unlock(&state.mutex)
+	if state.stopped do return
+	// An inventory failure already reported the reason for stopping this stream.
+	if epoch != 0 && (!state.connected || state.epoch != epoch) do return
+	state.connected, state.ready = false, false
+	state.endpoint = {}
+	if state.write_stop != nil { http.stop_ask(state.write_stop) }
+	post(state, {type = "offline", data = reason, epoch = state.epoch, code = i64(code)})
+}
+
+forget_inventory :: proc(state: ^Client, epoch: i64) {
+	sync.lock(&state.mutex)
+	defer sync.unlock(&state.mutex)
+	if state.stopped || !state.connected || state.epoch != epoch do return
+	state.connected, state.ready = false, false
+	state.endpoint = {}
+	http.stop_ask(&state.stream_stop)
+	post(state, {type = "offline", data = "Could not read the service inventory.", epoch = epoch, code = 502})
+}
+
+post_current :: proc(state: ^Client, packet: Packet) -> bool {
+	sync.lock(&state.mutex)
+	defer sync.unlock(&state.mutex)
+	if state.stopped || !state.connected || packet.epoch != state.epoch do return false
+	post(state, packet)
+	return true
+}
+
+headers :: proc(endpoint: Endpoint, accept: string = "application/json") -> []http.Header {
+	out := collections.array_make(http.Header, 4, context.temp_allocator)
+	_ = collections.append_slice(&out, []http.Header{
+		{"Accept", accept}, {"Content-Type", "application/json"}, {"Connection", "close"},
+	})
+	if endpoint.auth != "" { _ = collections.append(&out, {"Authorization", endpoint.auth}) }
+	return collections.to_slice(&out)
+}
+
+Stream :: struct {
+	state: ^Client,
+	endpoint: Endpoint,
+	session: string,
+	epoch: i64,
+	scratch: memory.Growing_Arena,
+}
+
+stream_event :: proc(user: rawptr, event: http.Event) -> http.Keep_Going {
+	stream := (^Stream)(user)
+	state := stream.state
+	ctx := context
+	ctx.temp_allocator = memory.growing_arena_allocator(&stream.scratch)
+	context = ctx
+	defer memory.growing_arena_clear(&stream.scratch)
+
+	root, valid := protocol.parse(event.data)
+	if !valid do return .Stop
+	kind := json.text(root, "type")
+	if kind == "server.connected" {
+		if stream.epoch != 0 do return .Stop
+		sync.lock(&state.mutex)
+		defer sync.unlock(&state.mutex)
+		if state.stopped do return .Stop
+		state.epoch += 1
+		stream.epoch = state.epoch
+		state.connected, state.ready = true, false
+		state.endpoint, state.session = stream.endpoint, stream.session
+		post(state, {
+			type = "begin", id = stream.endpoint.key, data = stream.endpoint.name, epoch = stream.epoch, code = 200,
+		})
+		return .Continue
+	}
+	if stream.epoch == 0 || !protocol.activity_event(kind) do return .Continue
+	id := json.text(root, "id")
+	if id == "" || len(id) > 1024 || !json.has(root, "data") do return .Stop
+	if !post_current(state, {type = "event", id = id, data = event.data, epoch = stream.epoch, code = 200}) do return .Stop
+	return .Continue
+}
+
+stream_once :: proc(state: ^Client, options: Options) -> (status: int, reason: string) {
+	arena := memory.growing_arena_make(os.heap_allocator())
+	defer memory.growing_arena_destroy(&arena)
+	ctx := context
+	ctx.temp_allocator = memory.growing_arena_allocator(&arena)
+	context = ctx
+	endpoint, problem := resolve_server(options)
+	if problem != "" do return 0, problem
+
+	sync.lock(&state.mutex)
+	if state.stopped {
+		sync.unlock(&state.mutex)
+		return
+	}
+	state.stream_stop.asked.store(false, .Release)
+	sync.unlock(&state.mutex)
+
+	stream := Stream {
+		state = state, endpoint = endpoint, session = options.session,
+		scratch = memory.growing_arena_make(os.heap_allocator()),
+	}
+	defer memory.growing_arena_destroy(&stream.scratch)
+	status, err := http.events(fmt.temp("{}{}", endpoint.url, protocol.events_path()), {
+		headers = headers(endpoint, "text/event-stream"),
+		timeout = 35 * time.Second, connect_timeout = 1500 * time.Millisecond,
+		max_bytes = 1024 * 1024, no_redirects = true,
+	}, stream_event, &stream, &state.stream_stop)
+
+	reason = "The event stream ended. Reconnecting."
+	if status == 401 || status == 403 {
+		reason = "The service refused the credentials."
+	} else if err == .Unreachable && stream.epoch == 0 {
+		reason = "Could not reach the OpenCode service."
+	} else if status != 0 && !protocol.successful(status) {
+		reason = "The server refused the V2 event stream."
+	}
+	// Invalidate and clear shared references before freeing the endpoint's arena.
+	offline(state, reason, status, stream.epoch)
+	return status, ""
+}
+
+stream_worker :: proc(data: rawptr) {
+	state := (^Client)(data)
+	options, problem := read_options(state.args)
+	if problem != "" {
+		offline(state, problem)
+		return
+	}
+
+	last_problem := ""
+	for !stopping(state) {
+		_, problem = stream_once(state, options)
+		if problem != "" && problem != last_problem { offline(state, problem) }
+		last_problem = problem
+		for i := 0; i < 10 && !stopping(state); i += 1 {
+			threads.sleep(100 * time.Millisecond)
+		}
+	}
+}
+
+Request_Worker :: struct {
+	state: ^Client,
+	endpoint: Endpoint,
+	session: string,
+	epoch: i64,
+	serial: i64,
+}
+
+worker_connect :: proc(worker: ^Request_Worker, arena: ^memory.Growing_Arena) -> bool {
+	state := worker.state
+	sync.lock(&state.mutex)
+	defer sync.unlock(&state.mutex)
+	if state.stopped || !state.connected || state.epoch == worker.epoch do return false
+	memory.growing_arena_clear(arena)
+	allocator := memory.growing_arena_allocator(arena)
+	worker.epoch = state.epoch
+	worker.serial = 0
+	worker.session = state.session
+	worker.endpoint = {
+		url = strings.clone(state.endpoint.url, allocator) or_else "",
+		tower = strings.clone(state.endpoint.tower, allocator) or_else "",
+		auth = strings.clone(state.endpoint.auth, allocator) or_else "",
+	}
+	return true
+}
+
+read_api :: proc(worker: ^Request_Worker, path: string, max_bytes: int = 8 * 1024 * 1024,
+	method: string = "GET", body: string = "", accept: string = "application/json") -> (http.Response, bool) {
+	if !current(worker.state, worker.epoch) do return {}, false
+	res, err := http.request(method, fmt.temp("{}{}", worker.endpoint.url, path), {
+		headers = headers(worker.endpoint, accept), body = transmute([]u8)(body),
+		timeout = 2200 * time.Millisecond, connect_timeout = 1200 * time.Millisecond,
+		max_bytes = max_bytes, no_redirects = true,
+	}, context.temp_allocator)
+	return res, err == .None && current(worker.state, worker.epoch)
+}
+
+emit_response :: proc(worker: ^Request_Worker, name, id: string, response: http.Response, arg: string = "") -> bool {
+	return post_current(worker.state, {
+		type = name, id = id, arg = arg, epoch = worker.epoch, code = i64(response.status), data = string(response.body),
+	})
+}
+
+snapshot_item :: proc(worker: ^Request_Worker, name, path: string, bare: bool = false, directory: string = "") -> bool {
+	res, received := read_api(worker, path)
+	if !received || !protocol.successful(res.status) do return false
+	if _, ok := protocol.array_response(string(res.body), bare); !ok do return false
+	return emit_response(worker, name, "", res, arg = directory)
+}
+
+rooms :: proc(worker: ^Request_Worker) -> (status: int, body: string) {
+	res, received := read_api(worker, "/api/rpc/superadmin/rooms", method = "POST", body = `{"input":{}}`)
+	if !received do return 502, ""
+	if protocol.successful(res.status) {
+		root, parsed := protocol.parse(string(res.body))
+		if !parsed do return 502, ""
+		if _, exists := json.path(root, "output", "rooms"); !exists do return 502, ""
+		_ = emit_response(worker, "rooms", "", res)
+	}
+	return res.status, string(res.body)
+}
+
+Inventory_IDs :: collections.Map(string, bool)
+
+remember :: proc(ids: ^Inventory_IDs, id: string) -> bool {
+	if _, seen := collections.map_get(ids, id); seen do return true
+	saved := strings.clone(id, ids.allocator) or_else ""
+	return saved != "" && collections.map_set(ids, saved, true) == .None
+}
+
+inventory_person :: proc(worker: ^Request_Worker, people: ^Inventory_IDs, id: string) -> bool {
+	if !protocol.valid_id(id, "ses") do return false
+	if _, known := collections.map_get(people, id); known do return true
+	res, received := read_api(worker, protocol.session_path(id))
+	if !received do return false
+	if res.status == 404 do return true
+	if !protocol.successful(res.status) do return false
+	data, valid := protocol.response_data(string(res.body))
+	return valid && json.text(data, "id") == id && remember(people, id) && emit_response(worker, "person", id, res)
+}
+
+inventory_active :: proc(worker: ^Request_Worker, people: ^Inventory_IDs) -> bool {
+	res, received := read_api(worker, "/api/session/active")
+	if !received || !protocol.successful(res.status) do return false
+	data, valid := protocol.response_data(string(res.body))
+	if !valid do return false
+	active, ok := json.as_object(&data)
+	if !ok do return false
+	for entry in json.object_entries(active) {
+		if entry.state != .Occupied do continue
+		if !inventory_person(worker, people, entry.key) do return false
+	}
+	return emit_response(worker, "active", "", res)
+}
+
+inventory_requests :: proc(worker: ^Request_Worker, people: ^Inventory_IDs, directory: string) -> bool {
+	query := protocol.location_query(directory)
+	for name, index in ([]string{"permissions", "forms"}) {
+		path := ([]string{"/api/permission/request", "/api/form"})[index]
+		res, received := read_api(worker, fmt.temp("{}{}", path, query))
+		if !received do return false
+		if res.status == 404 do continue
+		if !protocol.successful(res.status) do return false
+		rows, parsed := protocol.array_response(string(res.body))
+		if !parsed do return false
+		for row in rows {
+			if !inventory_person(worker, people, json.text(row, "sessionID")) do return false
+		}
+		if len(rows) != 0 && !emit_response(worker, name, "", res) do return false
+	}
+	return true
+}
+
+inventory :: proc(worker: ^Request_Worker, scratch: ^memory.Growing_Arena) -> bool {
+	owner := memory.growing_arena_make(os.heap_allocator())
+	defer memory.growing_arena_destroy(&owner)
+	allocator := memory.growing_arena_allocator(&owner)
+	historical := collections.map_make(string, bool, 32, allocator)
+	known := collections.map_make(string, bool, 256, allocator)
+	cursors := collections.map_make(string, bool, 32, allocator)
+	if !snapshot_item(worker, "projects", "/api/project", bare = true) do return false
+	memory.growing_arena_clear(scratch)
+
+	path := "/api/session?limit=256&order=asc"
+	for {
+		res, received := read_api(worker, path)
+		if !received || !protocol.successful(res.status) do return false
+		people, next, parsed := protocol.session_page(string(res.body))
+		if !parsed do return false
+		for person in people {
+			id := json.text(person, "id")
+			if !protocol.valid_id(id, "ses") || !remember(&known, id) do return false
+			dir := json.text(person, "location", "directory")
+			if !protocol.absolute_directory(dir) do continue
+			if !remember(&historical, dir) do return false
+		}
+
+		if !emit_response(worker, "sessions", "", res) do return false
+		if next == "" do break
+		if _, seen := collections.map_get(&cursors, next); seen || len(people) == 0 do return false
+		saved := strings.clone(next, allocator) or_else ""
+		if saved == "" || collections.map_set(&cursors, saved, true) != .None do return false
+		memory.growing_arena_clear(scratch)
+		path = fmt.temp("/api/session?limit=256&cursor={}", protocol.escape(saved))
+	}
+	memory.growing_arena_clear(scratch)
+
+	if !inventory_active(worker, &known) do return false
+	_, _ = rooms(worker)
+	memory.growing_arena_clear(scratch)
+
+	res, received := read_api(worker, "/api/debug/location")
+	if !received do return false
+	locations, valid := protocol.request_locations(res.status, string(res.body), historical)
+	if !valid do return false
+	memory.growing_arena_clear(scratch)
+
+	if !inventory_requests(worker, &known, "") do return false
+	memory.growing_arena_clear(scratch)
+	for location in locations.entries {
+		if location.state != .Occupied do continue
+		if !inventory_requests(worker, &known, location.key) do return false
+		memory.growing_arena_clear(scratch)
+	}
+	if !snapshot_item(worker, "agents", "/api/agent") || !snapshot_item(worker, "models", "/api/model") do return false
+
+	state := worker.state
+	sync.lock(&state.mutex)
+	defer sync.unlock(&state.mutex)
+	if state.stopped || !state.connected || state.epoch != worker.epoch do return false
+	state.ready = true
+	post(state, {type = "ready", epoch = worker.epoch, code = 200})
+	return true
+}
+
+request_worker :: proc(data: rawptr) {
+	state := (^Client)(data)
+	worker := Request_Worker {state = state}
+	scratch := memory.growing_arena_make(os.heap_allocator())
+	defer memory.growing_arena_destroy(&scratch)
+	ctx := context
+	ctx.temp_allocator = memory.growing_arena_allocator(&scratch)
+	context = ctx
+	endpoint_memory := memory.growing_arena_make(os.heap_allocator())
+	defer memory.growing_arena_destroy(&endpoint_memory)
+	for !stopping(state) {
+		if worker_connect(&worker, &endpoint_memory) {
+			if !inventory(&worker, &scratch) {
+				forget_inventory(state, worker.epoch)
+			} else if worker.session != "" {
+				_ = session_read(&worker, "person", worker.session, "")
+			}
+		}
+		memory.growing_arena_clear(&scratch)
+
+		packet: Packet
+		switch sa_take(state.handle, &packet, 80) {
+		case -1: return
+		case 1: serve_command(&worker, packet)
+		}
+		memory.growing_arena_clear(&scratch)
+	}
+}
+
+admit_write :: proc(state: ^Client, epoch: i64, cancel: ^http.Stop) -> bool {
+	sync.lock(&state.mutex)
+	defer sync.unlock(&state.mutex)
+	if state.stopped || !state.connected || !state.ready || state.epoch != epoch do return false
+	state.write_stop = cancel
+	return true
+}
+
+release_write :: proc(state: ^Client) {
+	sync.lock(&state.mutex)
+	defer sync.unlock(&state.mutex)
+	state.write_stop = nil
+}

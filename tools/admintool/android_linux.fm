@@ -1,0 +1,250 @@
+#module admintool
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+cli :: #import "trame:cli"
+fsx :: #import "trame:fsx"
+toolbox :: #import "trame:toolbox"
+
+ANDROID_BUILD :: "build/android"
+ANDROID_MIN_API :: "28"
+
+Android_Options :: struct {
+	abi: string,
+	release, unsigned: bool,
+}
+
+android_options :: proc(args: []string) -> (options: Android_Options, ok: bool) {
+	for arg in args {
+		switch arg {
+		case "arm64-v8a", "x86_64", "all":
+			if options.abi != "" do return {}, false
+			options.abi = arg
+		case "release":
+			if options.release do return {}, false
+			options.release = true
+		case "unsigned":
+			if options.unsigned do return {}, false
+			options.unsigned = true
+		case:
+			return {}, false
+		}
+	}
+	if options.abi == "" do options.abi = "all"
+	return options, true
+}
+
+android_copy :: proc(source, destination: string) -> bool {
+	if err := os.copy_file(source, destination); err != .None {
+		_ = toolbox.done(fmt.temp("Cannot copy {} to {} ({})", source, destination, err))
+		return false
+	}
+	return true
+}
+
+android_native :: proc(dir, abi, ndk: string, release: bool) -> bool {
+	config := release ? "release" : "debug"
+	build_type := release ? "Release" : "Debug"
+	native_dir := fmt.temp("{}/{}/{}", ANDROID_BUILD, config, abi)
+	command := collections.array_make(string, 16, context.temp_allocator)
+	_ = collections.append_slice(&command, []string {
+		"cmake", "-S", "android", "-B", native_dir, "-G", "Ninja",
+		fmt.temp("-DCMAKE_TOOLCHAIN_FILE={}/build/cmake/android.toolchain.cmake", ndk),
+		fmt.temp("-DANDROID_ABI={}", abi), fmt.temp("-DANDROID_PLATFORM=android-{}", ANDROID_MIN_API),
+		"-DANDROID_STL=c++_static", fmt.temp("-DCMAKE_BUILD_TYPE={}", build_type),
+	})
+	if !release {
+		_ = collections.append_slice(&command, []string {
+			"-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+			"-DCMAKE_C_FLAGS_DEBUG=-O0 -g", "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g",
+		})
+	}
+	if !run_command(collections.to_slice(&command)) do return false
+	if !run_command({"cmake", "--build", native_dir, "--target", "superadmin"}) do return false
+	lib := fmt.temp("{}/lib/{}", dir, abi)
+	if !make_directory(lib) do return false
+	return android_copy(fmt.temp("{}/libsuperadmin.so", native_dir), fmt.temp("{}/libsuperadmin.so", lib))
+}
+
+android_resources :: proc(dir, assets, fonts, aapt, platform: string) -> bool {
+	res := fmt.temp("{}/res", dir)
+	if err := os.copy_directory_all("android/res", res); err != .None && err != .Not_Found {
+		_ = toolbox.done(fmt.temp("Cannot copy android/res ({})", err))
+		return false
+	}
+	drawable := fmt.temp("{}/drawable", res)
+	office := fmt.temp("{}/assets/office", dir)
+	font_dir := fmt.temp("{}/assets/fonts", dir)
+	if !make_directory(drawable) || !make_directory(office) || !make_directory(font_dir) do return false
+	if !android_copy(fmt.temp("{}/superadmin.png", assets), fmt.temp("{}/superadmin.png", drawable)) do return false
+
+	entries, err := os.read_directory(assets, context.temp_allocator)
+	if err != .None {
+		_ = toolbox.done(fmt.temp("Cannot list {} ({})", assets, err))
+		return false
+	}
+	for entry in entries {
+		if os.is_file(entry.fullpath) && !android_copy(entry.fullpath, fmt.temp("{}/{}", office, entry.name)) do return false
+	}
+	for name in ([]string {"DejaVuSans.ttf", "DejaVuSansCondensed-Bold.ttf", "DejaVuSansMono.ttf"}) {
+		if !android_copy(fmt.temp("{}/{}", fonts, name), fmt.temp("{}/{}", font_dir, name)) do return false
+	}
+
+	version := build_number() or_return
+	compiled := fmt.temp("{}/resources.zip", dir)
+	if !run_command({aapt, "compile", "--dir", res, "-o", compiled}) do return false
+	return run_command({
+		aapt, "link", "-o", fmt.temp("{}/package.apk", dir), "-I", platform,
+		"--manifest", "android/AndroidManifest.xml", "--min-sdk-version", ANDROID_MIN_API,
+		"--replace-version", "--version-code", version, compiled,
+	})
+}
+
+android_javac :: proc(classes, platform: string, tests: []string = nil) -> bool {
+	java := sources("android/java/software/froment/superadmin", ".java", false) or_return
+	if len(java) == 0 {
+		_ = toolbox.done("No Java sources match android/java/software/froment/superadmin/*.java")
+		return false
+	}
+	if !make_directory(classes) do return false
+	command := collections.array_make(string, 9 + len(java) + len(tests), context.temp_allocator)
+	_ = collections.append_slice(&command, []string {
+		"javac", "--release", "11", "-encoding", "UTF-8", "-classpath", platform, "-d", classes,
+	})
+	_ = collections.append_slice(&command, java)
+	_ = collections.append_slice(&command, tests)
+	return run_command(collections.to_slice(&command))
+}
+
+run_android_test :: proc(args: []string) -> cli.Exit {
+	if len(args) > 1 || (len(args) == 1 && args[0] != "http") {
+		_ = os.write_standard_error("Usage: admintool android-test [http]\n")
+		return .Usage
+	}
+	sdk := os.get_env("ANDROID_HOME", context.temp_allocator)
+	platform := fmt.temp("{}/platforms/android-34/android.jar", sdk)
+	if sdk == "" || !os.is_file(platform) do return toolbox.done("Enter nix develop .#android to use Android SDK 34")
+	http := len(args) == 1
+	json := os.get_env("ANDROID_JSON_JAR", context.temp_allocator)
+	if http && !os.is_file(json) do return toolbox.done("Set ANDROID_JSON_JAR to the Android org.json implementation for host tests")
+
+	dir := work_directory() or { return .Failed }
+	defer _ = os.remove_all(dir)
+	tests := []string {"android/tests/OfficeActivityTest.java", "android/tests/OfficeConnectionTest.java", "android/tests/ServersTest.java"}
+	if !android_javac(dir, platform, tests) do return .Failed
+	if !run_command({"java", "-cp", fmt.temp("{}:{}", dir, platform), "software.froment.superadmin.OfficeActivityTest"}) do return .Failed
+	if !http do return .Done
+	// The SDK supplies stubs. The host tests need the Android JSON implementation first.
+	if !run_command({"java", "-cp", fmt.temp("{}:{}:{}", dir, json, platform), "software.froment.superadmin.ServersTest"}) do return .Failed
+	return toolbox.ended(run_command({"java", "-cp", fmt.temp("{}:{}", dir, json), "software.froment.superadmin.OfficeConnectionTest"}))
+}
+
+android_dex :: proc(dir, d8, platform: string) -> bool {
+	classes := fmt.temp("{}/classes", dir)
+	archive := fmt.temp("{}/classes.jar", dir)
+	if !android_javac(classes, platform) do return false
+	if !run_command({"jar", "--create", "--no-manifest", "--file", archive, "-C", classes, "."}) do return false
+	return run_command({d8, "--lib", platform, "--min-api", ANDROID_MIN_API, "--output", dir, archive})
+}
+
+android_zip :: proc() -> bool {
+	dex := sources(".", ".dex", false) or_return
+	if len(dex) == 0 {
+		_ = toolbox.done("D8 produced no DEX files")
+		return false
+	}
+	// Store the libraries so Android can load them directly at a 16 KiB boundary.
+	command := collections.array_make(string, 8 + len(dex), context.temp_allocator)
+	_ = collections.append_slice(&command, []string {"zip", "-q", "-X", "-0", "-r", "package.apk", "lib", "assets"})
+	_ = collections.append_slice(&command, dex)
+	return run_command(collections.to_slice(&command))
+}
+
+android_archive :: proc(dir, zipalign: string) -> bool {
+	root, err := os.working_directory(context.temp_allocator)
+	if err != .None || os.change_directory(dir) != .None {
+		_ = toolbox.done("Cannot enter the APK workspace")
+		return false
+	}
+	zipped := android_zip()
+	if os.change_directory(root) != .None {
+		_ = toolbox.done("Cannot return to the project directory")
+		return false
+	}
+	if !zipped do return false
+	apk := fmt.temp("{}/aligned.apk", dir)
+	return run_command({zipalign, "-P", "16", "-f", "4", fmt.temp("{}/package.apk", dir), apk}) &&
+		run_command({zipalign, "-c", "-P", "16", "4", apk})
+}
+
+android_sign :: proc(dir, apksigner: string) -> bool {
+	key := fmt.temp("{}/superadmin-local-debug.p12", ANDROID_BUILD)
+	alias := "superadmin-local-debug"
+	// This fixed password is only for the test key. The file is private to the local user.
+	info, err := os.lstat(key, context.temp_allocator)
+	if err == .Not_Found {
+		new_key := fmt.temp("{}/debug.p12", dir)
+		if !run_command({
+			"keytool", "-genkeypair", "-noprompt", "-storetype", "PKCS12", "-keystore", new_key,
+			"-storepass", "android", "-alias", alias, "-keyalg", "RSA", "-keysize", "2048",
+			"-validity", "10000", "-dname", "CN=Superadmin Local Debug",
+		}) do return false
+		if os.chmod(new_key, {.Read_User, .Write_User}) != .None || os.rename(new_key, key) != .None {
+			_ = toolbox.done(fmt.temp("Cannot save the local test key at {}", key))
+			return false
+		}
+	} else if err != .None || info.type != .Regular {
+		_ = toolbox.done(fmt.temp("Cannot use the local test key at {}", key))
+		return false
+	}
+	signed := fmt.temp("{}/signed.apk", dir)
+	return run_command({
+		apksigner, "sign", "--ks", key, "--ks-key-alias", alias, "--ks-pass", "pass:android",
+		"--v4-signing-enabled", "false", "--out", signed, fmt.temp("{}/aligned.apk", dir),
+	}) && run_command({apksigner, "verify", signed})
+}
+
+run_android :: proc(args: []string) -> cli.Exit {
+	options := android_options(args) or {
+		_ = os.write_standard_error("Usage: admintool android [arm64-v8a | x86_64 | all] [release] [unsigned]\n")
+		return .Usage
+	}
+	sdk := os.get_env("ANDROID_HOME", context.temp_allocator)
+	ndk := os.get_env("ANDROID_NDK_ROOT", context.temp_allocator)
+	assets := os.get_env("OFFICE_ASSETS", context.temp_allocator)
+	fonts := os.get_env("OFFICE_FONTS", context.temp_allocator)
+	if sdk == "" || ndk == "" || assets == "" || fonts == "" {
+		return toolbox.done("Enter nix develop to set ANDROID_HOME, ANDROID_NDK_ROOT, OFFICE_ASSETS and OFFICE_FONTS")
+	}
+	if !make_directory(ANDROID_BUILD) do return .Failed
+	// Ninja shares its incremental state across APK builds.
+	lock, result := fsx.file_lock(fmt.temp("{}/.lock", ANDROID_BUILD), 0)
+	if result == .Busy do return toolbox.done("Another Android build is running")
+	if result != .Locked do return toolbox.done("Cannot lock the Android build directory")
+	defer fsx.file_unlock(&lock)
+
+	dir := work_directory() or { return .Failed }
+	defer _ = os.remove_all(dir)
+	tools := fmt.temp("{}/build-tools/37.0.0", sdk)
+	platform := fmt.temp("{}/platforms/android-34/android.jar", sdk)
+	for abi in ([]string {"arm64-v8a", "x86_64"}) {
+		if options.abi == "all" || options.abi == abi {
+			if !android_native(dir, abi, ndk, options.release) do return .Failed
+		}
+	}
+	if !android_resources(dir, assets, fonts, fmt.temp("{}/aapt2", tools), platform) do return .Failed
+	if !android_dex(dir, fmt.temp("{}/d8", tools), platform) do return .Failed
+	if !android_archive(dir, fmt.temp("{}/zipalign", tools)) do return .Failed
+
+	apk, output := "aligned.apk", "build/superadmin-unsigned.apk"
+	if !options.unsigned {
+		if !android_sign(dir, fmt.temp("{}/apksigner", tools)) do return .Failed
+		apk, output = "signed.apk", "build/superadmin.apk"
+	}
+	if err := os.rename(fmt.temp("{}/{}", dir, apk), output); err != .None {
+		return toolbox.done(fmt.temp("Cannot replace {} ({})", output, err))
+	}
+	_ = os.write_standard_output(fmt.temp("Built {}\n", output))
+	return .Done
+}

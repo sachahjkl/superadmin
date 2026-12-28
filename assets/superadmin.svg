@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Superadmin</title>
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="#192a2d"/>
+  <path d="M22 98V33l29-11v76z" fill="#a2dad1"/>
+  <path d="M56 98V44l25-9v63z" fill="#7fb5b0"/>
+  <path d="M86 98V55l20-7v50z" fill="#659393"/>
+  <path d="M29 43h14v10H29zm0 17h14v10H29zm0 17h14v10H29zm33-21h13v9H62zm0 16h13v9H62zm29-6h10v8H91zm0 13h10v8H91z" fill="#23363a"/>
+  <path d="M29 43h14v10H29zm33 29h13v9H62zm29-6h10v8H91z" fill="#ffb452"/>
+</svg>

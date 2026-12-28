@@ -1,0 +1,197 @@
+#module client_tests
+
+client :: #import ".."
+
+#import "std:collections"
+#import "std:encoding/json"
+#import "std:strings"
+#import "std:testing"
+
+@(test)
+escape_location_and_cursor :: proc(t: ^testing.T) {
+	testing.expect_value(t, client.escape("a Z/é?x=%#+"), "a%20Z%2F%C3%A9%3Fx%3D%25%23%2B")
+	testing.expect_value(t, client.location_query("/tmp/one & two"), "?location%5Bdirectory%5D=%2Ftmp%2Fone%20%26%20two")
+	testing.expect_value(t, client.location_query(""), "")
+	testing.expect(t, client.absolute_directory("C:\\Program Files\\Workspace"))
+	testing.expect(t, !client.absolute_directory("C:relative"))
+}
+
+@(test)
+read_v2_response_shapes :: proc(t: ^testing.T) {
+	projects, projects_ok := client.array_response(`[{"id":"global"}]`, bare = true)
+	testing.expect(t, projects_ok)
+	testing.expect_value(t, len(projects), 1)
+	_, raw_as_envelope := client.array_response(`[{"id":"global"}]`)
+	testing.expect(t, !raw_as_envelope)
+
+	people, next, page_ok := client.session_page(`{"data":[{"id":"ses_1"}],"cursor":{"next":"c/+=%","previous":null}}`)
+	testing.expect(t, page_ok)
+	testing.expect_value(t, len(people), 1)
+	testing.expect_value(t, next, "c/+=%")
+	_, last, last_ok := client.session_page(`{"data":[],"cursor":{"next":null}}`)
+	testing.expect(t, last_ok)
+	testing.expect_value(t, last, "")
+	_, _, missing := client.session_page(`{"data":[]}`)
+	testing.expect(t, !missing)
+	_, _, wrong_type := client.session_page(`{"data":{},"cursor":{"next":null}}`)
+	testing.expect(t, !wrong_type)
+
+	testing.expect_value(t, client.new_session_id(`{"data":{"id":"ses_1"}}`), "ses_1")
+	testing.expect_value(t, client.new_session_id(`{"id":"ses_1"}`), "")
+	testing.expect_value(t, client.new_session_id(`{"data":{"id":"ses_1/another"}}`), "")
+}
+
+@(test)
+request_locations_replace_history_even_when_empty :: proc(t: ^testing.T) {
+	history := collections.map_make(string, bool, 4, context.temp_allocator)
+	_ = collections.map_set(&history, "/deleted", true)
+	loaded, ok := client.request_locations(200, `[{"directory":"/unlisted"},{"directory":"/unlisted"}]`, history)
+	_, unlisted := collections.map_get(&loaded, "/unlisted")
+	_, deleted := collections.map_get(&loaded, "/deleted")
+	testing.expect(t, ok && unlisted && !deleted)
+	testing.expect_value(t, collections.map_len(&loaded), 1)
+	empty, empty_ok := client.request_locations(200, "[]", history)
+	_, stale := collections.map_get(&empty, "/deleted")
+	testing.expect(t, empty_ok && !stale)
+	for status in ([]int{403, 404, 405}) {
+		fallback, allowed := client.request_locations(status, "Blocked", history)
+		_, found := collections.map_get(&fallback, "/deleted")
+		testing.expect(t, allowed && found)
+	}
+}
+
+@(test)
+request_locations_reject_partial_or_invalid_lists :: proc(t: ^testing.T) {
+	history := collections.map_make(string, bool, 4, context.temp_allocator)
+	for body in ([]string{"", "null", `{"data":[]}`, `[{"directory":"/valid"},{}]`,
+		`[{"directory":3}]`, `[{"directory":"relative"}]`, `[{"directory":"/a\u0000b"}]`}) {
+		_, ok := client.request_locations(200, body, history)
+		testing.expect(t, !ok, body)
+	}
+	for status in ([]int{0, 204, 206, 302, 401, 429, 500}) {
+		_, ok := client.request_locations(status, "[]", history)
+		testing.expect(t, !ok)
+	}
+}
+
+@(test)
+steer_and_queue_preserve_exact_input :: proc(t: ^testing.T) {
+	text := "  first line\r\nsay \"hi\"\\\t\u0000é "
+	for verb in ([]string{"steer", "queue"}) {
+		request, ok := client.action({type = verb, id = "ses_1", data = text})
+		testing.expect(t, ok)
+		testing.expect_value(t, request.method, "POST")
+		testing.expect_value(t, request.path, "/api/session/ses_1/prompt")
+		body, parsed := client.parse(request.body)
+		testing.expect(t, parsed)
+		testing.expect_value(t, json.text(body, "text"), text)
+		testing.expect_value(t, json.text(body, "delivery"), verb)
+		testing.expect(t, client.valid_id(json.text(body, "id"), "msg_"))
+		testing.expect(t, !json.has(body, "resume"))
+	}
+}
+
+@(test)
+repeated_prompts_and_first_tasks_get_distinct_message_ids :: proc(t: ^testing.T) {
+	command := client.Packet {type = "queue", id = "ses_1", data = "Same text"}
+	first, first_ok := client.action(command)
+	second, second_ok := client.action(command)
+	task, task_ok := client.prompt(command.id, command.data, "queue")
+	testing.expect(t, first_ok && second_ok && task_ok)
+
+	ids: [3]string
+	for request, i in ([3]client.Request{first, second, task}) {
+		body, parsed := client.parse(request.body)
+		testing.expect(t, parsed)
+		ids[i] = json.text(body, "id")
+		testing.expect(t, client.valid_id(ids[i], "msg_"))
+	}
+	testing.expect(t, ids[0] != ids[1] && ids[0] != ids[2] && ids[1] != ids[2])
+}
+
+@(test)
+action_routes_are_exact :: proc(t: ^testing.T) {
+	Fixture :: struct { command: client.Packet, method, path: string }
+	cases := []Fixture{
+		{{type = "interrupt", id = "ses_a"}, "POST", "/api/session/ses_a/interrupt?resume=false"},
+		{{type = "fork", id = "ses_a"}, "POST", "/api/session/ses_a/fork"},
+		{{type = "rename", id = "ses_a", data = "Test"}, "PATCH", "/api/session/ses_a"},
+		{{type = "archive", id = "ses_a"}, "PATCH", "/api/session/ses_a"},
+		{{type = "restore", id = "ses_a"}, "PATCH", "/api/session/ses_a"},
+		{{type = "agent", id = "ses_a", data = "build"}, "POST", "/api/session/ses_a/agent"},
+		{{type = "model", id = "ses_a", data = "p/model/name"}, "POST", "/api/session/ses_a/model"},
+		{{type = "cancel", id = "ses_a", arg = "msg_b"}, "DELETE", "/api/session/ses_a/inbox/msg_b"},
+		{{type = "permission", id = "ses_a", arg = "per_b", data = "once"}, "POST", "/api/session/ses_a/permission/per_b/reply"},
+		{{type = "permission", id = "ses_a", arg = "per_b", data = "reject"}, "POST", "/api/session/ses_a/permission/per_b/reply"},
+		{{type = "answer", id = "ses_a", arg = "frm_b", data = `{"a":["b","c"]}`}, "POST", "/api/session/ses_a/form/frm_b/reply"},
+		{{type = "create", data = "/home/team", arg = "New \"office\"", option = "build", extra = "first task"}, "POST", "/api/session"},
+		{{type = "child", id = "ses_a", data = "/ignored", arg = "Child", extra = "first task"}, "POST", "/api/session"},
+	}
+	for example in cases {
+		request, ok := client.action(example.command)
+		testing.expect(t, ok, example.command.type)
+		testing.expect_value(t, request.method, example.method)
+		testing.expect_value(t, request.path, example.path)
+		if request.body == "" do continue
+		body, parsed := client.parse(request.body)
+		testing.expect(t, parsed)
+		switch example.command.type {
+		case "create":
+			testing.expect_value(t, json.text(body, "title"), "New \"office\"")
+			testing.expect_value(t, json.text(body, "location", "directory"), "/home/team")
+			testing.expect_value(t, json.text(body, "agent"), "build")
+			testing.expect(t, !json.has(body, "text"))
+		case "child":
+			testing.expect_value(t, json.text(body, "parentID"), "ses_a")
+			testing.expect(t, !json.has(body, "location", "directory"))
+		case "model":
+			testing.expect_value(t, json.text(body, "model", "providerID"), "p")
+			testing.expect_value(t, json.text(body, "model", "id"), "model/name")
+		case "archive":
+			testing.expect(t, json.boolean(body, "archived"))
+		case "restore":
+			testing.expect(t, !json.boolean(body, "archived", default = true))
+		case "permission":
+			testing.expect_value(t, json.text(body, "decision"), example.command.data)
+		case "answer":
+			testing.expect_value(t, json.text(body, "answer", "a", 1), "c")
+		}
+	}
+}
+
+@(test)
+reads_and_bad_targets_cannot_become_mutations :: proc(t: ^testing.T) {
+	rejected := []client.Packet{
+		{type = "inspect", id = "ses_a", data = "interrupt"},
+		{type = "rooms", id = "ses_a", data = "steer"},
+		{type = "delete", id = "ses_a"},
+		{type = "interrupt", id = "ses_a/../ses_b"},
+		{type = "steer", id = "ses_a?resume=true", data = "text"},
+		{type = "queue", id = "ses_a"},
+		{type = "create", id = "ses_a", data = "/home/team"},
+		{type = "create", data = "relative/path"},
+		{type = "cancel", id = "ses_a", arg = "ses_b"},
+		{type = "permission", id = "ses_a", arg = "per_a", data = "always"},
+		{type = "permission", id = "ses_a", arg = "per_a?session=ses_b", data = "once"},
+		{type = "answer", id = "ses_a", arg = "frm_a", data = "[]"},
+		{type = "answer", id = "ses_a", arg = "frm_a", data = `{"key":{"allow":true}}`},
+		{type = "answer", id = "ses_a", arg = "frm_a", data = `{},"decision":"always"`},
+		{type = "model", id = "ses_a", data = "/name"},
+	}
+	for command in rejected {
+		request, ok := client.action(command)
+		testing.expect(t, !ok, command.type)
+		testing.expect_value(t, request.path, "")
+	}
+}
+
+@(test)
+stream_requests_activity_without_token_deltas :: proc(t: ^testing.T) {
+	path := client.events_path()
+	testing.expect(t, strings.has_prefix(path, "/api/event?types="))
+	testing.expect(t, strings.contains(path, "&types=session.execution.interrupted"))
+	testing.expect(t, strings.contains(path, "&types=form.created"))
+	testing.expect(t, client.activity_event("session.text.ended"))
+	testing.expect(t, !client.activity_event("session.text.delta"))
+	testing.expect(t, !client.activity_event("session.reasoning.delta"))
+}

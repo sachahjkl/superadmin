@@ -1,0 +1,147 @@
+#module admintool
+
+#import "std:collections"
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+isolated_env :: proc(dir: string, extra := "") -> []string {
+	return toolbox.env_with({
+		"DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY", "XDG_SESSION_TYPE",
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
+		"DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER", "PIPEWIRE_REMOTE",
+	}, fmt.temp("HOME={}", dir), fmt.temp("XDG_RUNTIME_DIR={}", dir),
+		"LIBGL_ALWAYS_SOFTWARE=1", "__GLX_VENDOR_LIBRARY_NAME=mesa", extra)
+}
+
+run_formula_tests :: proc(build: Build) -> bool {
+	env := isolated_env(build.dir)
+	if env == nil { _ = toolbox.done("Cannot isolate the test environment"); return false }
+	if !run_command(formula_command(build, "test", "src/client/tests", {"--mode", "debug"}), env) do return false
+	files := sources("tests", ".fm", true) or_return
+	for file in files {
+		if !run_command(formula_command(build, "test", file, {"--mode", "debug"}), env) do return false
+	}
+	for dir in ([]string {"src", "tools/admintool"}) {
+		files := sources(dir, "_test.fm", true) or_return
+		if len(files) == 0 do continue
+		object := fmt.temp("{}/formula-tests.o", build.dir)
+		exe := fmt.temp("{}/formula-tests", build.dir)
+		if !run_command(formula_command(build, "build", dir, {"--test", "--emit", "obj", "-o", object})) do return false
+		if !run_command({"cc", "-no-pie", object, "-lm", "-ldl", "-pthread", "-o", exe}) do return false
+		if !run_command({"timeout", "--kill-after=5s", "60s", exe}, env) do return false
+	}
+	return true
+}
+
+run_native_tests :: proc(build: Build, files: []string) -> bool {
+	env := isolated_env(build.dir)
+	if env == nil { _ = toolbox.done("Cannot isolate the test environment"); return false }
+	flags := compile_flags(build)
+	for file, index in files {
+		exe := fmt.temp("{}/test-{}", build.dir, index)
+		// Drop uncalled game code so test executables do not need the Formula entry point.
+		inputs := []string {"-UNDEBUG", "-no-pie", "-Wl,--gc-sections", file}
+		if strings.has_suffix(file, "/previews.cpp") {
+			inputs = []string {"-UNDEBUG", "-no-pie", "-Wl,--gc-sections", file, "tools/previews.cpp"}
+		}
+		if !link(build, flags, inputs, exe) do return false
+		if !run_command({"timeout", "--kill-after=5s", "60s", exe}, env) do return false
+	}
+	return true
+}
+
+run_test :: proc(args: []string) -> cli.Exit {
+	if len(args) != 0 {
+		_ = os.write_standard_error("Usage: admintool test\n")
+		return .Usage
+	}
+	build := new_build() or { return .Failed }
+	defer _ = os.remove_all(build.dir)
+	if !run_formula_tests(build) do return .Failed
+	files := sources("tests", ".cpp", true) or { return .Failed }
+	if len(files) == 0 {
+		_ = os.write_standard_output("No C++ tests match tests/*.cpp\n")
+		return .Done
+	}
+	if !compile_native(&build) do return .Failed
+	return toolbox.ended(run_native_tests(build, files))
+}
+
+headless :: proc(game, home: string, args: []string) -> bool {
+	library_path := ""
+	drivers := os.get_env("LIBGL_DRIVERS_PATH", context.temp_allocator)
+	if strings.has_suffix(drivers, "/dri") {
+		// GLVND loads the Nix Mesa vendor library by name.
+		mesa := strings.trim_suffix(drivers, "/dri")
+		library_path = fmt.temp("LD_LIBRARY_PATH={}", mesa)
+		if current := os.get_env("LD_LIBRARY_PATH", context.temp_allocator); current != "" {
+			library_path = fmt.temp("{}:{}", library_path, current)
+		}
+	}
+	env := isolated_env(home, library_path)
+	if env == nil { _ = toolbox.done("Cannot isolate the capture environment"); return false }
+	cmd := []string {
+		"xvfb-run", "-a", "-s", "-screen 0 1600x1440x24",
+		"timeout", "--kill-after=5s", "150s", game, "--training",
+	}
+	argv := collections.array_make(string, len(cmd) + len(args), context.temp_allocator)
+	_ = collections.append_slice(&argv, cmd)
+	_ = collections.append_slice(&argv, args)
+	return run_command(collections.to_slice(&argv), env)
+}
+
+capture_training :: proc(game, out, home: string) -> bool {
+	if !make_directory(out) do return false
+	return headless(game, home, {fmt.temp("--capture={}", out)})
+}
+
+run_capture :: proc(args: []string) -> cli.Exit {
+	if len(args) > 1 || (len(args) == 1 && (args[0] == "" || strings.has_prefix(args[0], "--"))) {
+		_ = os.write_standard_error("Usage: admintool capture [dir]\n")
+		return .Usage
+	}
+	if !os.exists(GAME) do return toolbox.done("Run admintool build first")
+	home := work_directory() or { return .Failed }
+	defer _ = os.remove_all(home)
+	out := len(args) == 1 ? args[0] : "build/capture"
+	return toolbox.ended(capture_training(GAME, out, home))
+}
+
+run_plugin :: proc(args: []string) -> cli.Exit {
+	if len(args) > 1 || (len(args) == 1 && args[0] != "http") {
+		_ = os.write_standard_error("Usage: admintool plugin [http]\n")
+		return .Usage
+	}
+	if !os.exists("plugin/node_modules/.bin/tsc") do return toolbox.done("Run npm ci --prefix plugin first")
+	if !run_command({"npm", "--prefix", "plugin", "run", "check"}) do return .Failed
+	if !run_command({"bun", "test", "./plugin/rooms.test.ts"}) do return .Failed
+	if len(args) == 0 do return .Done
+	env := toolbox.env_with({"SUPERADMIN_HTTP_TEST"}, "SUPERADMIN_HTTP_TEST=1")
+	if env == nil do return toolbox.done("Cannot isolate the plugin test")
+	return toolbox.ended(run_command({"bun", "test", "./plugin/http.test.ts"}, env))
+}
+
+run_check :: proc(args: []string) -> cli.Exit {
+	if len(args) != 0 {
+		_ = os.write_standard_error("Usage: admintool check\n")
+		return .Usage
+	}
+	if result := run_changelog({"check"}); result != .Done do return result
+	if result := run_quick(nil); result != .Done do return result
+	build := new_build() or { return .Failed }
+	defer _ = os.remove_all(build.dir)
+	if !run_formula_tests(build) do return .Failed
+	files := sources("tests", ".cpp", true) or { return .Failed }
+	if !compile_native(&build) || !run_native_tests(build, files) do return .Failed
+	game := build_game(build) or { return .Failed }
+	if !headless(game, build.dir, {"--scenario=workday", "--size=960x600"}) do return .Failed
+	out := fmt.temp("{}/capture", build.dir)
+	if !capture_training(game, out, build.dir) do return .Failed
+	images := sources(out, ".png", false) or { return .Failed }
+	if len(images) < 75 do return toolbox.done("The training tour did not capture all rooms, menus and tools")
+	return toolbox.ended(publish_game(game))
+}

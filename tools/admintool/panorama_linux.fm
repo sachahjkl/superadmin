@@ -1,0 +1,31 @@
+#module admintool
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+run_panorama :: proc(args: []string) -> cli.Exit {
+	if len(args) > 1 || (len(args) == 1 && (args[0] == "" || strings.has_prefix(args[0], "-"))) {
+		_ = os.write_standard_error("Usage: admintool panorama [output.jpg]\n")
+		return .Usage
+	}
+	if !os.exists(GAME) do return toolbox.done("Run admintool build first")
+	home := work_directory() or { return .Failed }
+	defer _ = os.remove_all(home)
+	if !headless(GAME, home, {"--size=1280x1280", fmt.temp("--panorama={}", home)}) do return .Failed
+
+	// A 90-degree face spans 640*pi/2 pixels on the cylinder. At the joins,
+	// only 1280*cos(45 degrees) rows have data. Leave room for the filter.
+	out := len(args) == 1 ? args[0] : "build/panorama.jpg"
+	return toolbox.ended(run_command({
+		"timeout", "--kill-after=5s", "60s", "magick", "-limit", "thread", "4",
+		fmt.temp("{}/office-0.png", home), fmt.temp("{}/office-1.png", home),
+		fmt.temp("{}/office-2.png", home), fmt.temp("{}/office-3.png", home),
+		"-alpha", "off", "-virtual-pixel", "edge", "+distort", "Plane2Cylinder", "90",
+		"-gravity", "center", "-crop", "1006x900+0+0", "+repage", "+append",
+		"-virtual-pixel", "HorizontalTileEdge", "-resize", "4096x1024!", "-blur", "0x5",
+		"-strip", "-quality", "92", fmt.temp("jpeg:{}", out),
+	}))
+}

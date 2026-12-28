@@ -1,0 +1,25 @@
+#+build linux
+#module superadmin
+
+#import "std:testing"
+
+@(test)
+one_office_per_server :: proc(t: ^testing.T) {
+	local := "http://127.0.0.1:4096"
+	servers := "This computer\tlocal\nTeam\thttps://TEAM.example.invalid:443/\nAlternate\thttps://team.example.invalid\nLocal alias\thttp://localhost:4096"
+	remote := origin("https://team.example.invalid/")
+	testing.expect_value(t, remote, "https://team.example.invalid")
+	for alias in ([]string{"Team", "Alternate"}) {
+		saved := lookup_server(servers, alias, "")
+		testing.expect_value(t, saved.name, alias)
+		testing.expect_value(t, server_key(saved.url, local), server_key(remote, local))
+	}
+	testing.expect_value(t, lookup_server(servers, "", remote).name, "Team")
+	testing.expect(t, lookup_server(servers, "This computer", "").local)
+	testing.expect_value(t, server_key(local, local), "local")
+	testing.expect_value(t, server_key(lookup_server(servers, "Local alias", "").url, local), "local")
+	testing.expect_value(t, server_key(origin("http://LOCALHOST:4096/"), local), "local")
+	testing.expect_value(t, server_key(origin("http://localhost:4097"), local), "http://localhost:4097")
+	testing.expect_value(t, origin("https://[ABCD::1234]:443/"), "https://[abcd::1234]")
+	testing.expect_value(t, origin("https://user@team.example.invalid"), "")
+}

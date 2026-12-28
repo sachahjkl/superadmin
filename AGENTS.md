@@ -1,12 +1,14 @@
 # Superadmin
 
 Superadmin is a first-person office for running OpenCode sessions. Follow the design in `src/md/README.md`.
-Target Linux x86-64 on Wayland and X11. Use Formula for the OpenCode client and project tool.
+Target Linux x86-64 on Wayland and X11, Apple silicon, Android on ARM64 and x86-64, and WebGL 2 with shared memory.
+Use Formula for the Linux OpenCode client and project tool. Keep platform code in `desktop/`, `macos/`, `android/` or `web/`.
 Use raylib and Jolt in the native scene. The optional OpenCode extension runs inside the existing server.
 
 ## Development
 
-- Enter `nix develop`. Run `./build.sh` to build the Formula tool and the game.
+- Keep releases, photographs and Nix outputs private. Accept the flake settings to disable automatic cache uploads.
+- Enter `nix develop --accept-flake-config`. Run `./build.sh` to build the Formula tool and the game.
 - Use `./build/admintool test` for fast tests and `./build/admintool check` before delivery.
 - Run graphics tests only on isolated, headless displays. Use an isolated service for mutation tests.
 - Never send test prompts to a user's sessions. Do not copy transcript data into fixtures or captures.

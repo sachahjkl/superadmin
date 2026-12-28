@@ -1,0 +1,4 @@
+#letters {
+  fill: #fff;
+  filter: url(#diffusion);
+}

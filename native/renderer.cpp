@@ -1,0 +1,1059 @@
+#include "renderer.hpp"
+#include "decals.hpp"
+#include "liquid.hpp"
+#include "materials.hpp"
+#include "optics.hpp"
+#include "monitors.hpp"
+#include "staff_props.hpp"
+#include <rlgl.h>
+#include <cstdio>
+#include <stdexcept>
+
+namespace office {
+namespace {
+
+constexpr float nearPlane=.045f;
+constexpr int maxLights=16;
+const V sunlight=Vector3Normalize({-.48f,.94f,.31f});
+
+Shader compile(const char *vert,const char *frag) {
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+    auto mobile=[](const char *source) {
+        if (!source) return string{};
+        string_view body(source);
+        body.remove_prefix(body.find('\n')+1);
+        return string("#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n")+string(body);
+    };
+    const string vertex=mobile(vert), fragment=mobile(frag);
+    return LoadShaderFromMemory(vert ? vertex.c_str() : nullptr,frag ? fragment.c_str() : nullptr);
+#else
+    return LoadShaderFromMemory(vert,frag);
+#endif
+}
+
+struct Program {
+    Shader shader;
+    std::unordered_map<string_view,int> uniforms;
+    Program(const char *vert, const char *frag, const char *name) : shader(compile(vert,frag)) {
+        if (!shader.id || shader.id==rlGetShaderIdDefault())
+            throw std::runtime_error(string("Cannot compile the ")+name+" shader. Check the graphics driver.");
+    }
+    Program(const Program &)=delete;
+    ~Program() { UnloadShader(shader); }
+    int location(const char *name) {
+        auto [it,inserted]=uniforms.try_emplace(name,-1);
+        if (inserted) it->second=GetShaderLocation(shader,name);
+        return it->second;
+    }
+    void start() { rlEnableShader(shader.id); }
+    void begin() { BeginShaderMode(shader); start(); }
+    void set(const char *name,int v) { rlSetUniform(location(name),&v,SHADER_UNIFORM_INT,1); }
+    void set(const char *name,float v) { rlSetUniform(location(name),&v,SHADER_UNIFORM_FLOAT,1); }
+    void set(const char *name,Vector2 v) { rlSetUniform(location(name),&v,SHADER_UNIFORM_VEC2,1); }
+    void set(const char *name,V v) { rlSetUniform(location(name),&v,SHADER_UNIFORM_VEC3,1); }
+    void set(const char *name,Matrix m) { rlSetUniformMatrix(location(name),m); }
+    void bind(const char *name,Texture texture,int slot) {
+        rlActiveTextureSlot(slot);
+        rlEnableTexture(texture.id);
+        set(name,slot);
+        rlActiveTextureSlot(0);
+    }
+    void sample(const char *name,Texture texture) { SetShaderValueTexture(shader,location(name),texture); }
+};
+
+struct Target {
+    RenderTexture rt{};
+    Target()=default;
+    Target(const Target &)=delete;
+    ~Target() { reset(); }
+    void reset() {
+        if (rt.id) UnloadRenderTexture(rt);
+        rt={};
+    }
+    void make(int w,int h,bool depth=false) {
+        if (rt.id && rt.texture.width==w && rt.texture.height==h) return;
+        reset();
+        if (!depth) rt=LoadRenderTexture(w,h);
+        else {
+            rt.id=rlLoadFramebuffer();
+            rlEnableFramebuffer(rt.id);
+            constexpr int format=PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+            rt.texture={rlLoadTexture(nullptr,w,h,format,1),w,h,1,format};
+            rt.depth={rlLoadTextureDepth(w,h,false),w,h,1,19};
+            rlFramebufferAttach(rt.id,rt.texture.id,RL_ATTACHMENT_COLOR_CHANNEL0,RL_ATTACHMENT_TEXTURE2D,0);
+            rlFramebufferAttach(rt.id,rt.depth.id,RL_ATTACHMENT_DEPTH,RL_ATTACHMENT_TEXTURE2D,0);
+            bool okay=rlFramebufferComplete(rt.id);
+            rlDisableFramebuffer();
+            if (!okay) throw std::runtime_error("The graphics driver cannot allocate a depth texture.");
+            SetTextureWrap(rt.depth,TEXTURE_WRAP_CLAMP);
+        }
+        if (!rt.id || !rt.texture.id) throw std::runtime_error("The graphics driver cannot allocate a render target.");
+        SetTextureFilter(rt.texture,TEXTURE_FILTER_BILINEAR);
+        SetTextureWrap(rt.texture,TEXTURE_WRAP_CLAMP);
+    }
+    void begin() const { BeginTextureMode(rt); }
+    void show(int w,int h) const {
+        DrawTexturePro(rt.texture,{0,0,float(rt.texture.width),-float(rt.texture.height)},
+                       {0,0,float(w),float(h)},{},0,WHITE);
+    }
+};
+
+// UploadMesh borrows vector storage here. Only the VAO and the VBOs outlive the upload.
+struct Batch {
+    Mesh mesh{};
+    Batch()=default;
+    Batch(Batch &&from) noexcept : mesh(std::exchange(from.mesh,{})) {}
+    Batch(const Batch &)=delete;
+    ~Batch() { if (mesh.vaoId) UnloadMesh(mesh); }
+    void load(MeshData &m) {
+        if (!m.triangles()) return;
+        mesh.triangleCount=m.triangles();
+        mesh.vertexCount=mesh.triangleCount*3;
+        mesh.vertices=m.vertices.data();
+        mesh.normals=m.normals.data();
+        mesh.texcoords=m.uv.data();
+        mesh.texcoords2=m.edges.data();
+        mesh.colors=m.colors.data();
+        UploadMesh(&mesh,false);
+        mesh.vertices=mesh.normals=mesh.texcoords=mesh.texcoords2=nullptr;
+        mesh.colors=nullptr;
+        if (!mesh.vaoId) throw std::runtime_error("The graphics driver did not upload an office model.");
+    }
+    void draw() const {
+        if (!mesh.vaoId) return;
+        rlEnableVertexArray(mesh.vaoId);
+        rlDrawVertexArray(0,mesh.vertexCount);
+    }
+};
+struct Model {
+    Batch solid,glass;
+    vector<Imprint> marks;
+    void load(Geometry &geometry) {
+        solid.load(geometry.opaque);
+        glass.load(geometry.glass);
+        marks=std::move(geometry.marks);
+    }
+};
+struct Character {
+    Model model;
+    RestPose rest;
+    Palette palette;
+    void load(SkinMesh &skin) {
+        model.load(skin.geometry);
+        rest=skin.rest;
+    }
+};
+struct StaticModel {
+    Model model;
+    V centre;
+    float radius;
+};
+struct Monitor {
+    Target target;
+    double painted=-10;
+    uint64_t revision=0;
+    int64_t epoch=0;
+    int incidents=-1, assignment=-1;
+    bool valid=false, online=false;
+
+    void update(const Frame &frame,const Type &fonts,Texture logo,const Panel &panel,
+                const Floor &floor,const Snapshot &state,bool detailed) {
+        const int scale=detailed ? 1 : 4;
+        const int w=panel.content==Display::Directory ? 1024 : 768;
+        const int h=std::clamp(int(w*panel.size.y/std::max(.01f,panel.size.x)),128,904);
+        target.make(w/scale,h/scale);
+        const auto *person=state.find(panel.person);
+        const auto *media=person && panel.content==Display::Work ? person->image.get() : nullptr;
+        struct Upload {
+            Texture image{};
+            ~Upload() { if (image.id) UnloadTexture(image); }
+        } work;
+        if (media && media->width>0 && media->height>0 && media->rgba.size()==size_t(media->width)*media->height*4) {
+            ::Image pixels{(void*)media->rgba.data(),media->width,media->height,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+            work.image=LoadTextureFromImage(pixels);
+            if (work.image.id) SetTextureFilter(work.image,TEXTURE_FILTER_BILINEAR);
+        }
+        target.begin();
+        const double seconds=panel.content==Display::Clock ? frame.local.seconds : frame.time;
+        paintScreen({w/scale,h/scale,floor.incidents,seconds,fonts,state,panel,work.image,logo});
+        EndTextureMode();
+        GenTextureMipmaps(&target.rt.texture);
+        SetTextureFilter(target.rt.texture,TEXTURE_FILTER_TRILINEAR);
+        revision=state.revision;
+        epoch=state.epoch;
+        online=state.online;
+        incidents=floor.incidents;
+        painted=frame.time;
+        valid=true;
+    }
+};
+struct Gallery {
+    vector<StaticModel> fixed;
+    vector<Model> objects;
+    vector<Character> staff;
+    Lighting lighting;
+    Texture field{};
+    explicit Gallery(Prepared &scene) {
+        fixed.reserve(scene.fixed.size());
+        for (auto &block:scene.fixed) {
+            auto &piece=fixed.emplace_back();
+            piece.centre=block.centre;
+            piece.radius=block.radius;
+            piece.model.load(block.mesh);
+        }
+        objects.resize(scene.objects.size());
+        for (size_t i=0;i<objects.size();++i) objects[i].load(scene.objects[i]);
+        staff.resize(scene.staff.size());
+        for (size_t i=0;i<staff.size();++i) staff[i].load(scene.staff[i]);
+        auto &map=scene.lighting.field;
+        field=LoadTextureFromImage({map.rgba.data(),map.width,map.height,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8});
+        if (!field.id) throw std::runtime_error("Cannot upload the office light map.");
+        SetTextureFilter(field,TEXTURE_FILTER_BILINEAR);
+        SetTextureWrap(field,TEXTURE_WRAP_CLAMP);
+        lighting.coordinates=scene.lighting.coordinates;
+        lighting.columns=scene.lighting.columns;
+        lighting.rows=scene.lighting.rows;
+        lighting.nearby=std::move(scene.lighting.nearby);
+    }
+    ~Gallery() { UnloadTexture(field); }
+};
+struct Draw {
+    const Model *model;
+    Matrix transform;
+    float glow,accent;
+    Pose pose;
+    const Character *character;
+    const Employee *damaged;
+    void position(int world,int bones) const {
+        if (character) rlSetUniform(bones,character->palette.data(),SHADER_UNIFORM_VEC4,int(character->palette.size()));
+        else rlSetUniformMatrix(world,transform);
+    }
+};
+Matrix transform(Pose pose) {
+    Matrix m=QuaternionToMatrix(pose.rot);
+    m.m12=pose.pos.x; m.m13=pose.pos.y; m.m14=pose.pos.z;
+    return m;
+}
+Matrix projection() { return MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection()); }
+void vertex(V p,float u,float v) { rlTexCoord2f(u,v); rlVertex3f(p.x,p.y,p.z); }
+void quad(Pose frame,float l,float r,float b,float t,float u0,float v0,float u1,float v1,Color c) {
+    rlColor4ub(c.r,c.g,c.b,c.a);
+    vertex(frame.point({l,t,0}),u0,v0);
+    vertex(frame.point({l,b,0}),u0,v1);
+    vertex(frame.point({r,b,0}),u1,v1);
+    vertex(frame.point({r,t,0}),u1,v0);
+}
+void lettering(const Font &font,Pose pose,Vector2 size,string_view value,Color color,int align=0) {
+    if (value.empty() || size.x<=0 || size.y<=0) return;
+    std::array<int,128> indices;
+    int count=0;
+    float x=0;
+    while (!value.empty() && count<int(indices.size())) {
+        int n=0;
+        int cp=GetCodepointNext(value.data(),&n);
+        if (n<=0 || size_t(n)>value.size()) break;
+        value.remove_prefix(n);
+        if (cp<32) cp=32;
+        int k=GetGlyphIndex(font,cp);
+        if (k<0) continue;
+        indices[count++]=k;
+        x+=font.glyphs[k].advanceX ? font.glyphs[k].advanceX : font.recs[k].width;
+    }
+    float scale=std::min(size.y*1.23f/font.baseSize,size.x/std::max(1.f,x));
+    float pen=align==0 ? -x*scale*.5f : (align<0 ? -size.x*.5f : size.x*.5f-x*scale);
+    const float top=font.baseSize*scale*.512f;
+    rlCheckRenderBatchLimit(count*4);
+    rlSetTexture(font.texture.id);
+    rlBegin(RL_QUADS);
+    for (int j=0;j<count;++j) {
+        int i=indices[j];
+        const auto &g=font.glyphs[i];
+        const auto &r=font.recs[i];
+        if (r.width>0 && g.value!=32) {
+            float l=pen+(g.offsetX-1)*scale,t=top-(g.offsetY-1)*scale;
+            quad(pose,l,l+(r.width+2)*scale,t-(r.height+2)*scale,t,
+                 (r.x-1)/font.texture.width,(r.y-1)/font.texture.height,
+                 (r.x+r.width+1)/font.texture.width,(r.y+r.height+1)/font.texture.height,color);
+        }
+        pen+=(g.advanceX ? g.advanceX : r.width)*scale;
+    }
+    rlEnd();
+}
+
+void ceramicPrint(Pose centre,const Imprint &mark,Texture logo) {
+    constexpr int steps=48;
+    const float h=.5f*mark.size.y;
+    const auto point=[&](float u,float y) {
+        float angle=(u-.5f)*mark.size.x/mark.radius;
+        float r=mark.radius+mark.taper*y;
+        return centre.point({std::sin(angle)*r,y,std::cos(angle)*r});
+    };
+    rlCheckRenderBatchLimit(4*steps);
+    rlSetTexture(logo.id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(255,255,255,255);
+    for (int i=0;i<steps;++i) {
+        const float u=float(i)/steps,v=float(i+1)/steps;
+        vertex(point(u,h),u,0);
+        vertex(point(u,-h),u,1);
+        vertex(point(v,-h),v,1);
+        vertex(point(v,h),v,0);
+    }
+    rlEnd();
+}
+
+} // namespace
+
+Signs::Signs(Artwork &art) {
+    const auto upload=[](Image &artwork) {
+        auto image=LoadTextureFromImage({artwork.rgba.data(),artwork.width,artwork.height,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8});
+        if (!image.id) throw std::runtime_error("Cannot upload the office artwork.");
+        GenTextureMipmaps(&image);
+        SetTextureFilter(image,TEXTURE_FILTER_TRILINEAR);
+        SetTextureWrap(image,TEXTURE_WRAP_CLAMP);
+        return image;
+    };
+    froment=upload(art.froment);
+    neon=upload(art.neon);
+    panorama=upload(art.panorama);
+    SetTextureWrap(panorama,TEXTURE_WRAP_REPEAT);
+    fonts.icons.actions=upload(art.actions);
+    fonts.icons.models=upload(art.models);
+    for (size_t i=0;i<pictures.size();++i) pictures[i]=upload(art.pictures[i]);
+    Font *destinations[]={&fonts.regular,&fonts.bold,&fonts.mono};
+    for (int i=0;i<3;++i) {
+        auto &face=art.fonts[i];
+        auto &font=*destinations[i];
+        font=std::exchange(face.font,{});
+        font.texture=LoadTextureFromImage(face.atlas);
+        if (!font.texture.id) throw std::runtime_error("Cannot upload the office typefaces.");
+        GenTextureMipmaps(&font.texture);
+        SetTextureFilter(font.texture,TEXTURE_FILTER_TRILINEAR);
+    }
+}
+
+Signs::~Signs() {
+    UnloadTexture(froment);
+    UnloadTexture(neon);
+    UnloadTexture(panorama);
+    UnloadTexture(fonts.icons.actions);
+    UnloadTexture(fonts.icons.models);
+    for (auto texture:pictures) UnloadTexture(texture);
+    for (auto f:{fonts.regular,fonts.bold,fonts.mono}) UnloadFont(f);
+}
+
+struct Renderer::Impl {
+    const Type &fonts;
+    Program material{glsl::vertex.c_str(),glsl::surface,"material"};
+    Program depth{glsl::shadowVertex.c_str(),glsl::shadowFragment,"shadow"};
+    Program sky{nullptr,glsl::sky,"sky"};
+    Program lcd{nullptr,glsl::lcd,"LCD"};
+    Program glare{nullptr,glsl::glare,"glare"};
+    Program occlusion{nullptr,glsl::occlusion,"ambient occlusion"};
+    Program lens{nullptr,glsl::lens,"optical"};
+    Program print{glsl::markVertex,nullptr,"equipment imprint"};
+    Program decals{glsl::decalVertex,glsl::decalFragment,"surface marks"};
+    Program fluid{liquid::vertex,liquid::fragment,"coffee"};
+    std::array<Texture,2> surfaces{};
+    Texture froment{}, neon{};
+    Target scene,sun,local,bloom,blur,ambient;
+    Matrix sunView{},localView{};
+    std::array<Model,int(Tool::Count)> tools;
+    std::array<Model,avatar::Count> body;
+    std::array<Model,2> paddles;
+    Model approved, drink;
+    std::array<int,CommandWall::size> painted{};
+    const std::array<Texture,pictureFiles.size()> &pictures;
+    std::array<Model,2> staffProps;
+    Character grumbo;
+    std::array<Model,4> burdens;
+    std::unordered_map<string,Model> props;
+    Model door;
+    HandPhotos hands;
+    std::unordered_map<const Floor*,std::unique_ptr<Gallery>> worlds;
+    const Floor *screenFloor=nullptr;
+    ScreenSlots slots;
+    std::array<Monitor,ScreenSlots::capacity> monitors;
+    vector<int> moving,fallen;
+    vector<Draw> opaque,glass,shadows;
+    const Floor *sunFloor=nullptr;
+    V sunCentre{};
+    double nextSun=-1;
+    int width=1,height=1;
+
+    Impl(const Signs &signs,Resources &assets)
+        : fonts(signs.fonts),froment(signs.froment),neon(signs.neon),pictures(signs.pictures),hands(assets.hands) {
+        for (size_t i=0;i<surfaces.size();++i) {
+            auto &a=assets.surfaces[i];
+            ::Image pixels{a.rgba.data(),a.width,a.height,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+            auto &tex=surfaces[i];
+            tex=LoadTextureFromImage(pixels);
+            if (!tex.id) throw std::runtime_error("Cannot upload the surface maps.");
+            GenTextureMipmaps(&tex);
+            SetTextureFilter(tex,TEXTURE_FILTER_TRILINEAR);
+            SetTextureWrap(tex,TEXTURE_WRAP_CLAMP);
+        }
+        auto &equipment=assets.equipment;
+        for (size_t i=0;i<tools.size();++i) tools[i].load(equipment.tools[i]);
+        for (size_t i=0;i<body.size();++i) body[i].load(equipment.avatar[i]);
+        for (size_t i=0;i<paddles.size();++i) paddles[i].load(equipment.paddles[i]);
+        approved.load(equipment.approved);
+        drink.load(equipment.liquid);
+        for (size_t i=0;i<staffProps.size();++i) staffProps[i].load(equipment.staffProps[i]);
+        grumbo.load(equipment.grumbo);
+        for (size_t j=0;j<burdens.size();++j) burdens[j].load(equipment.burdens[j]);
+        for (auto &[key,mesh]:equipment.props) props[key].load(mesh);
+        door.load(equipment.door);
+        rlSetClipPlanes(nearPlane,farPlane);
+    }
+    ~Impl() {
+        for (auto texture:surfaces) UnloadTexture(texture);
+    }
+
+    void displays(const Frame &frame,const Floor &floor,const Snapshot &state,const View &view) {
+        if (screenFloor!=&floor) {
+            slots.panels.fill(-1);
+            screenFloor=&floor;
+        }
+        const auto &screens=floor.level.screens;
+        floor.visibility.screens.query([&](V p,float radius) { return view.sees(p,radius,26); },[&](int i) {
+            const auto &panel=screens[i];
+            const bool desk=panel.content==Display::Desk || panel.content==Display::Work;
+            if (view.reads(panel.pose,panel.size,desk ? 14.f : 26.f))
+                slots.consider(i,Vector3DistanceSqr(panel.pose.pos,view.eye.pos));
+        });
+        slots.select([&](int i) { monitors[i].valid=false; });
+
+        const auto refresh=[&](int i) {
+            const auto &panel=screens[slots.panels[i]];
+            auto &m=monitors[i];
+            if (panel.content==Display::Command) {
+                Panel assigned=panel;
+                const auto &slot=frame.wall[panel.slot];
+                assigned.person=slot.id;
+                m.update(frame,fonts,neon,assigned,floor,state,i<ScreenSlots::detailed);
+                m.assignment=slot.assignment;
+            } else m.update(frame,fonts,neon,panel,floor,state,i<ScreenSlots::detailed);
+        };
+        // Fill empty targets first. Refresh the oldest stale panel to avoid starving distant desks.
+        int budget=frame.instant ? slots.visible : 2;
+        for (int n=0;n<slots.visible;++n) {
+            const int i=slots.order[n];
+            auto &m=monitors[i];
+            const auto &panel=screens[slots.panels[i]];
+            if (m.epoch!=state.epoch || m.online!=state.online ||
+                (panel.content==Display::Command && m.assignment!=frame.wall[panel.slot].assignment)) m.valid=false;
+            if (budget && (!m.valid || frame.instant)) {
+                refresh(i);
+                --budget;
+            }
+        }
+        while (budget-- > 0) {
+            int oldest=-1;
+            for (int n=0;n<slots.visible;++n) {
+                const int i=slots.order[n];
+                const auto &m=monitors[i];
+                const auto content=screens[slots.panels[i]].content;
+                const bool clock=content==Display::Clock || content==Display::News;
+                if (!clock && m.revision==state.revision && m.incidents==floor.incidents) continue;
+                if (frame.time-m.painted>.27 && (oldest<0 || m.painted<monitors[oldest].painted)) oldest=i;
+            }
+            if (oldest<0) break;
+            refresh(oldest);
+        }
+    }
+
+    void gather(const Frame &frame,const Floor &floor,const View &view,Gallery &g,bool castShadows) {
+        opaque.clear(); glass.clear(); shadows.clear();
+        auto queue=[&](const Model &model,Pose pose,V centre,float radius,float limit,float glow,float accent,
+                       const Character *character=nullptr,const Employee *damaged=nullptr) {
+            const bool cast=castShadows && model.solid.mesh.vaoId && view.casts(centre,radius);
+            const bool seen=view.sees(centre,radius,limit);
+            if (!cast && !seen) return;
+            Draw draw{&model,transform(pose),glow,accent,pose,character,damaged};
+            if (cast) shadows.push_back(draw);
+            if (!seen) return;
+            if (model.solid.mesh.vaoId || !model.marks.empty()) opaque.push_back(draw);
+            if (model.glass.mesh.vaoId) glass.push_back(draw);
+        };
+        const auto &index=floor.visibility;
+        index.fixed.query([&](V p,float r) {
+            return view.sees(p,r) || (castShadows && view.casts(p,r));
+        },[&](int i) {
+            const auto &block=g.fixed[i];
+            queue(block.model,{},block.centre,block.radius,farPlane,floor.lights ? 1.f : .07f,0);
+        });
+
+        auto object=[&](int i) {
+            if (!floor.physics.present(i)) return;
+            const auto &o=floor.objects[i];
+            const auto &e=floor.level.objects[i];
+            const Model *model=nullptr;
+            if (size_t(i)<g.objects.size()) model=&g.objects[i];
+            else if (!o.target.empty()) model=&door;
+            else if (auto it=props.find(o.prop);it!=props.end()) model=&it->second;
+            if (!model) return;
+            const Pose pose=floor.physics.object(i);
+            const float size=Vector3Length(e.bounds.size);
+            float glow=(o.switched && (e.use==Use::Lamp || e.use==Use::Lights)) ? 0.f : 1.f;
+            queue(*model,pose,pose.pos,size*.68f,std::clamp(size*42.f,10.f,objectRange),glow,
+                  frame.highlight==i ? 1.f : 0.f);
+        };
+        index.objects.query([&](V p,float r) {
+            return view.sees(p,r,objectRange) || (castShadows && view.casts(p,r));
+        },object);
+        for (int i:floor.shortcuts) object(i);
+        floor.physics.nearby(view.eye.pos,view.movingExtent(index.movingRadius),moving,fallen);
+        for (int i:moving) object(i);
+
+        auto person=[&](int i) {
+            const auto &employee=floor.staff[i];
+            const auto &bones=employee.bones;
+            if (Vector3DistanceSqr(bones[Hips].pos,view.eye.pos)>staffRange*staffRange) return;
+            const bool caretaker=i==floor.grumbo.index;
+            auto &character=caretaker ? grumbo : g.staff[i];
+            character.palette=skinPose(bones,character.rest);
+            queue(character.model,bones[Chest],bones[Hips].pos,1.42f,31,1,0,&character,
+                  !caretaker && employee.damage.active() ? &employee : nullptr);
+            if (caretaker) {
+                if (!floor.physics.fallen(i)) {
+                    const auto job=floor.grumbo.job;
+                    const auto pose=burdenPose(bones,job);
+                    queue(burdens[size_t(job)],pose,pose.pos,1.24f,31,1,0);
+                }
+                return;
+            }
+            if (employee.initialized && !employee.connected) return;
+            if (auto prop=staffPropPose(bones,employee.last,floor.physics.fallen(i)))
+                queue(staffProps[size_t(prop->prop)],prop->pose,prop->pose.pos,.25f,22,1,0);
+        };
+        index.staff.query([&](V p,float r) {
+            return Vector3DistanceSqr(p,view.eye.pos)<=(staffRange+r)*(staffRange+r);
+        },[&](int i) { if (!floor.physics.fallen(i)) person(i); });
+        for (int i:fallen) if (i!=floor.grumbo.index) person(i);
+        if (floor.grumbo.index>=0) person(floor.grumbo.index);
+        if (frame.avatar) {
+            const auto &actor=*frame.avatar;
+            const auto drawPart=[&](int part) {
+                const auto &pose=actor.poses[part];
+                queue(body[part],pose,pose.pos,.66f,12,1,0);
+            };
+            for (int i=0;i<=avatar::LeftHand;++i) drawPart(i);
+            drawPart(actor.right);
+            if (frame.tool!=Tool::Hands)
+                queue(heldModel(frame),actor.tool,actor.poses[actor.right].pos,.86f,12,1,0);
+        }
+    }
+
+    Matrix shadowPass(Target &target,Camera camera,float ceiling) {
+        target.begin();
+        ClearBackground(WHITE);
+        BeginMode3D(camera);
+        rlColorMask(false,false,false,false);
+        Matrix vp=projection();
+        depth.start();
+        depth.set("viewProjection",vp);
+        depth.set("ceiling",ceiling);
+        int loc=depth.location("world"),bones=depth.location("bones[0]");
+        for (const auto &d:shadows) {
+            d.position(loc,bones);
+            d.model->solid.draw();
+        }
+        rlDisableVertexArray();
+        rlDisableShader();
+        rlColorMask(true,true,true,true);
+        EndMode3D();
+        EndTextureMode();
+        return vp;
+    }
+    void lighting(const Frame &frame,const Settings &settings,const Floor &floor,const View &view) {
+        const int quality=settings.quality;
+        const int exterior=quality==2 ? 2048 : quality==1 ? 1024 : 768;
+        const int interior=quality==2 ? 1536 : quality==1 ? 896 : 576;
+        if (sunFloor!=&floor || frame.time>=nextSun || frame.instant || sun.rt.texture.width!=exterior ||
+            Vector3DistanceSqr(sunCentre,view.eye.pos)>144.f) {
+            sun.make(exterior,exterior,true);
+            sunCentre={std::round(view.eye.pos.x*.125f)*8,0,std::round(view.eye.pos.z*.125f)*8};
+            sunView=shadowPass(sun,{sunCentre+sunlight*49,sunCentre,up,62,CAMERA_ORTHOGRAPHIC},300);
+            nextSun=frame.time+1.6;
+            sunFloor=&floor;
+        }
+        local.make(interior,interior,true);
+        const V focus=view.eye.pos+view.forward*3.f;
+        const float spacing=19.f/interior;
+        const V centre{std::round(focus.x/spacing)*spacing,0,std::round(focus.z/spacing)*spacing};
+        const float cutoff=inExecutiveOffice(view.eye.pos) ? 6.32f : 3.045f;
+        localView=shadowPass(local,{centre+V{2.1f,18.f,-1.47f},centre,{0,0,-1},19,CAMERA_ORTHOGRAPHIC},cutoff);
+    }
+
+    void lamps(const Frame &frame,const Settings &settings,const Floor &floor,const Snapshot &state,
+               const View &view,const Gallery &gallery) {
+        std::array<Vector4,maxLights> positions{},power{},directions{};
+        const int budget=settings.quality==2 ? maxLights : settings.quality==1 ? 12 : 8;
+        int count=0;
+        auto add=[&](V position,float radius,Color color,float energy,V axis=V{},float cone=0) {
+            positions[count]={position.x,position.y,position.z,radius};
+            directions[count]={axis.x,axis.y,axis.z,cone};
+            power[count++]={color.r/255.f,color.g/255.f,color.b/255.f,energy};
+        };
+        if (frame.muzzle>.01f) add(view.eye.point({.16f,-.05f,-.68f}),5,rgb(0xff9f43),frame.muzzle*3.1f);
+        // Physics can change the traversal order between ticks. Keep the first five lamp IDs.
+        std::array<int,5> lamps;
+        lamps.fill(-1);
+        for (int i:moving) {
+            if (floor.level.objects[i].use!=Use::Lamp || floor.objects[i].switched) continue;
+            if (!view.sees(floor.physics.object(i).pos,2.4f,11)) continue;
+            for (auto &id:lamps) {
+                if (id<0) { id=i; break; }
+                if (i<id) std::swap(id,i);
+            }
+        }
+        for (int i:lamps) {
+            if (i<0 || count>=5) break;
+            const auto pose=floor.physics.object(i);
+            add(pose.point({0,.15f,.13f}),2.1f,rgb(0xff9f45),1.42f,rotate(pose.rot,{0,-.8727f,.4882f}),1);
+        }
+        for (int idx:gallery.lighting.lamps(view.eye.pos)) {
+            if (count>=budget) break;
+            auto light=floor.level.lights[idx];
+            if (!floor.physics.present(light.owner) || floor.objects[light.owner].switched) continue;
+            if (!view.sees(light.pos,light.range,13.f)) continue;
+            if (light.station>=0) {
+                const auto &station=floor.level.stations[light.station];
+                if (const auto *person=state.find(station.id);person && person->needsYou()) {
+                    light.color=person->duty==Duty::Failed ? rgb(0xff5033) : rgb(0xff911b);
+                    light.power*=1.13f+.27f*std::sin(float(frame.time)*4.2f);
+                }
+            }
+            const float distance=Vector3Distance(view.eye.pos,light.pos);
+            const float fade=std::clamp((14.f-distance)*.25f,0.f,1.f);
+            if (fade>0) add(light.pos,light.range,light.color,light.power*fade,light.direction,
+                           light.source==Source::Task ? 1.f : light.source==Source::Screen ? -1.f : 0.f);
+        }
+        material.set("lightCount",count);
+        if (count) {
+            rlSetUniform(material.location("bulbs[0]"),positions.data(),SHADER_UNIFORM_VEC4,count);
+            rlSetUniform(material.location("energy[0]"),power.data(),SHADER_UNIFORM_VEC4,count);
+            rlSetUniform(material.location("beams[0]"),directions.data(),SHADER_UNIFORM_VEC4,count);
+        }
+    }
+
+    void atmosphere(const Frame &frame,const View &view) {
+        sky.begin();
+        sky.set("forward",view.forward);
+        sky.set("rightAxis",view.right*view.tanH);
+        sky.set("topAxis",view.upAxis*view.tanV);
+        sky.set("sunDirection",sunlight);
+        sky.set("clockTime",float(frame.time));
+        sky.set("size",Vector2{float(width),float(height)});
+        DrawRectangle(0,0,width,height,WHITE);
+        EndShaderMode();
+    }
+
+    void setup(const Frame &frame,const Settings &settings,const Floor &floor,
+               const Snapshot &state,const View &view,Gallery &g) {
+        material.start();
+        material.set("viewProjection",projection());
+        material.set("eye",view.eye.pos);
+        material.set("inHand",0);
+        material.set("clockTime",float(frame.time));
+        material.set("storey",float(floor.level.floor));
+        material.set("sunDirection",sunlight);
+        material.set("shadow",int(settings.shadows));
+        material.set("quality",settings.quality);
+        material.bind("lightField",g.field,9);
+        rlSetUniform(material.location("fieldCoordinates"),&g.lighting.coordinates,SHADER_UNIFORM_VEC4,1);
+        material.set("power",state.online ? (floor.lights ? 1.f : .36f) : .42f);
+        float emergency=state.online ? frame.alarm : .25f+.18f*std::sin(float(frame.time)*3.2f);
+        material.set("emergency",emergency);
+        material.set("flash",frame.muzzle);
+        material.bind("diffuseAtlas",surfaces[0],7);
+        material.bind("bumpAtlas",surfaces[1],8);
+        if (settings.shadows) {
+            material.set("sunMatrix",sunView);
+            material.set("localMatrix",localView);
+            material.bind("sunMap",sun.rt.depth,5);
+            material.bind("localMap",local.rt.depth,6);
+        }
+        lamps(frame,settings,floor,state,view,g);
+    }
+
+    std::array<const Employee *,8> paint(const vector<Draw> &list,bool transparent) {
+        std::array<const Employee *,8> arcs{};
+        size_t count=0;
+        material.start();
+        int pose=material.location("world"),light=material.location("glow"),outline=material.location("accent");
+        int bones=material.location("bones[0]");
+        float glow=-1,accent=-1;
+        if (transparent) rlDisableDepthMask();
+        for (auto &entry:list) {
+            entry.position(pose,bones);
+            if (glow!=entry.glow) {
+                glow=entry.glow;
+                rlSetUniform(light,&glow,SHADER_UNIFORM_FLOAT,1);
+            }
+            if (accent!=entry.accent) {
+                accent=entry.accent;
+                rlSetUniform(outline,&accent,SHADER_UNIFORM_FLOAT,1);
+            }
+            const auto &mesh=transparent ? entry.model->glass : entry.model->solid;
+            if (entry.damaged && !transparent) {
+                const auto &damage=entry.damaged->damage;
+                material.set("hitBone",int(damage.bone));
+                material.set("opening",entry.character->rest[damage.bone]+damage.point);
+                material.set("shellNormal",damage.normal);
+                material.set("shellTangent",damage.tangent);
+                material.set("openingRadius",damage.radius());
+                if (damage.age<RobotDamage::duration && count<arcs.size()) arcs[count++]=entry.damaged;
+            }
+            mesh.draw();
+            if (entry.damaged && !transparent) material.set("openingRadius",0.f);
+        }
+        if (transparent) rlEnableDepthMask();
+        rlDisableVertexArray();
+        rlDisableShader();
+        return arcs;
+    }
+
+    void imprint(const Imprint &mark,Pose pose,const Person *subject=nullptr) {
+        if (mark.radius>0) return ceramicPrint(pose,mark,froment);
+        if (mark.face!=Imprint::Face::Text) {
+            const float x=mark.size.x*.5f,y=mark.size.y*.5f;
+            rlCheckRenderBatchLimit(4);
+            using Face=Imprint::Face;
+            const auto texture=[&]() {
+                switch (mark.face) {
+                    case Face::Neon: return neon;
+                    case Face::Notice: return pictures[std::clamp(mark.design,0,3)];
+                    case Face::Rug: return pictures[4];
+                    case Face::Founder: return pictures[5];
+                    case Face::Landscape: return pictures[6];
+                    case Face::YellowKing: return pictures[7];
+                    default: return froment;
+                }
+            }();
+            rlSetTexture(texture.id);
+            rlBegin(RL_QUADS);
+            quad(pose,-x,x,-y,y,0,0,1,1,WHITE);
+            rlEnd();
+            return;
+        }
+        char buffer[48];
+        string_view label=mark.text;
+        if (label=="$ROOM") {
+            label=subject && !subject->archived ? string_view(subject->address) : "—";
+        } else if (label.starts_with('$')) {
+            if (!subject) label=label=="$NAME" ? "Select an employee" : "";
+            else if (label=="$NAME") label=subject->name;
+            else if (label=="$SESSION") label=subject->title;
+            else if (label=="$OFFICE") label=subject->address;
+            else if (label=="$STATUS") label=status(subject->duty);
+            else if (label=="$COST") {
+                std::snprintf(buffer,sizeof(buffer),"$%.4f",subject->cost);
+                label=buffer;
+            } else if (label=="$TOKENS") {
+                std::snprintf(buffer,sizeof(buffer),"%lld",static_cast<long long>(subject->tokens));
+                label=buffer;
+            }
+        }
+        lettering(mark.mono ? fonts.mono : fonts.bold,pose,mark.size,label,mark.color);
+    }
+
+    const Model &heldModel(const Frame &frame) const {
+        return frame.tool==Tool::Baton && frame.approved ? approved : tools[int(frame.tool)];
+    }
+
+    void coffee(const Frame &frame,const Settings &settings,Pose pose,Matrix vp) {
+        if (frame.surface.z<-.028f) return;
+        fluid.start();
+        fluid.set("world",transform(pose*equipment::viewFrame(Tool::Coffee)));
+        fluid.set("viewProjection",vp);
+        fluid.set("eye",frame.eye.pos);
+        fluid.set("clockTime",float(frame.time));
+        fluid.set("surface",frame.surface);
+        fluid.set("wave",frame.wave);
+        fluid.set("brightness",settings.brightness);
+        drink.solid.draw();
+        rlDisableVertexArray();
+        rlDisableShader();
+    }
+
+    void carried(const Frame &frame,const Model &tool,Pose pose,const Person *subject) {
+        material.start();
+        material.set("inHand",1);
+        material.set("glow",1.f);
+        material.set("accent",0.f);
+        auto world=transform(frame.eye*pose);
+        material.set("world",world);
+        auto proj=MatrixPerspective(equipment::field*DEG2RAD,double(GetScreenWidth())/GetScreenHeight(),nearPlane,farPlane);
+        material.set("viewProjection",MatrixMultiply(rlGetMatrixModelview(),proj));
+        tool.solid.draw();
+        rlDisableDepthMask();
+        tool.glass.draw();
+        rlDisableVertexArray();
+        rlDisableShader();
+        if (!tool.marks.empty()) {
+            print.begin();
+            print.set("viewProjection",proj);
+            for (const auto &mark:tool.marks) imprint(mark,pose*mark.pose,subject);
+            rlSetTexture(0);
+            EndShaderMode();
+        }
+        rlEnableDepthMask();
+    }
+
+    void weapon(const Frame &frame,const Snapshot &state,const Settings &settings,const Floor &floor,
+                const View &view) {
+        if (!frame.showWeapon) return;
+        const Vector2 screen{float(GetScreenWidth()),float(GetScreenHeight())};
+        const auto channel=[](float value) { return static_cast<unsigned char>(255*std::clamp(value,0.f,1.f)); };
+        float light=(floor.lights ? .95f : .69f)*settings.brightness;
+        Color tint{channel(light+frame.muzzle),channel(light*.995f+frame.muzzle*.42f),
+                   channel(light*.991f+frame.muzzle*.18f),255};
+        if (frame.repair>=0) {
+            const auto shock=defibrillate(screen,frame.repair);
+            hands.draw(shock.hands.left,tint);
+            hands.draw(shock.hands.right,tint);
+            BeginMode3D(view.camera);
+            carried(frame,paddles[0],shock.left,nullptr);
+            carried(frame,paddles[1],shock.right,nullptr);
+            EndMode3D();
+            hands.draw(shock.hands.left,tint,true);
+            hands.draw(shock.hands.right,tint,true);
+            if (shock.flash>0) {
+                const Vector2 centre=screen*.5f;
+                BeginBlendMode(BLEND_ADDITIVE);
+                DrawCircleGradient({centre.x,centre.y+screen.y*.13f},screen.y*.37f,
+                    Fade(rgb(0xaeedff),.84f*shock.flash),BLANK);
+                EndBlendMode();
+            }
+            return;
+        }
+        if (frame.wrist<.58f) {
+            Pose pose=frame.weapon;
+            pose.pos.y-=frame.wrist*.88f;
+            const auto arms=placeHands(screen,frame.tool,pose,frame.strike,frame.strikePhoto);
+            hands.draw(arms.left,tint);
+            hands.draw(arms.right,tint);
+            if (frame.tool!=Tool::Hands) {
+                BeginMode3D(view.camera);
+                carried(frame,heldModel(frame),pose,frame.subject.empty() ? nullptr : state.find(frame.subject));
+                if (frame.tool==Tool::Coffee) {
+                    const auto proj=MatrixPerspective(equipment::field*DEG2RAD,screen.x/screen.y,nearPlane,farPlane);
+                    coffee(frame,settings,frame.eye*pose,MatrixMultiply(rlGetMatrixModelview(),proj));
+                }
+                EndMode3D();
+                hands.draw(arms.left,tint,true);
+                hands.draw(arms.right,tint,true);
+            }
+        }
+        if (frame.wrist>.20f) {
+            const float raised=(frame.wrist-.20f)*1.25f;
+            hands.watch(checkWatch(screen,raised,float(frame.time)),tint,frame.local,fonts.mono);
+        }
+    }
+
+    void signage(const Frame &frame,const Settings &settings,const Floor &floor,const Snapshot &state,
+                 const View &view) {
+        const auto &level=floor.level;
+        rlDisableDepthMask();
+        rlSetTexture(rlGetTextureIdDefault());
+        rlBegin(RL_QUADS);
+        floor.visibility.clocks.query([&](V p,float r) { return view.sees(p,r,28); },[&](int i) {
+            const auto &clock=level.clocks[i];
+            if (!view.reads(clock,{.48f,.48f},28.f)) return;
+            auto hand=[&](int period,float width,float length,Color color) {
+                auto dial=clock.at({},rz(-2.f*PI*(frame.local.seconds%period)/period));
+                quad(dial,-width,width,-.03f,length,0,1,1,0,color);
+            };
+            hand(43200,.011f,.121f,rgb(0x1a232a));
+            hand(3600,.006f,.169f,rgb(0x1a232a));
+            hand(60,.002f,.185f,rgb(0xbd3d21));
+        });
+        rlEnd();
+        for (const auto &d:opaque) for (const auto &mark:d.model->marks) {
+            auto pose=d.pose*mark.pose;
+            if (view.reads(pose,mark.size,mark.size.y*209.f)) imprint(mark,pose);
+        }
+        floor.visibility.signs.query([&](V p,float r) { return view.sees(p,r,36); },[&](int i) {
+            const auto &sign=level.signs[i];
+            if (!view.reads(sign.pose,sign.size,std::clamp(sign.size.y*153.f,4.2f,36.f))) return;
+            auto color=sign.color;
+            if (!sign.person.empty()) {
+                auto p=state.find(sign.person);
+                if (p) color=ink(p->duty);
+            }
+            lettering(sign.bold ? fonts.bold : fonts.regular,sign.pose,sign.size,sign.text,color,sign.align);
+        });
+        for (int i:floor.shortcuts) {
+            const auto &entry=floor.objects[i];
+            if (entry.target.empty() || !floor.physics.present(int(i))) continue;
+            auto doorPose=floor.physics.object(int(i)).at({0,.36f,.022f});
+            if (!view.reads(doorPose,{.60f,.20f},13)) continue;
+            auto dest=state.find(entry.target);
+            const bool open=dest && !dest->archived;
+            lettering(fonts.bold,doorPose.at({0,.031f,0}),{.54f,.052f},
+                      open ? string_view(dest->title) : "Door closed",rgb(0x20292d));
+            if (dest) lettering(fonts.mono,doorPose.at({0,-.042f,0}),{.52f,.039f},dest->address,rgb(0x245451));
+        }
+        rlSetTexture(0);
+        rlDrawRenderBatchActive();
+        rlEnableDepthMask();
+        rlDisableColorBlend();
+        lcd.begin();
+        lcd.set("clockTime",float(frame.time));
+        lcd.set("gridEnabled",int(settings.lcd));
+        lcd.set("lost",state.online ? 0.f : 1.f);
+        painted.fill(-1);
+        for (int n=0;n<slots.visible;++n) {
+            const int i=slots.order[n];
+            if (!monitors[i].valid) continue;
+            const auto &panel=level.screens[slots.panels[i]];
+            if (panel.content==Display::Command) painted[panel.slot]=monitors[i].assignment;
+            auto tex=monitors[i].target.rt.texture;
+            rlSetTexture(tex.id);
+            rlBegin(RL_QUADS);
+            quad(panel.pose,-panel.size.x*.5f,panel.size.x*.5f,-panel.size.y*.5f,panel.size.y*.5f,0,1,1,0,WHITE);
+            rlEnd();
+        }
+        rlSetTexture(0);
+        EndShaderMode();
+        rlEnableColorBlend();
+    }
+
+    void finish(const Frame &frame,const Settings &settings,const View &view) {
+        constexpr Vector2 clip{1.f/nearPlane,1.f/farPlane};
+        if (settings.occlusion) {
+            const int w=(width+1)/2,h=(height+1)/2;
+            ambient.make(w,h);
+            ambient.begin();
+            occlusion.begin();
+            occlusion.set("clip",clip);
+            occlusion.set("slopes",Vector2{view.tanH,view.tanV});
+            occlusion.set("taps",settings.quality==2 ? 20 : settings.quality==1 ? 12 : 8);
+            occlusion.sample("depthImage",scene.rt.depth);
+            scene.show(w,h);
+            EndShaderMode();
+            EndTextureMode();
+        }
+        if (settings.effects) {
+            int w=std::max(1,width/4),h=std::max(1,height/4);
+            bloom.make(w,h); blur.make(w,h);
+            for (int pass=0;pass<2;++pass) {
+                (pass==0 ? blur : bloom).begin();
+                glare.begin();
+                glare.set("axis",pass==0 ? Vector2{1.f/w,0} : Vector2{0,1.f/h});
+                glare.set("extractLight",pass==0 ? 1 : 0);
+                (pass==0 ? scene : blur).show(w,h);
+                EndShaderMode();
+                EndTextureMode();
+            }
+        }
+        lens.begin();
+        lens.set("texel",Vector2{1.f/width,1.f/height});
+        lens.set("effects",int(settings.effects));
+        lens.set("ao",int(settings.occlusion));
+        lens.set("warp",frame.warp);
+        lens.set("gain",settings.brightness);
+        if (settings.occlusion) {
+            lens.set("clip",clip);
+            lens.sample("depthImage",scene.rt.depth);
+            lens.sample("ambient",ambient.rt.texture);
+        }
+        if (settings.effects) lens.sample("halo",bloom.rt.texture);
+        scene.show(GetScreenWidth(),GetScreenHeight());
+        EndShaderMode();
+    }
+
+    void render(const Frame &frame,const Settings &settings,const Floor &floor,const Snapshot &state,const Effects &effects) {
+        width=std::max(1,(GetScreenWidth()*settings.resolution+50)/100);
+        height=std::max(1,(GetScreenHeight()*settings.resolution+50)/100);
+        scene.make(width,height,true);
+        View view{frame.eye,frame.fov,float(width)/height};
+        auto &gallery=*worlds.at(&floor);
+        displays(frame,floor,state,view);
+        gather(frame,floor,view,gallery,settings.shadows);
+        if (settings.shadows) lighting(frame,settings,floor,view);
+        else sunFloor=nullptr;
+
+        scene.begin();
+        ClearBackground(rgb(0xb8cdda));
+        atmosphere(frame,view);
+        BeginMode3D(view.camera);
+        setup(frame,settings,floor,state,view,gallery);
+        const auto arcs=paint(opaque,false);
+        if (frame.avatar && frame.tool==Tool::Coffee)
+            coffee(frame,settings,frame.avatar->tool,projection());
+        signage(frame,settings,floor,state,view);
+        effects.project(view,scene.rt,decals.shader);
+        paint(glass,true);
+        for (const auto &drop:frame.drops) {
+            const V at=drop.centre({frame.eye,frame.fov});
+            const V normal=Vector3Normalize(frame.eye.pos-at);
+            const V motion=drop.velocity-normal*Vector3DotProduct(drop.velocity,normal);
+            const float speed=Vector3Length(motion);
+            const V along=speed>.001f ? motion/speed : rotate(frame.eye.rot,up);
+            const V across=Vector3CrossProduct(normal,along);
+            const float r=drop.radius;
+            // At release the tapered tail still touches the lip.
+            const V tail=along*(r*std::min(1.6f,speed*.65f));
+            const V centre=drop.launch ? at+along*r+tail : at;
+            const V light=rotate(frame.eye.rot,{-.36f,.42f,0});
+            const auto emit=[](V p,Color c) {
+                rlColor4ub(c.r,c.g,c.b,c.a);
+                rlVertex3f(p.x,p.y,p.z);
+            };
+            const auto edge=[&](float a) {
+                const float t=std::cos(a);
+                return centre+(along*t+across*std::sin(a))*r+tail*std::min(0.f,t);
+            };
+            rlBegin(RL_TRIANGLES);
+            for (int i=0;i<12;++i) {
+                const V a=edge(i*PI/6),b=edge((i+1)*PI/6);
+                emit(centre+light*r,rgb(0xbf6727,245));
+                emit(a,rgb(0x421908,211));
+                emit(b,rgb(0x421908,211));
+                const V glint=centre+light*r+normal*(r*.04f);
+                emit(glint,rgb(0xffedc9,245));
+                emit(glint+(a-centre)*.26f,rgb(0xffcb89,80));
+                emit(glint+(b-centre)*.26f,rgb(0xffcb89,80));
+            }
+            rlEnd();
+        }
+        for (const Employee *employee:arcs) {
+            if (!employee) break;
+            effects.discharge(frame.eye,employee->damage,employee->bones[employee->damage.bone]);
+        }
+        effects.draw(frame.eye,float(frame.time),settings.effects);
+        rlDrawRenderBatchActive();
+        EndMode3D();
+        EndTextureMode();
+        finish(frame,settings,view);
+        weapon(frame,state,settings,floor,view);
+    }
+};
+
+Renderer::Renderer(const Signs &signs,Resources &resources) : impl(std::make_unique<Impl>(signs,resources)) {}
+Renderer::~Renderer()=default;
+const Type &Renderer::type() const { return impl->fonts; }
+int Renderer::painted(const Floor &floor,int slot) const {
+    return slot>=0 && slot<CommandWall::size && impl->screenFloor==&floor ? impl->painted[slot] : -1;
+}
+void Renderer::upload(Prepared &scene) {
+    if (impl->screenFloor==scene.floor.get()) impl->screenFloor=nullptr;
+    if (impl->sunFloor==scene.floor.get()) impl->sunFloor=nullptr;
+    impl->worlds.insert_or_assign(scene.floor.get(),std::make_unique<Gallery>(scene));
+}
+void Renderer::forget(const Floor &floor) {
+    if (impl->screenFloor==&floor) impl->screenFloor=nullptr;
+    if (impl->sunFloor==&floor) impl->sunFloor=nullptr;
+    impl->worlds.erase(&floor);
+    if (impl->worlds.empty())
+        for (auto &monitor:impl->monitors) monitor.target.reset();
+}
+void Renderer::draw(const Frame &frame,const Settings &settings,const Floor &floor,
+                    const Snapshot &state,const Effects &effects) {
+    impl->render(frame,settings,floor,state,effects);
+}
+
+} // namespace office

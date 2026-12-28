@@ -1,0 +1,82 @@
+# Interface layout
+
+## Equipment and actions
+
+Use the compact graphite desktop of an early 2000s game client. A window has a title bar, a small object
+icon, raised controls and inset lists. Pair a fine highlight with a dark border around each raised face.
+Reverse the light when the player presses a button. Recess text fields, list wells and status panels.
+Reserve amber text for an active selection. Do not use coloured edge accents.
+Reserve space for the icon as well as the full action label. Truncate variable session titles only
+when they exceed the available space.
+
+Show the shape and finish of each of the seven tools and each office prop before a player
+chooses one. Use the office models for props and tools. Use a clenched hand for the unarmed slot.
+Render these small 3D images in advance. Share the resulting two sheets between menus and actions.
+A defibrillator with paddles identifies a restart. Separate picking up a chair from sitting down.
+Show both choices when both make sense. A player can lift a chair without first selecting a tool.
+Keep the image of the action next to its name when the result is easy to confuse.
+Use the three preview lines to distinguish lifting a chair from sitting, drinking coffee from offering it,
+and the two stamp impressions.
+
+## Status display
+
+Use one compact graphite panel for the connection, project, floor and activity counts.
+Match the Settings title bar. Draw the highlight, lower edge and separator grooves at display
+resolution. Each line stays one pixel wide. A lamp shows the connection state beside its name.
+Recess the floor number and keep it visible when the project name is long.
+Keep the touch controls clear of the panel. Separate live counts from the last known offline state.
+
+## Connection and action notices
+
+Show the current connection in the menu header or the office HUD. Sound an alert on disconnect.
+Queued connection messages can contradict the current state after a quick reconnect.
+Keep action errors, including unknown outcomes, visible across a reconnect to the same server.
+Use the free space beside the footer buttons or the inspector's error area. Give panel errors priority,
+then show the newest active error before routine notices. Keep notices clear of the layout selector.
+
+## Touch controls
+
+Show the rendered objects directly over the office. Use a short shadow that follows each silhouette.
+Leave the circular hit areas invisible and retain their full size. Pressing a button lowers its icon.
+A small light identifies a latched control. Keep the movement stick hollow so the floor remains visible.
+
+A player with a phone has two thumbs. Keep the pistol sights above the stick on the left. Keep fire
+on the right. Either thumb can adjust aim. Leave a free area for looking around. Moving the view while
+pressing an action must not move that action to another object or employee. Keep the controls stable
+when a target disappears. Release a carried object explicitly after a tap to pick it up.
+
+## Start screen
+
+Put the player in front of a slowly turning, softly blurred panorama of the training office.
+A continuous horizontal panorama loops without a cut. A baked blur keeps the cost independent
+of the office size. Keep the title, controls and saved servers sharp at display resolution.
+Use large controls with a neutral graphite finish. Avoid a solid green screen. Keep the company
+icon green. A saved server takes one tap to open. Offer other servers and training separately.
+
+## Input
+
+The layout sets the density of the interface. Touch gives controls more space. Desktop fits more information in the same window.
+Auto follows the platform default. An explicit choice belongs to the device and stays selected after it restarts.
+Keep the selector at the top of Settings in both layouts so the player can always switch back.
+
+The layout does not determine the input source. Keep mouse and keyboard interaction available on desktop in either layout.
+On Android, keep the same touch gesture rules, system editor, Back action and clipboard handling in both layouts.
+A release must belong to a press that started in the current layout. Clear focus and discard active gestures when the layout changes.
+Desktop locks the cursor for first-person movement. In Touch, the pointer remains visible. A player with a
+mouse can press the on-screen controls or drag a free area to look around. Preserve the keyboard shortcuts
+and spare mouse buttons. Never treat a touch on an interface control as an additional primary attack.
+
+Apply the choice in memory before the next menu frame. Save it through the existing settings worker.
+An existing settings row without a layout keeps its other values and starts in Auto.
+
+On Android and in the browser, keep touch transitions that occur between frames.
+Coalesce moves, but preserve the start and end of a tap. Cancel pending touches on
+a focus change, a resize or an overflow. A mouse click on a menu follows the same
+press and release rule. In a desktop office, collect relative movement until the
+next frame. A lost pointer lock ends the gesture and opens Settings.
+
+Use the system editor on Android and a modal HTML editor in the browser. Done
+only replaces the draft. The game must check the session, field and request again
+before it accepts the draft. Invalidate the editor token when the field goes away.
+Route keyboard events to one editor at a time. Never interpret a return from the
+editor as an action in the office.

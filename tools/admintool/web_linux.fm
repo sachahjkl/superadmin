@@ -1,0 +1,48 @@
+#module admintool
+
+fmt :: #import "std:format"
+#import "std:os"
+cli :: #import "trame:cli"
+fsx :: #import "trame:fsx"
+toolbox :: #import "trame:toolbox"
+
+run_web :: proc(args: []string) -> cli.Exit {
+	if len(args) > 1 || (len(args) == 1 && args[0] != "release") {
+		_ = os.write_standard_error("Usage: admintool web [release]\n")
+		return .Usage
+	}
+	if os.get_env("EM_CONFIG", context.temp_allocator) == "" || os.get_env("OFFICE_SQLITE", context.temp_allocator) == "" {
+		return toolbox.done("Enter nix develop .#web to build the browser game")
+	}
+	if !make_directory("build/web-cache") do return .Failed
+	lock, result := fsx.file_lock("build/web-cache/.lock", 0)
+	if result == .Busy do return toolbox.done("Another browser build is running")
+	if result != .Locked do return toolbox.done("Cannot lock the browser build directory")
+	defer fsx.file_unlock(&lock)
+
+	// Emscripten also runs from CMake's compiler checks in nested directories.
+	cache, err := os.absolute_path("build/web-cache", context.temp_allocator)
+	if err != .None do return toolbox.done("Cannot resolve the Emscripten cache directory")
+	cache_env := fmt.temp("EM_CACHE={}", cache)
+	release := len(args) == 1
+	dir := release ? "build/web-release" : "build/web-debug"
+	config := release ? "Release" : "Debug"
+	if !run_command({
+		"env", cache_env, "emcmake", "cmake", "-G", "Ninja", "-S", "web", "-B", dir,
+		fmt.temp("-DCMAKE_BUILD_TYPE={}", config), "-DCMAKE_C_FLAGS_DEBUG=-O0", "-DCMAKE_CXX_FLAGS_DEBUG=-O0",
+	}) do return .Failed
+	if !run_command({"env", cache_env, "cmake", "--build", dir, "--target", "superadmin", "--parallel", "3"}) do return .Failed
+
+	// Replacing the complete directory also removes modules deleted since the last build.
+	stage := work_directory() or { return .Failed }
+	defer _ = os.remove_all(stage)
+	if !run_command({"cmake", "--install", dir, "--component", "browser", "--prefix", stage}) do return .Failed
+	if remove_error := os.remove_all("build/web"); remove_error != .None && remove_error != .Not_Found {
+		return toolbox.done(fmt.temp("Cannot clear build/web ({})", remove_error))
+	}
+	if rename_error := os.rename(stage, "build/web"); rename_error != .None {
+		return toolbox.done(fmt.temp("Cannot replace build/web ({})", rename_error))
+	}
+	_ = os.write_standard_output("Built build/web\n")
+	return .Done
+}

@@ -1,0 +1,19 @@
+{
+  "name": "superadmin-opencode-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./rpc": "./rpc.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.6.4",
+    "@types/bun": "1.3.13",
+    "typescript": "5.9.3"
+  }
+}

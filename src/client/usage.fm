@@ -1,0 +1,32 @@
+#module client
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+
+usage_request :: proc(id: string) -> (Request, bool) {
+	if !valid_id(id, "ses") do return {}, false
+	return {"GET", fmt.temp("/api/experimental/session/{}/context/usage?topItems=1&includeText=false", escape(id)), ""}, true
+}
+
+valid_usage_response :: proc(body, id: string) -> bool {
+	data, parsed := response_data(body)
+	if !parsed || id == "" || json.text(data, "sessionID") != id do return false
+	return json.integer(data, "window", "measured", default = -1) >= 0 &&
+		json.integer(data, "window", "limit", default = -1) >= 0
+}
+
+usage_refusal :: proc(status: int, body: string) -> string {
+	switch status {
+	case 404:
+		value, parsed := parse(body)
+		if parsed && json.text(value, "_tag") == "SessionNotFoundError" {
+			return "OpenCode could not find this session. Refresh the session list."
+		}
+		return "This server does not expose context usage. Check that the selected OpenCode version supports it."
+	case 405, 501:
+		return "This server does not expose context usage. Check that the selected OpenCode version supports it."
+	case 400:
+		return "OpenCode rejected the context usage request. Check that the selected server supports context usage."
+	}
+	return refusal_message("usage", status)
+}

@@ -1,0 +1,54 @@
+# Private updates
+
+Keep the source and build artifacts in the owner's private GitHub repository. The photographs in
+the game belong to the owner. Never include a GitHub access token, signing key or service password
+in a client. No update request uses an OpenCode origin or sends information about a session.
+
+The office artwork includes private photographs. A machine can use a public Nix cache to download
+dependencies. Disable the post-build hook for this flake. Otherwise a local build can publish its
+entire closure, including images and binaries. Never add a cache upload step to the workflow.
+
+Use the successful master build number as the update sequence, offset by four to preserve the first
+local APK versions. All three builds share the same sequence. A retry of one run keeps its number.
+Release only a complete set. Store immutable downloads under their number. Publish the channel last.
+The workhorse publisher checks the upstream run and signs on the host. Neither signing key goes to CI.
+Serve the channel over the existing Tailscale HTTPS service. An unreachable channel must never prevent play.
+
+The channel is `https://workhorse.panthera-python.ts.net/superadmin-updates/`. `latest.json` gives the
+integer `build` and an object for each target: `android`, `linux` and `macos`. Each gives `size` in bytes
+and a lowercase hex `sha256`. A URL consists of the channel, the decimal build, a slash and the fixed
+filename. Ignore server-supplied URLs. Reject redirects. `latest.json.sig` is a detached, raw Ed25519
+signature over the exact JSON bytes.
+
+## Build and publication
+
+A Linux builder prepares one set of sources from the flake lock. It also prepares the office
+artwork, three fonts, the Mac worker bundle and the Linux Formula object. Build each desktop
+client on its target system. Use the same CMake targets for the embedded files and physics.
+Link the Linux release against the runner's GNU C library. Keep its update verifier and C++
+runtime in the executable. Check the ELF dependencies before uploading.
+
+A user service on workhorse reads the private repository through its existing GitHub CLI.
+It accepts only the build workflow for the current master commit after a successful push.
+Upload the three files directly with the GitHub artifact action. Check their sizes and hashes
+against the records for that run. Never unpack a workflow archive or execute an artifact on the
+signing host as part of publication. A missing, ambiguous or incomplete set leaves the old
+channel active. Publish a retry only if it preserves every byte of the numbered downloads.
+
+## Android
+
+Check the channel off the launcher thread. Offer an update only for a newer build. Keep sign-in and
+training available. Download `Superadmin.apk` to private storage. Check its length, digest, package,
+version and signing certificate against the running app. Use Android's installer and preserve the
+existing package name. The player approves installation. A failure leaves the old app and profiles intact.
+
+## Desktop
+
+The Linux download is one self-contained executable named `superadmin-linux-x86_64`. Embed the fonts
+and office artwork so an update cannot mix old assets with new code. A worker checks the signed channel,
+validates the download and replaces the same user's executable atomically. The next launch runs the
+new build. Never modify a store path. Nix manages store installations.
+
+On Apple silicon, ship `Superadmin-macos-arm64.zip` with a native application. Sparkle consumes the
+signed appcast enclosures. Let the player finish an office visit before a restart. No client needs
+access to the private GitHub API.

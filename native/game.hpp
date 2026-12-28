@@ -1,0 +1,207 @@
+#pragma once
+#include "renderer.hpp"
+#include "player.hpp"
+#include "audio.hpp"
+#include "benchmark.hpp"
+#include "touch.hpp"
+#include "menus/core.hpp"
+#include "chase.hpp"
+#include "coffee.hpp"
+#include <deque>
+
+namespace office {
+
+struct ReturnPoint {
+    string session, key;
+    Pose eye;
+    bool flying = false;
+};
+
+struct Travel {
+    std::optional<ReturnPoint> returning;
+    string destination, awaitingVisit;
+    bool arriving=false, preparing=false, pendingLayout=false;
+    uint64_t ticket=0;
+
+    void cancelTravel() {
+        ++ticket;
+        destination.clear();
+        awaitingVisit.clear();
+        returning.reset();
+        arriving=preparing=pendingLayout=false;
+    }
+
+    bool changeConnection(const Snapshot &before,const Snapshot &after) {
+        if (before.epoch==after.epoch && before.serverKey==after.serverKey && before.online==after.online)
+            return false;
+        cancelTravel();
+        return true;
+    }
+};
+
+struct Lock {
+    string id;
+    int64_t epoch = 0, run = 0;
+    bool interrupted = false;
+    void track(const Snapshot &snapshot,const Person *person) {
+        if (id.empty() && snapshot.online && person && person->running && !person->archived)
+            *this={person->id,snapshot.epoch,person->run};
+    }
+    bool matches(const Snapshot &snapshot,const Person &p) const {
+        return !interrupted && snapshot.online && snapshot.epoch==epoch && p.run==run && p.id==id && !p.archived;
+    }
+};
+
+enum class Moment {
+    Rest, Welcome, Watch, Aim, Recoil, Jab, Overhand, Slap, Raise, Sip, Lower, Spill,
+    Profile, Turn, Carry, Laugh, Bending, Reach, Touch, Chair, Chase, CommandPage,
+    Stamp, Damage, Repair, Shock
+};
+struct Shot {
+    string name;
+    Pose eye;
+    float fov;
+    Tool tool;
+    bool hands = true;
+    bool overlay = false;
+    Page menu = Page::Closed;
+    string id;
+    Moment moment=Moment::Rest;
+    Settings::Preset preset=Settings::Preset::High;
+    bool occlusion=true;
+};
+vector<Shot> tour(const Level &level,bool panorama);
+
+class Game : private Travel {
+public:
+    Game(Runtime &service,const Options &options);
+    ~Game();
+#if defined(__EMSCRIPTEN__)
+    int browserFrame(bool controls);
+    int frameRate() const { return prefs.frameLimit; }
+#else
+    int loop();
+#endif
+
+private:
+    Options options;
+    Runtime *service;
+    std::unique_ptr<Runtime> practice;
+    std::shared_ptr<const Snapshot> state;
+    Builder builder;
+    Audio audio;
+    Effects effects;
+    Menu menu;
+    Settings prefs;
+    TouchControls touch;
+    menus::Touch trainingTap;
+    TouchFrame fingers;
+    Player player;
+    Chase chase;
+    Coffee cup;
+    std::unique_ptr<Signs> signs;
+    std::unique_ptr<Renderer> renderer;
+    std::unique_ptr<Floor> floor;
+    std::unordered_map<string,Entity> catalog;
+    std::deque<std::unique_ptr<Floor>> cache;
+    std::deque<ReturnPoint> history;
+    std::deque<Toast> notifications;
+    string focus, loadedNote, doorTarget, lastRequest, inspected;
+    string buildingKey;
+    bool quit=false, captured=false, blockClick=true, changed=false, aligning=false, seated=false;
+    bool fullscreen=false, opened=false, flightBeforeSeat=false;
+    bool usingTouch=false;
+    bool thirdPerson=false, approved=false;
+    int repairTarget=-1;
+    float repairTime=0;
+    Photo strikePhoto=Photo::Fist;
+    unsigned combo=0;
+    bool startAtDesk=false, lastOnline=false;
+    bool backPressed=false;
+    int targetFps=Settings::defaultFrameLimit;
+    int result=0, frames=0, propSerial=0, slotHeld=-1, seatIndex=-1;
+    uint64_t revision=0;
+    double time=0, clock=0, nextSave=0, nextLayout=0, nextInspect=0, lastTravel=0;
+    double nextContact=0, nextStamp=0;
+    float accumulator=0, equipTime=0, attack=0, muzzle=0, zoom=0, alarm=0, warp=0, recoil=0;
+    float mouseX=0,mouseY=0, reach=0, cooldown=0, coffee=0;
+    float swing=0, wrist=0;
+    Pose standUp;
+    V heldPoint{};
+    Hit hit,held;
+    Tool tool=Tool::Hands;
+    Lock aim;
+    Frame frame;
+    vector<Shot> shots;
+    size_t shotIndex=0;
+    size_t pendingCount=0;
+    int scenarioStep=0;
+    string scenarioID;
+    Pose scenarioOrigin;
+    double scenarioDeadline=0;
+    std::optional<Benchmark> benchmark;
+
+    bool runFrame(bool controls);
+    void finish();
+    void notify(string text,bool error=false);
+    void observe();
+    void requestFloor(string target,bool force);
+    void receive(std::unique_ptr<Prepared> built);
+    void retire(std::unique_ptr<Floor> old);
+    void activate(std::unique_ptr<Floor> next,bool keepPose=false);
+    void save();
+    void discard();
+    void arrive();
+    void go(const string &id,bool remember=true);
+    void visit(const string &id);
+    void landmark(int index);
+    void back();
+    void remember();
+    void jump(Pose pose,bool flying=false);
+    void attention();
+    void practiceOffice();
+    void reset();
+    void cursor(bool enabled);
+    void open(Page page,string id={});
+    void decide(const Decision &decision);
+    void input(float dt);
+    void simulate(float dt);
+    void step(Motion motion,float dt);
+    void look();
+    void inspectNearby();
+    TouchTarget interaction() const;
+    void touchAction();
+    void turnPage(int delta);
+    void executive(bool enter);
+    void recall();
+    void pickUp();
+    void use();
+    void equip(Tool value);
+    void primary();
+    void secondary();
+    void release(bool launch);
+    void shoot();
+    void strike();
+    void placeDoor();
+    void remove(int i);
+    void breakGlass(int i,V point,V normal);
+    void spawn(const string &name,std::optional<Pose> at={});
+    void insert(Entity e,PropState prop);
+    void tickObjects(float dt);
+    void unseat();
+    void disturbance(int i);
+    bool targetingGrumbo() const;
+    void inspectCurrent();
+    const Person *target() const;
+    const Person *current() const;
+    void prepareFrame(float dt);
+    void hud();
+    bool trainingShortcut();
+    void welcome();
+    void overlay();
+    void capture();
+    void scenario();
+    void measure();
+};
+
+} // namespace office

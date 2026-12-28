@@ -1,0 +1,134 @@
+#module admintool
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:threads"
+cli :: #import "trame:cli"
+process :: #import "trame:process"
+toolbox :: #import "trame:toolbox"
+
+Pointer_Test :: struct {
+	sway: toolbox.Sway,
+	pointer: os.Process,
+	game: os.Process,
+	log: os.File,
+}
+
+wait_event :: proc(test: ^Pointer_Test, interface, event: string) -> bool {
+	deadline := time.monotonic_advance(time.monotonic_now(), 30 * time.Second)
+	buffer: [16384]u8
+	used := 0
+	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
+		if _, ended := toolbox.sway_wait(&test.sway, test.pointer, 0); ended {
+			_ = toolbox.done("The virtual pointer exited. Check libwayland-client.so.0 in LD_LIBRARY_PATH")
+			return false
+		}
+		if _, ended := toolbox.sway_wait(&test.sway, test.game, 0); ended do break
+		n, _ := os.read(test.log, buffer[used:])
+		if n == 0 {
+			threads.sleep(toolbox.SWAY_POLL)
+			continue
+		}
+		used += n
+		text := string(buffer[:used])
+		for {
+			end := strings.index_byte(text, '\n')
+			if end < 0 do break
+			line := text[:end]
+			if strings.contains(line, interface) && strings.contains(line, event) do return true
+			text = text[end + 1:]
+		}
+		used = len(text)
+		if used == len(buffer) do break
+		copy(buffer[:used], transmute([]u8)text)
+	}
+	_ = os.write_standard_error(fmt.temp("Wayland: missing {}{} in the game trace\n", interface, event))
+	return false
+}
+
+send_input :: proc(test: ^Pointer_Test, command: []string) -> bool {
+	child, why := toolbox.sway_program(&test.sway, command)
+	if why != "" { _ = toolbox.done(why); return false }
+	state, ended := toolbox.sway_wait(&test.sway, child, 5 * time.Second)
+	if ended && state.exited && state.exit_code == 0 do return true
+	_ = toolbox.done(fmt.temp("Wayland input failed: {}", command[0]))
+	return false
+}
+
+relative_motion :: proc(test: ^Pointer_Test) -> bool {
+	return send_input(test, {"wlrctl", "pointer", "move", "12", "8"}) &&
+		wait_event(test, "zwp_relative_pointer_v1#", ".relative_motion(")
+}
+
+tab_transition :: proc(test: ^Pointer_Test, event: string) -> bool {
+	reader, writer, err := os.pipe()
+	if err != .None { _ = toolbox.done("Cannot open the Tab pipe"); return false }
+	defer _ = os.close(reader)
+	// GLFW reads physical codes. Reserve wtype slots 1 through 14 with releases so Tab gets Linux code 15.
+	// Hold Tab until the game reacts. A press and release in one frame can escape raylib's input poll.
+	tab := []string {
+		"wtype", "-p", "a", "-p", "b", "-p", "c", "-p", "d", "-p", "e", "-p", "f", "-p", "g",
+		"-p", "h", "-p", "i", "-p", "j", "-p", "k", "-p", "l", "-p", "m", "-p", "n",
+		"-P", "Tab", "-", "-p", "Tab",
+	}
+	key := process.tree_start({command = tab, stdin = reader, env = test.sway.env}) or {
+		_ = os.close(writer)
+		_ = toolbox.done("Cannot send Tab with wtype")
+		return false
+	}
+	defer process.tree_close(&key)
+	ok := wait_event(test, "zwp_locked_pointer_v1#", event)
+	_ = os.close(writer)
+	state, ended := process.tree_wait(&key, 3 * time.Second)
+	if !ended || state.signaled || state.code != 0 { _ = toolbox.done("Cannot release Tab"); return false }
+	return ok
+}
+
+run_wayland :: proc(args: []string) -> cli.Exit {
+	if len(args) != 0 { _ = os.write_standard_error("Usage: admintool wayland\n"); return .Usage }
+	if !os.exists(GAME) do return toolbox.done("Run admintool build first")
+	dir := os.make_directory_temp("/tmp", "sa-", context.temp_allocator) or { return toolbox.done("Cannot create the Wayland test directory") }
+	defer _ = os.remove_all(dir)
+	for key in ([]string {"WAYLAND_SOCKET", "XAUTHORITY", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"}) {
+		if os.unset_env(key) != .None do return toolbox.done(fmt.temp("Cannot clear {}", key))
+	}
+	if os.set_env("HOME", dir) != .None do return toolbox.done("Cannot isolate HOME")
+	trame := os.get_env("TRAME", context.temp_allocator)
+	pointer := fmt.temp("{}/pointer", dir)
+	if !run_command(formula_command({trame = trame}, "build", fmt.temp("{}/tests/linux_desktop/virtual_pointer", trame), {"-o", pointer})) do return .Failed
+	test: Pointer_Test
+	defer toolbox.sway_stop(&test.sway)
+	if why := toolbox.sway_start(&test.sway, fmt.temp("{}/desktop", dir), {homes = true, cache = true, output = "960x600"}); why != "" do return toolbox.done(why)
+	// Keep both seat capabilities available while the short-lived input clients disconnect.
+	device, why := toolbox.sway_program(&test.sway, {pointer})
+	if why != "" do return toolbox.done(why)
+	test.pointer = device
+	reader, writer, err := os.pipe()
+	if err != .None do return toolbox.done("Cannot open the keyboard pipe")
+	defer _ = os.close(reader)
+	defer _ = os.close(writer)
+	keyboard := process.tree_start({command = {"wtype", "-"}, stdin = reader, env = test.sway.env}) or { return toolbox.done("Cannot start wtype") }
+	defer process.tree_close(&keyboard)
+	mesa := strings.trim_suffix(os.get_env("LIBGL_DRIVERS_PATH", context.temp_allocator), "/lib/dri")
+	log := fmt.temp("{}/client.log", dir)
+	game, why := toolbox.sway_program(&test.sway, {GAME, "--training", "--no-audio", "--size=960x600"}, {
+		"WAYLAND_DEBUG=client", "XDG_SESSION_TYPE=wayland", "LIBGL_ALWAYS_SOFTWARE=1",
+		fmt.temp("LD_LIBRARY_PATH={}/lib", mesa),
+		fmt.temp("__EGL_VENDOR_LIBRARY_FILENAMES={}/share/glvnd/egl_vendor.d/50_mesa.json", mesa),
+	}, log)
+	if why != "" do return toolbox.done(why)
+	test.game = game
+	file := os.open(log, {.Read}) or { return toolbox.done("Cannot read the Wayland trace") }
+	defer _ = os.close(file)
+	test.log = file
+	if !send_input(&test, {"swaymsg", "seat", "seat0", "cursor", "set", "480", "300"}) ||
+		!wait_event(&test, "zwp_locked_pointer_v1#", ".locked()") || !relative_motion(&test) ||
+		!tab_transition(&test, ".destroy()") ||
+		!send_input(&test, {"swaymsg", "seat", "seat0", "cursor", "set", "520", "320"}) ||
+		!wait_event(&test, "wl_pointer#", ".motion(") ||
+		!tab_transition(&test, ".locked()") || !relative_motion(&test) do return .Failed
+	_ = os.write_standard_output("Wayland: dispatch released the pointer and the office regained relative motion.\n")
+	return .Done
+}

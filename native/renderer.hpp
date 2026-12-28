@@ -1,0 +1,60 @@
+#pragma once
+#include "building.hpp"
+#include "effects.hpp"
+#include "command_wall.hpp"
+#include "avatar.hpp"
+#include "coffee.hpp"
+#include "defibrillator.hpp"
+
+namespace office {
+
+struct Frame {
+    Pose eye;
+    float fov = 69;
+    double time = 0;
+    Tool tool = Tool::Hands;
+    Pose weapon;
+    bool showWeapon = true;
+    float muzzle = 0, alarm = 0, warp = 0;
+    int highlight = -1;
+    bool instant = false;
+    WallTime local;
+    float wrist = 0;
+    string subject;
+    float strike = 0;
+    Photo strikePhoto = Photo::None;
+    float repair = -1;
+    bool approved = false;
+    CommandWall wall;
+    std::optional<avatar::Frame> avatar;
+    V surface{0,0,.042f};
+    float wave = 0;
+    std::span<const Drop> drops;
+};
+
+struct Signs {
+    explicit Signs(Artwork &art);
+    ~Signs();
+    Signs(const Signs &)=delete;
+    Signs &operator=(const Signs &)=delete;
+    Type fonts;
+    Texture froment{}, neon{}, panorama{};
+    std::array<Texture,pictureFiles.size()> pictures{};
+};
+
+class Renderer {
+public:
+    Renderer(const Signs &signs,Resources &assets);
+    ~Renderer();
+    const Type &type() const;
+    int painted(const Floor &floor,int slot) const;
+    void upload(Prepared &scene);
+    void forget(const Floor &floor);
+    void draw(const Frame &frame, const Settings &settings, const Floor &floor,
+              const Snapshot &state, const Effects &effects);
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+} // namespace office

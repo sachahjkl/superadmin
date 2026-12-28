@@ -1,0 +1,46 @@
+#module client_tests
+
+client :: #import ".."
+
+#import "std:strings"
+#import "std:testing"
+
+@(test)
+usage_request_fetches_only_one_bucket_item_without_text :: proc(t: ^testing.T) {
+	request, valid := client.usage_request("ses_target")
+	testing.expect(t, valid)
+	testing.expect_value(t, request.method, "GET")
+	testing.expect_value(t, request.path, "/api/experimental/session/ses_target/context/usage?topItems=1&includeText=false")
+	testing.expect_value(t, request.body, "")
+	_, injected := client.usage_request("ses_target/../ses_other")
+	testing.expect(t, !injected)
+}
+
+@(test)
+usage_response_must_match_the_session_and_include_window_counts :: proc(t: ^testing.T) {
+	testing.expect(t, client.valid_usage_response(`{"data":{"sessionID":"ses_target","window":{"measured":200,"limit":1000}}}`, "ses_target"))
+	testing.expect(t, client.valid_usage_response(`{"data":{"sessionID":"ses_target","window":{"measured":0,"limit":0}}}`, "ses_target"))
+	for body in ([]string{
+		`{"data":{"sessionID":"ses_other","window":{"measured":200,"limit":1000}}}`,
+		`{"data":{"id":"ses_target","window":{"measured":200,"limit":1000}}}`,
+		`{"data":{"sessionID":"ses_target","window":{"measured":"200","limit":1000}}}`,
+		`{"data":{"sessionID":"ses_target","window":{"measured":200}}}`,
+		`{"data":{"sessionID":"ses_target","window":{"measured":-1,"limit":1000}}}`,
+		`{"sessionID":"ses_target","window":{"measured":200,"limit":1000}}`,
+	}) {
+		testing.expect(t, !client.valid_usage_response(body, "ses_target"))
+	}
+}
+
+@(test)
+usage_refusals_do_not_expose_server_text :: proc(t: ^testing.T) {
+	body := `{"_tag":"SessionNotFoundError","message":"private backend detail"}`
+	missing := client.usage_refusal(404, body)
+	testing.expect(t, strings.contains(missing, "could not find this session"))
+	testing.expect(t, !strings.contains(missing, "private backend detail"))
+	for status in ([]int{404, 405, 501}) {
+		message := client.usage_refusal(status, "private backend detail")
+		testing.expect(t, strings.contains(message, "does not expose context usage"))
+		testing.expect(t, !strings.contains(message, "private backend detail"))
+	}
+}

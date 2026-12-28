@@ -2,13 +2,12 @@
 
 ## Now
 
-- **A reproducible build.** Give contributors a pinned development shell, headless checks and a native package.
-- **The office.** Follow and direct live OpenCode sessions inside a persistent [building](src/md/README.md).
+- **Android devices.** Check [touch controls](src/md/layout.md), external mice and frame rates on physical phones.
+- **Integrated graphics.** Measure frame times and pointer capture on a laptop with fractional display scaling.
 
 ## Next
 
-- **Release notes.** Check the roadmap and change fragments and assemble the changelog with the project tool.
-- **More office layouts.** Choose additional styles for a department without changing its addresses.
+- **More office layouts.** Give each department a choice of interiors while keeping its [addresses](src/md/building.md).
 
 ## Later
 

@@ -1,0 +1,25 @@
+#module admintool
+
+fmt :: #import "std:format"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+run_atlas :: proc(args: []string) -> cli.Exit {
+	if len(args) > 1 {
+		_ = toolbox.done("Usage: admintool atlas [directory]")
+		return .Usage
+	}
+	out := len(args) == 1 ? args[0] : "build/art"
+	if !make_directory(out) do return .Failed
+	logo := fmt.temp("{}/froment.png", out)
+	if !run_command({"rsvg-convert", "assets/froment.svg", "-o", logo}) do return .Failed
+	if !run_command({
+		"c++", "-std=c++20", "-O0", "-Inative", "tools/atlas.cpp", "tools/previews.cpp",
+		"native/mesh.cpp", "native/tools.cpp", "native/props.cpp", "native/sidearm.cpp",
+		"native/magnet.cpp", "native/locksmith.cpp", "native/stationery.cpp", "native/defibrillator.cpp",
+		"-lraylib", "-o", "build/atlas",
+	}, compiler_env(false)) do return .Failed
+	return toolbox.ended(run_command({
+		"./build/atlas", logo, fmt.temp("{}/models.png", out), fmt.temp("{}/actions.png", out),
+	}))
+}

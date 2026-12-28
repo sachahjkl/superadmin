@@ -1,0 +1,448 @@
+#include "game.hpp"
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#include "device.hpp"
+#endif
+#include "equipment.hpp"
+#include "life.hpp"
+#include "sip.hpp"
+#include <cmath>
+
+namespace office {
+namespace {
+constexpr float tick=1.f/120.f;
+float smooth(float before,float target,float speed,float dt) {
+    return target+(before-target)*std::exp(-speed*dt);
+}
+void reduce(float &value,float dt) { value=std::max(0.f,value-dt); }
+bool down(int key) { return IsKeyDown(key); }
+bool pressed(int key) { return IsKeyPressed(key); }
+bool alt() { return down(KEY_LEFT_ALT) || down(KEY_RIGHT_ALT); }
+using A=TouchAction;
+}
+
+void Game::input(float dt) {
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+    const auto &mouse=device::mouse();
+#else
+    // A visible pointer in Touch mode is one finger. Consume its left click only once.
+    const bool direct=!usingTouch;
+    const struct {
+        Vector2 delta;
+        float wheel;
+        bool left,right,pressed,alternate,released,middle,back;
+    } mouse{
+        direct ? GetMouseDelta() : Vector2{},GetMouseWheelMove(),
+        direct && IsMouseButtonDown(MOUSE_BUTTON_LEFT),IsMouseButtonDown(MOUSE_BUTTON_RIGHT),
+        direct && IsMouseButtonPressed(MOUSE_BUTTON_LEFT),IsMouseButtonPressed(MOUSE_BUTTON_RIGHT),
+        direct && IsMouseButtonReleased(MOUSE_BUTTON_LEFT),IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE),
+        IsMouseButtonPressed(MOUSE_BUTTON_SIDE) || IsMouseButtonPressed(MOUSE_BUTTON_BACK)
+    };
+#endif
+    if (pressed(KEY_TAB) || fingers.pressed(A::Dispatch)) { open(Page::Dispatch); return; }
+    if (pressed(KEY_ESCAPE) || fingers.pressed(A::Settings) || backPressed) { open(Page::Settings); return; }
+    if (pressed(KEY_F1)) { open(Page::Help); return; }
+    if (repairTarget>=0) return;
+    if (pressed(KEY_F5) || fingers.pressed(A::Camera)) {
+        thirdPerson=!thirdPerson;
+        chase={};
+        audio.sound(Sound::Switch,.5f);
+        return;
+    }
+    if (pressed(KEY_F6)) { executive(!inExecutiveOffice(player.eye().pos)); return; }
+    if (inExecutiveOffice(player.eye().pos) && (pressed(KEY_PAGE_UP) || pressed(KEY_PAGE_DOWN))) {
+        turnPage(pressed(KEY_PAGE_DOWN) ? 1 : -1);
+        return;
+    }
+    if (pressed(KEY_Q) || fingers.pressed(A::Tools)) { open(Page::Tools); return; }
+    if (pressed(KEY_N)) { open(Page::Spawn); return; }
+    if (pressed(KEY_R)) { open(Page::Note); return; }
+    if (fingers.pressed(A::DoorTarget)) { open(Page::ChooseDoor); return; }
+    if (pressed(KEY_F) || fingers.pressed(A::Attention)) { attention(); return; }
+    if (pressed(KEY_HOME)) { remember(); jump(floor->level.spawn); return; }
+    if (pressed(KEY_H)) prefs.hints=!prefs.hints;
+    if (pressed(KEY_V) || fingers.pressed(A::Noclip)) {
+        unseat();
+        if (player.flying()) {
+            player.warp(player.arrival(floor->physics,player.eye(),floor->level.spawn));
+            player.fly(false);
+        } else player.fly(true);
+        audio.sound(Sound::Switch,.5f);
+        notify(player.flying() ? "Noclip on" : "Noclip off");
+        return;
+    }
+    if (fingers.pressed(A::Back) || pressed(KEY_BACKSPACE) || mouse.back) {
+        back();
+        return;
+    }
+    if (pressed(KEY_DELETE) && !loadedNote.empty()) { loadedNote.clear(); notify("Prepared note cleared."); }
+    for (int i=0;i<9;++i) {
+        if (!pressed(KEY_ONE+i)) continue;
+        if (alt()) {
+            if (state->pins[i].empty()) notify("Open Dispatch and use Shift + "+std::to_string(i+1)+" to pin an office.");
+            else visit(state->pins[i]);
+            return;
+        }
+        if (i<int(Tool::Count)) equip(Tool(i));
+    }
+
+    auto delta=Vector2Add(mouse.delta,Vector2Scale(fingers.look,1.58f));
+    if (blockClick) {
+        delta={};
+        if (!mouse.left && !mouse.right && !fingers.held(A::Primary) && !fingers.held(A::Secondary)) blockClick=false;
+    }
+    const bool lifting=floor->physics.holding();
+    if (lifting) {
+        const auto turn=down(KEY_E) ? std::exchange(delta,Vector2{}) : fingers.rotation;
+        if (turn.x || turn.y) {
+            const Q pitch=QuaternionFromAxisAngle(rotate(player.eye().rot,{1,0,0}),turn.y*.008f);
+            floor->physics.turnLoad(compose(ry(turn.x*.008f),pitch));
+        }
+    }
+    const bool reading=((down(KEY_C) || fingers.held(A::Watch)) && !lifting) || wrist>0;
+    const bool aimHeld=mouse.right || fingers.held(A::Secondary);
+    const bool aiming=!reading && tool==Tool::Pistol && !blockClick && aimHeld;
+    player.turn(delta,.00248f*prefs.sensitivity*(aiming ? .61f : 1.f),prefs.invert);
+    mouseX=smooth(mouseX,std::clamp(delta.x*.0018f,-.047f,.047f),17,dt);
+    mouseY=smooth(mouseY,std::clamp(delta.y*.0018f,-.047f,.047f),17,dt);
+    look();
+    if (!aimHeld) aim={};
+    if (aiming && hit.kind==HitKind::Person) aim.track(*state,target());
+    aligning=aiming;
+    if (reading) {
+        blockClick=mouse.left || mouse.right;
+        return;
+    }
+    if (fingers.pressed(A::Use) || fingers.pressed(A::Pickup) || fingers.pressed(A::Recall)) return;
+    if ((fingers.pressed(A::Inspect) || (tool==Tool::Door && fingers.pressed(A::Secondary)) ||
+         (tool==Tool::Coffee && (fingers.pressed(A::Primary) || fingers.pressed(A::Secondary)))) &&
+        fingers.actionTarget!=interaction()) return;
+    if (!lifting && pressed(KEY_E)) { use(); return; }
+    if (tool==Tool::Baton && pressed(KEY_X)) { recall(); return; }
+    if (pressed(KEY_T) || fingers.pressed(A::Inspect)) {
+        inspectCurrent();
+        return;
+    }
+    if (pressed(KEY_G)) {
+        if (floor->physics.holding()) release(false);
+        else pickUp();
+        return;
+    }
+    float wheel=mouse.wheel+float(fingers.pressed(A::ReachFar))-float(fingers.pressed(A::ReachNear));
+    if (lifting) reach=std::clamp(reach+wheel*.57f,1.05f,17.f);
+    else if (std::abs(wheel)>.1f) equip(Tool((int(tool)+(wheel>0 ? -1 : 1)+int(Tool::Count))%int(Tool::Count)));
+    const bool alternate=mouse.alternate || fingers.pressed(A::Secondary);
+    const bool fire=mouse.pressed || fingers.pressed(A::Primary);
+    const bool drop=mouse.released || fingers.released(A::Primary);
+    if (!blockClick && alternate && tool!=Tool::Pistol) secondary();
+    else if (!blockClick && fire) {
+        // The release frame can include a turn or movement since the last HUD sample.
+        if (fingers.pressed(A::Primary) && tool==Tool::Hands && !loadedNote.empty() &&
+            !fingers.matchesNoteTarget(hit.kind==HitKind::Person ? hit.index : -1)) return;
+        primary();
+    }
+    if (floor->physics.holding() && drop) release(false);
+    if (!blockClick && mouse.middle) inspectCurrent();
+    inspectNearby();
+}
+
+void Game::tickObjects(float dt) {
+    auto &physics=floor->physics;
+    auto &level=floor->level;
+    V eye=player.eye().pos;
+    bool radio=false;
+    V radioPosition{};
+    float nearest=100;
+    for (int i:floor->activeObjects) {
+        auto &s=floor->objects[i];
+        const Entity &e=level.objects[i];
+        if (!physics.present(int(i))) continue;
+        if (e.use==Use::Door) {
+            float goal=s.switched ? 1.f : 0.f;
+            if (s.time==goal) continue;
+            s.time=std::clamp(s.time+(s.switched ? 1.f : -1.f)*dt*2.7f,0.f,1.f);
+            float t=s.time*s.time*(3-2*s.time);
+            float half=e.bounds.size.x*.5f;
+            auto hinge=s.home.at({-half,0,0},ry(-PI*.5f*t));
+            physics.moveObject(int(i),hinge.at({half,0,0}));
+        } else if (e.use==Use::Shortcut) {
+            V local=s.home.local(eye);
+            const bool inside=std::abs(local.x)<.52f && local.z>0 && local.z<.51f && std::abs(local.y)<1.17f;
+            const bool entering=inside && !s.inside;
+            s.inside=inside;
+            if (!entering || arriving || clock==lastTravel || menu.page()!=Page::Closed) continue;
+            if (Vector3DotProduct(rotate(player.eye().rot,front),rotate(s.home.rot,front))<=.36f) continue;
+            if (auto *p=state->find(s.target);p && !p->archived) visit(p->id);
+        } else if (e.use==Use::Radio && s.switched) {
+            const auto pos=physics.object(int(i)).pos;
+            float dist=Vector3DistanceSqr(eye,pos);
+            if (dist<nearest) { nearest=dist; radioPosition=pos; radio=true; }
+        } else if (e.use==Use::Fan && s.switched) {
+            if (s.time<=0) {
+                effects.emit(Effect::Dust,physics.object(int(i)).pos,rotate(physics.object(int(i)).rot,{0,0,1}),.52f);
+                s.time=.27f;
+            }
+            reduce(s.time,dt);
+        } else if (s.time>0) {
+            int before=int(s.time*9);
+            reduce(s.time,dt);
+            if (int(s.time*9)==before) continue;
+            if (e.use==Use::Toilet || e.use==Use::Sink || e.use==Use::Fountain) {
+                const Pose at=physics.object(int(i));
+                V from=e.use==Use::Toilet ? at.point({0,-.055f,-.166f}) : at.pos+up*.08f;
+                effects.emit(Effect::Splash,from,up,.24f);
+            } else if (e.use==Use::Dryer) {
+                effects.emit(Effect::Steam,physics.object(int(i)).pos-up*.19f,up*(-1.f),.24f);
+            }
+        }
+    }
+    float courtyard=std::clamp((8.f-std::max(std::abs(eye.x),std::abs(eye.z)))*.28f,0.f,1.f);
+    float wash=std::clamp(std::min({eye.x-3.7f,eye.z-11.8f,23.f-eye.z})*.7f,0.f,1.f);
+    float busy=0;
+    for (const auto &group:floor->deskGroups) {
+        if (!group.near(eye,7)) continue;
+        for (size_t i=group.first;i<group.end;++i) {
+            const auto &desk=level.stations[i];
+            if (Vector3DistanceSqr(eye,desk.seat.pos)>49) continue;
+            if (auto *p=state->find(desk.id);p && p->running) busy+=.22f;
+        }
+        if (busy>=1) break;
+    }
+    audio.update(player.eye(),{1-courtyard,courtyard,wash,std::min(1.f,busy),radio,physics.holding(),
+                              alarm>0,radioPosition},dt);
+}
+
+void Game::step(Motion motion,float dt) {
+    auto &physics=floor->physics;
+    if (seated && (motion.forward!=0 || motion.right!=0 || motion.jump || !physics.present(seatIndex))) unseat();
+    if (!seated) {
+        Step foot=player.step(physics,motion,dt);
+        if (foot.foot>0) {
+            V eye=player.eye().pos;
+            bool carpet=std::abs(eye.x)>12 || eye.z<-12 || (eye.z>28 && eye.z<44 && std::abs(eye.x)<4.8f);
+            audio.sound(carpet ? Sound::Carpet : Sound::Step,foot.foot*.72f);
+        }
+        if (foot.jumped) audio.sound(Sound::Jump,.54f);
+        if (foot.land>0) audio.sound(Sound::Land,foot.land*.71f);
+        if (tool==Tool::Coffee && (foot.jumped || foot.land>.12f))
+            cup.jolt(foot.jumped ? .76f : std::min(1.f,.4f+foot.land));
+    }
+    auto eye=player.eye();
+    if (eye.pos.y< -6.f || Vector3LengthSqr(eye.pos)>3000*3000 || !std::isfinite(eye.pos.y)) {
+        jump(floor->level.spawn);
+        notify("Facilities returned you to the atrium.");
+    }
+    if (physics.holding()) physics.drag(eye.point({0,0,-reach}));
+    if (repairTarget>=0) {
+        const float before=repairTime;
+        repairTime+=dt;
+        if (before<defibrillatorShock && repairTime>=defibrillatorShock &&
+            repairTarget!=slotHeld && recoverEmployee(*floor,repairTarget,eye.pos,seatIndex))
+            notify("Back at the desk.");
+        if (repairTime>=defibrillatorDuration) repairTarget=-1;
+    }
+    updateStaff(*floor,*state,eye,time,dt,slotHeld,effects,audio,seatIndex);
+    if (std::exchange(floor->chairRestored,false)) {
+        if (!changed) nextSave=clock+2;
+        changed=true;
+    }
+    floor->grumbo.update(*floor,eye.pos,float(time),dt,slotHeld,effects,audio);
+    physics.step(dt);
+    for (const auto &c:physics.contacts()) {
+        if (c.speed>4.5f && c.previousSpeed<=4.5f) {
+            for (int index:{c.object,c.other}) {
+                if (index<0 || !physics.present(index)) continue;
+                auto &e=floor->level.objects[index];
+                if (e.use==Use::Glass) breakGlass(index,c.point,c.normal);
+                else if (e.mass>0) disturbance(index);
+            }
+        }
+        if (c.speed>1.17f && c.previousSpeed<=1.17f) {
+            for (int i:{c.object,c.other}) {
+                if (i<0 || !physics.present(i)) continue;
+                const auto &item=floor->level.objects[i];
+                auto &prop=floor->objects[i];
+                if (item.use!=Use::Coffee || item.mass<=0 || prop.spilled) continue;
+                const auto mug=physics.object(i);
+                if (c.speed<3.2f && rotate(mug.rot,up).y>.7f) continue;
+                prop.spilled=true;
+                cup.tip(mug,c.normal,audio);
+            }
+        }
+        if (c.speed>4.5f && c.previousSpeed<=4.5f && c.employee>=0 && c.object>=0 && !physics.fallen(c.employee)) {
+            auto &object=floor->level.objects[c.object];
+            if (object.mass*c.speed>16.f) {
+                V d=c.normal;
+                if (Vector3DotProduct(floor->staff[c.employee].bones[Chest].pos-c.point,d)<0) d=d*(-1.f);
+                physics.topple(c.employee,Chest,d*std::min(object.mass*c.speed*.58f,77.f)+up*4);
+                floor->staff[c.employee].down=4.5f;
+            }
+        }
+        if (c.previousSpeed<=1.6f && c.speed>1.6f && Vector3DistanceSqr(eye.pos,c.point)<14*14)
+            audio.at(c.speed>5 ? Sound::Hit : Sound::Thud,c.point,std::min(.7f,c.speed*.089f));
+    }
+    cup.step(*floor,effects,audio,dt);
+    effects.follow(*floor);
+    effects.update(dt);
+}
+
+void Game::simulate(float dt) {
+    Motion motion{};
+    if (captured && menu.page()==Page::Closed && !arriving) {
+        motion.forward=float(down(KEY_W))-float(down(KEY_S))+fingers.move.y;
+        motion.right=float(down(KEY_D))-float(down(KEY_A))+fingers.move.x;
+        motion.crouch=down(KEY_LEFT_CONTROL) || down(KEY_RIGHT_CONTROL) || fingers.held(A::Crouch);
+        motion.jump=down(KEY_SPACE) || fingers.held(A::Jump);
+        motion.run=down(KEY_LEFT_SHIFT) || down(KEY_RIGHT_SHIFT) || fingers.sprint;
+        motion.walk=aligning || alt();
+        motion.caffeinated=coffee>0;
+    } else {
+        aligning=false;
+        if (floor->physics.holding()) release(false);
+    }
+    reduce(equipTime,dt);
+    const auto previousAttack=attack;
+    reduce(attack,dt);
+    if (tool==Tool::Coffee && previousAttack>sipDuration-sipSwallow && attack<=sipDuration-sipSwallow) {
+        cup.drink();
+        coffee=12;
+        audio.sound(Sound::Gulp,.91f);
+        notify("Coffee break  /  Sprint boost");
+    }
+    reduce(muzzle,dt*11.f);
+    reduce(warp,dt*2.8f);
+    reduce(cooldown,dt);
+    reduce(alarm,dt);
+    reduce(coffee,dt);
+    if (recoil>0) {
+        auto undo=std::min(recoil,dt*.24f);
+        player.kick(-undo*.81f);
+        recoil-=undo;
+    }
+    accumulator=std::min(accumulator+dt,tick*10);
+    while (accumulator>=tick) {
+        time+=tick;
+        step(motion,tick);
+        accumulator-=tick;
+    }
+    // Sample prop positions at a low rate so a throw is saved at rest, including objects it knocked over.
+    if (time>=nextContact) {
+        nextContact=time+.5;
+        for (int i:floor->movable) {
+            if (!floor->physics.present(i)) continue;
+            auto pose=floor->physics.object(i);
+            auto &o=floor->objects[i];
+            if (pose.pos.y< -10.f || !std::isfinite(pose.pos.y) || Vector3LengthSqr(pose.pos)>2000*2000) {
+                if (!o.prop.empty()) remove(i);
+                else {
+                    floor->physics.moveObject(i,o.home);
+                    disturbance(i);
+                }
+                continue;
+            }
+            auto &saved=floor->level.objects[i].bounds.pose;
+            if (Vector3DistanceSqr(pose.pos,saved.pos)>.0036f || std::abs(Vector4DotProduct(pose.rot,saved.rot))<.998f) {
+                saved=pose;
+                disturbance(i);
+            }
+        }
+    }
+    tickObjects(dt);
+    if (menu.page()==Page::Closed) {
+        look();
+        if (captured && !arriving) touchAction();
+    }
+}
+
+void Game::prepareFrame(float dt) {
+    const bool checking=captured && menu.page()==Page::Closed && (down(KEY_C) || fingers.held(A::Watch)) &&
+                        !floor->physics.holding() && repairTarget<0;
+    wrist=std::clamp(wrist+dt*(checking ? 3.65f : -4.7f),0.f,1.f);
+    zoom=smooth(zoom,aligning ? 1.f : 0.f,18,dt);
+    swing=smooth(swing,std::min(player.speed()*.18f,1.f),10,dt);
+    const float bob=prefs.bob ? swing : 0;
+    const float gait=player.stride();
+    const float cycle=std::sin(float(time)*1.97f)*.0023f;
+    const float lower=std::pow(equipTime/.32f,2.f);
+    V offset{std::sin(gait)*bob*.013f-mouseX*.44f,cycle-std::abs(std::cos(gait))*bob*.018f+mouseY*.46f-lower*.23f,
+             lower*.095f};
+    Q rotation=compose(ry(mouseX*.49f),rx(mouseY*.46f-lower*.65f));
+    if (tool==Tool::Pistol) {
+        const auto sight=equipment::viewFrame(tool);
+        rotation=compose(rotation,QuaternionSlerp(identity,QuaternionInvert(sight.rot),zoom));
+        const auto centre=rotate(rotation,sight.pos);
+        offset=offset+(V{0,-.052f,-.453f}-centre)*zoom;
+        float impulse=attack/.235f;
+        offset.z+=.047f*impulse;
+        rotation=compose(rotation,rx(impulse*impulse*.165f));
+    } else if (tool==Tool::Baton) {
+        float extension=std::sin(std::min(1.f,attack/.33f)*PI);
+        offset=offset+V{-.15f,.088f,-.268f}*extension;
+        rotation=compose(rotation,compose(ry(extension*.19f),rz(extension*.28f)));
+    } else if (tool==Tool::Coffee) {
+        if (attack>0) {
+            const auto pose=sipPose(sipDuration-attack);
+            const float still=1-std::min(1.f,std::min(sipDuration-attack,attack)*3.1f);
+            offset=pose.pos+offset*still;
+            rotation=compose(pose.rot,QuaternionSlerp(identity,rotation,still));
+        }
+    } else if (tool!=Tool::Hands) offset.z+=attack*.13f;
+    frame.eye=player.eye(prefs.bob);
+    frame.fov=prefs.fov-zoom*std::min(19.f,prefs.fov*.28f)+(coffee>0 && player.speed()>6.7f ? 5 : 0);
+    frame.time=time;
+    frame.local=builder.wallTime();
+    frame.wrist=wrist*wrist*(3-2*wrist);
+    frame.strikePhoto=strikePhoto;
+    const float phase=1.f-std::min(1.f,attack/strikeDuration(strikePhoto));
+    const float contact=strikePhoto==Photo::Slap ? .49f : .38f;
+    const float stroke=phase<contact ? phase/contact : (1-phase)/(1-contact);
+    frame.strike=tool==Tool::Hands ? stroke*stroke*(3-2*stroke) : 0;
+    frame.subject.clear();
+    if (tool==Tool::Clipboard) {
+        if (auto *p=current()) frame.subject=p->id;
+    } else if (tool==Tool::Door) frame.subject=doorTarget;
+    frame.tool=tool;
+    frame.weapon={offset,rotation};
+    frame.showWeapon=menu.page()==Page::Closed;
+    frame.approved=approved;
+    frame.repair=repairTarget>=0 ? repairTime : -1;
+    const bool hadAvatar=frame.avatar.has_value();
+    frame.avatar.reset();
+    if (thirdPerson && !seated && repairTarget<0 && wrist==0 && !aligning && frame.showWeapon) {
+        if (auto outside=chase.view(floor->physics,frame.eye,hit,dt)) {
+            const float sip=tool==Tool::Coffee && attack>0 ? std::sin(PI*attack/sipDuration) : 0;
+            const float use=tool==Tool::Baton ? std::sin(PI*std::min(1.f,attack/.33f)) : 0;
+            frame.avatar=avatar::animate({player.eye(),gait,swing,float(player.crouched()),float(time),seated,
+                                          tool,frame.strike,sip,use,strikePhoto==Photo::Slap});
+            frame.eye=*outside;
+            frame.showWeapon=false;
+        }
+    }
+    if (tool==Tool::Coffee && (frame.avatar || frame.showWeapon) && repairTarget<0) {
+        if (hadAvatar!=frame.avatar.has_value()) cup.stop();
+        if (!frame.avatar) frame.weapon=steadyCup(frame.weapon,frame.eye.rot);
+        auto weapon=frame.weapon;
+        weapon.pos.y-=frame.wrist*.88f;
+        const auto hand=frame.avatar ? frame.avatar->tool : frame.eye*weapon;
+        std::optional<SpillView> view;
+        if (!frame.avatar) view=SpillView{frame.eye,frame.fov};
+        cup.move(hand*equipment::viewFrame(tool),gait,player.speed(),attack>0 || equipTime>0,dt,audio,view);
+        frame.surface=cup.surface();
+        frame.wave=cup.waves();
+    } else cup.stop();
+    frame.drops=cup.drops();
+    frame.muzzle=muzzle;
+    frame.alarm=alarm>0 ? (.38f+.25f*std::sin(float(time)*8)) : 0;
+    frame.warp=warp;
+    frame.highlight=hit.kind==HitKind::Object && ((tool==Tool::Grab && hit.distance<19) || hit.distance<2.8f) ? hit.index : -1;
+    if (floor->physics.holding()) {
+        // The carried model has a fixed field of view. Project the cable onto its actual winch tip.
+        auto tip=frame.weapon.point(toolTip(Tool::Grab));
+        const float scale=std::tan(frame.fov*.5f*DEG2RAD)/std::tan(equipment::field*.5f*DEG2RAD);
+        const auto origin=frame.avatar ? frame.avatar->tool.point(toolTip(Tool::Grab)) :
+                           frame.eye.point({tip.x*scale,tip.y*scale,tip.z});
+        Pose end=slotHeld<0 ? floor->physics.object(held.index) : floor->physics.pose(slotHeld)[held.bone];
+        effects.cable(origin,end.point(heldPoint));
+    } else effects.clearCable();
+}
+
+} // namespace office

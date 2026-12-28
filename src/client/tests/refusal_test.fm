@@ -1,0 +1,63 @@
+#module client_tests
+
+client :: #import ".."
+
+#import "std:strings"
+#import "std:testing"
+
+@(test)
+fork_refusal_only_confirms_empty_readable_history :: proc(t: ^testing.T) {
+	empty := client.empty_message_page(`{"data":[],"cursor":{"previous":null,"next":null}}`)
+	testing.expect(t, empty)
+	message := client.refusal_message("fork", 400, empty)
+	testing.expect(t, strings.has_prefix(message, "This session has no messages"))
+	testing.expect(t, strings.contains(message, "Choose a session with conversation history"))
+
+	for body in ([]string{
+		`{"data":[{"type":"user"}],"cursor":{"previous":null,"next":null}}`,
+		`{"_tag":"SessionNotFoundError","message":"backend details"}`,
+		`{"data":{}}`, `[]`, `{"data":[`,
+	}) {
+		empty = client.empty_message_page(body)
+		testing.expect(t, !empty)
+		message = client.refusal_message("fork", 400, empty)
+		testing.expect(t, strings.contains(message, "If the session has no conversation history"))
+		testing.expect(t, !strings.contains(message, "backend details"))
+	}
+	testing.expect(t, !strings.contains(client.refusal_message("fork", 401, true), "history"))
+}
+
+@(test)
+refusals_give_status_and_action_specific_guidance :: proc(t: ^testing.T) {
+	Cases :: struct { verb: string, status: int, guidance: string }
+	cases := []Cases{
+		{"fork", 401, "Check the password"},
+		{"rename", 403, "Check your access"},
+		{"create", 404, "Choose an existing project directory"},
+		{"permission", 404, "permission request"},
+		{"answer", 404, "Refresh the session before answering"},
+		{"answer", 400, "Review the form fields"},
+		{"answer", 409, "form may already be settled"},
+		{"model", 400, "Refresh the catalog"},
+		{"cancel", 404, "Refresh the inbox"},
+		{"queue", 409, "conflicts with the current server state"},
+		{"queue", 429, "Wait before sending another command"},
+		{"agent", 503, "Check that OpenCode is running"},
+		{"rooms", 404, "plugin is enabled"},
+		{"rename", 302, "Check the address"},
+		{"queue", 500, "Check the session and the service"},
+	}
+	for example in cases {
+		message := client.refusal_message(example.verb, example.status)
+		testing.expect(t, strings.contains(message, example.guidance), example.guidance)
+		testing.expect(t, len(message) < 160)
+	}
+}
+
+@(test)
+unrecognized_refusal_does_not_echo_command_text :: proc(t: ^testing.T) {
+	message := client.refusal_message("do not display this text", 418)
+	testing.expect(t, strings.contains(message, "HTTP 418"))
+	testing.expect(t, strings.contains(message, "Refresh the office"))
+	testing.expect(t, !strings.contains(message, "do not display this text"))
+}

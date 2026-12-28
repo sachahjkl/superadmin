@@ -1,0 +1,35 @@
+#+build linux
+#module admintool
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:testing"
+
+fixture_artifact :: proc(id: int, name: string, branch := "master") -> string {
+	return fmt.temp(`{{"id":{},"name":"{}","size_in_bytes":8123,"expired":false,
+"archive_download_url":"https://api.github.com/repos/sachahjkl/superadmin/actions/artifacts/{}/zip",
+"digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+"workflow_run":{{"id":42,"head_branch":"{}","head_sha":"abc","repository_id":1515277674,"head_repository_id":1515277674}}}}`,
+		id, name, id, branch)
+}
+
+fixture_set :: proc(third: string, extra := `{"name":"desktop-inputs.tar.gz"}`) -> bool {
+	text := fmt.temp(`{{"total_count":4,"artifacts":[{},{},{},{}]}}`, fixture_artifact(11, COLLECT_FILES[1]),
+		extra, third, fixture_artifact(13, COLLECT_FILES[0]))
+	value, err := json.parse(transmute([]u8) text, allocator = context.temp_allocator)
+	assert(err.kind == .None)
+	files, ok := collect_select(value, {id = 42}, "abc")
+	return ok && files[0].id == 13 && files[1].id == 11 && files[2].id == 12 && len(files[2].digest) == 64
+}
+
+@(test)
+collect_requires_all_platforms :: proc(t: ^testing.T) {
+	mac := fixture_artifact(12, COLLECT_FILES[2])
+	testing.expect(t, fixture_set(mac))
+	testing.expect(t, !fixture_set(fixture_artifact(12, COLLECT_FILES[2], "other")))
+	testing.expect(t, !fixture_set(fixture_artifact(13, COLLECT_FILES[2])))
+	testing.expect(t, !fixture_set(fixture_artifact(14, COLLECT_FILES[0])))
+	testing.expect(t, !fixture_set(mac, fixture_artifact(44, "unknown")))
+	testing.expect(t, !fixture_set(mac, fixture_artifact(45, COLLECT_FILES[2])))
+	testing.expect(t, !fixture_set(`{"name":"desktop-inputs.tar.gz"}`))
+}

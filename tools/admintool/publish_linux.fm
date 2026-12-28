@@ -1,0 +1,199 @@
+#module admintool
+
+#import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:text/strconv"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+UPDATE_CHANNEL :: "https://workhorse.panthera-python.ts.net/superadmin-updates/"
+UPDATE_CERTIFICATE :: "7373f2ce47c7990f76e22a11dfd6d2ed659d2ad07815638859fe30b7bf3952a0"
+UPDATE_ANDROID :: "Superadmin.apk"
+UPDATE_LINUX :: "superadmin-linux-x86_64"
+UPDATE_MACOS :: "Superadmin-macos-arm64.zip"
+
+publish_command :: proc(command: []string) -> (text: string, ok: bool) {
+	// Keep signing arguments and child diagnostics out of service logs.
+	output, err := os.process_run({.command}, context.temp_allocator)
+	if err != .None || output.exit_code != 0 {
+		_ = toolbox.done(fmt.temp("publish: {} failed", command[0]))
+		return "", false
+	}
+	return transmute(string) output.stdout_bytes, true
+}
+
+publish_size :: proc(path: string) -> i64 {
+	info, err := os.lstat(path, context.temp_allocator)
+	if err != .None || info.type != .Regular do return 0
+	return info.size
+}
+
+publish_android :: proc(unsigned, signed, store, build: string) -> bool {
+	_ = publish_command({"zipalign", "-c", "-P", "16", "4", unsigned}) or_return
+	_ = publish_command({
+		"apksigner", "sign", "--ks", store, "--ks-key-alias", "superadmin-local-debug",
+		"--ks-pass", "pass:android", "--v4-signing-enabled", "false", "--out", signed, unsigned,
+	}) or_return
+	certs := publish_command({"apksigner", "verify", "--print-certs", signed}) or_return
+	lines := strings.split(certs, "\n", context.temp_allocator) or { return false }
+	found := false
+	for line in lines {
+		if strings.contains(line, " certificate SHA-256 digest: ") {
+			// Build Tools 37 labels the signer with its APK signature scheme.
+			if found || !strings.has_suffix(line, fmt.temp(": certificate SHA-256 digest: {}", UPDATE_CERTIFICATE)) do return false
+			found = true
+		}
+	}
+	if !found do return false
+	badging := publish_command({"aapt2", "dump", "badging", signed}) or_return
+	return strings.has_prefix(badging, fmt.temp("package: name='software.froment.superadmin' versionCode='{}' ", build))
+}
+
+publish_desktop :: proc(executable, archive: string) -> bool {
+	file, err := os.open(executable)
+	if err != .None do return false
+	defer _ = os.close(file)
+	header: [64]u8
+	count, read_error := os.read_at(file, header[:], 0)
+	if read_error != .None || count != len(header) do return false
+	// Accept both fixed-address and position-independent x86-64 ELF executables.
+	if transmute(string) header[:7] != "\x7fELF\x02\x01\x01" ||
+		(header[16] != 2 && header[16] != 3) || header[17] != 0 ||
+		header[18] != 62 || header[19] != 0 do return false
+	_ = publish_command({"unzip", "-tqq", archive}) or_return
+	_ = publish_command({"unzip", "-tqq", archive, "Superadmin.app/Contents/MacOS/Superadmin"}) or_return
+	return os.chmod(executable, os.Permissions_Default_Directory) == .None
+}
+
+publish_digest :: proc(path: string) -> (digest: string, ok: bool) {
+	if publish_size(path) <= 0 do return "", false
+	text := publish_command({"sha256sum", "--zero", "--", path}) or_return
+	if len(text) < 65 || text[64] != ' ' do return "", false
+	return text[:64], true
+}
+
+publish_sign :: proc(key, source, signature: string) -> bool {
+	_ = publish_command({"openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key,
+		"-in", source, "-out", signature}) or_return
+	return publish_size(signature) == 64
+}
+
+publish_metadata :: proc(stage, downloads, build, key: string, digests: [3]string) -> bool {
+	// Reject an unrelated signing key before it can replace the clients' channel.
+	public_key := publish_command({"openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"}) or_return
+	if len(public_key) != 44 || !strings.has_prefix(public_key, "\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00") do return false
+	encoded_key := base.base64_encode(transmute([]u8) public_key[12:], allocator = context.temp_allocator) or { return false }
+	if encoded_key != "UjYpfHLz5ED7nbbap1j/x0AbURodeNRAEcPTiksDR9E=" do return false
+	archive := fmt.temp("{}/{}", downloads, UPDATE_MACOS)
+	signature := fmt.temp("{}/macos.sig", stage)
+	if !publish_sign(key, archive, signature) do return false
+	raw, err := os.read_entire_file(signature, context.temp_allocator)
+	if err != .None do return false
+	encoded := base.base64_encode(raw, allocator = context.temp_allocator) or { return false }
+	appcast := fmt.temp(`<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+<channel><title>Superadmin</title>
+<item><title>Superadmin 0.1.0 ({})</title>
+<sparkle:version>{}</sparkle:version>
+<sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+<sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+<enclosure url="{}{}/{}" length="{}" type="application/octet-stream" sparkle:edSignature="{}"/>
+</item></channel></rss>
+`, build, build, UPDATE_CHANNEL, build, UPDATE_MACOS, publish_size(archive), encoded)
+	if os.write_entire_file(fmt.temp("{}/appcast.xml", stage), transmute([]u8) appcast) != .None do return false
+	manifest := fmt.temp(`{{"build":{},"android":{{"size":{},"sha256":"{}"}},"linux":{{"size":{},"sha256":"{}"}},"macos":{{"size":{},"sha256":"{}"}}}}`,
+		build, publish_size(fmt.temp("{}/{}", downloads, UPDATE_ANDROID)), digests[0],
+		publish_size(fmt.temp("{}/{}", downloads, UPDATE_LINUX)), digests[1], publish_size(archive), digests[2])
+	path := fmt.temp("{}/latest.json", stage)
+	if os.write_entire_file(path, transmute([]u8) manifest) != .None do return false
+	return publish_sign(key, path, fmt.temp("{}.sig", path))
+}
+
+publish_allowed :: proc(root: string, number: int) -> bool {
+	// A crash can leave a complete newer directory before the channel changes.
+	entries, err := os.read_directory(root, context.temp_allocator)
+	if err != .None do return false
+	for entry in entries {
+		value, numeric := strconv.parse_int(entry.name, 10)
+		if numeric && value > number do return false
+		if entry.name == "latest.json" {
+			if entry.type != .Regular do return false
+			data, read_error := os.read_entire_file(entry.fullpath, context.temp_allocator)
+			if read_error != .None do return false
+			channel, parse_error := json.parse(data, allocator = context.temp_allocator)
+			if parse_error.kind != .None do return false
+			current := json.integer(channel, "build")
+			if current < 5 || current > i64(number) do return false
+			if !os.is_dir(fmt.temp("{}/{}", root, current)) do return false
+		}
+	}
+	return true
+}
+
+run_publish :: proc(args: []string) -> cli.Exit {
+	if len(args) != 4 || args[0] == "" || args[2] == "" || args[3] == "" {
+		_ = os.write_standard_error("Usage: admintool publish <directory> <build> <keys> <output>\n")
+		return .Usage
+	}
+	build := args[1]
+	number, valid := strconv.parse_int(build, 10)
+	if !valid || number < 5 || number > 2_100_000_000 || fmt.temp("{}", number) != build {
+		return toolbox.done("publish: expected a decimal build from 5 to 2100000000")
+	}
+	source := os.absolute_path(args[0], context.temp_allocator) or_else ""
+	keys := os.absolute_path(args[2], context.temp_allocator) or_else ""
+	if source == "" || keys == "" do return toolbox.done("publish: invalid input directory")
+	unsigned := fmt.temp("{}/Superadmin-unsigned.apk", source)
+	executable := fmt.temp("{}/{}", source, UPDATE_LINUX)
+	archive := fmt.temp("{}/{}", source, UPDATE_MACOS)
+	store := fmt.temp("{}/android.p12", keys)
+	key := fmt.temp("{}/signing.pem", keys)
+	for path in ([]string {unsigned, executable, archive, store, key}) {
+		if publish_size(path) <= 0 do return toolbox.done("publish: expected three regular artifacts and two signing files")
+	}
+	if !make_directory(args[3]) do return .Failed
+	root := os.absolute_path(args[3], context.temp_allocator) or_else ""
+	lock, err := os.open(root)
+	if err != .None do return toolbox.done("publish: cannot open output directory")
+	defer _ = os.close(lock)
+	if linux.flock(i32(os.fd(lock)), {.EX, .NB}) != .NONE do return toolbox.done("publish: cannot lock output directory")
+	if !publish_allowed(root, number) do return toolbox.done("publish: newer build or invalid channel")
+	stage, stage_error := os.make_directory_temp(root, ".publish-", context.temp_allocator)
+	if stage_error != .None do return toolbox.done("publish: cannot create staging directory")
+	defer _ = os.remove_all(stage)
+	downloads := fmt.temp("{}/downloads", stage)
+	if !make_directory(downloads) do return .Failed
+	binary := fmt.temp("{}/{}", downloads, UPDATE_LINUX)
+	zip := fmt.temp("{}/{}", downloads, UPDATE_MACOS)
+	if os.copy_file(executable, binary) != .None || os.copy_file(archive, zip) != .None ||
+		!publish_desktop(binary, zip) do return toolbox.done("publish: invalid desktop downloads")
+	if !publish_android(unsigned, fmt.temp("{}/{}", downloads, UPDATE_ANDROID), store, build) {
+		return toolbox.done("publish: check APK alignment, signer, package and version")
+	}
+	target := fmt.temp("{}/{}", root, build)
+	info, status := os.lstat(target, context.temp_allocator)
+	fresh := status == .Not_Found
+	if !fresh && (status != .None || info.type != .Directory) do return toolbox.done("publish: invalid build directory")
+	digests: [3]string
+	for name, index in ([]string {UPDATE_ANDROID, UPDATE_LINUX, UPDATE_MACOS}) {
+		digest := publish_digest(fmt.temp("{}/{}", downloads, name)) or_else ""
+		if digest == "" do return toolbox.done("publish: cannot hash download")
+		if !fresh {
+			previous := publish_digest(fmt.temp("{}/{}", target, name)) or_else ""
+			if previous != digest do return toolbox.done("publish: immutable build has different downloads")
+		}
+		digests[index] = digest
+	}
+	if !publish_metadata(stage, downloads, build, key, digests) do return toolbox.done("publish: cannot sign channel")
+	if fresh && os.rename(downloads, target) != .None do return toolbox.done("publish: cannot install downloads")
+	for name in ([]string {"appcast.xml", "latest.json.sig", "latest.json"}) {
+		if os.rename(fmt.temp("{}/{}", stage, name), fmt.temp("{}/{}", root, name)) != .None {
+			return toolbox.done(fmt.temp("publish: cannot install {}; retry this build", name))
+		}
+	}
+	return .Done
+}

@@ -1,0 +1,316 @@
+#+build linux
+#module superadmin
+
+#import "std:collections"
+#import "std:encoding/json"
+#import "std:strings"
+#import "std:sync"
+fmt :: #import "std:format"
+time :: #import "std:temporal"
+http :: #import "trame:http"
+protocol :: #import "client"
+
+result :: proc(worker: ^Request_Worker, command: Packet, code: int, data: string) {
+	state := worker.state
+	// Report an in-flight write even when its epoch is no longer live.
+	if stopping(state) do return
+	post(state, {type = "result", id = command.id, arg = command.type, serial = command.serial,
+		epoch = command.epoch, code = i64(code), data = data})
+}
+
+fail :: proc(worker: ^Request_Worker, command: Packet, code: int, message: string) {
+	result(worker, command, code, protocol.message_body(message))
+}
+
+command_allowed :: proc(worker: ^Request_Worker, command: Packet) -> bool {
+	state := worker.state
+	sync.lock(&state.mutex)
+	defer sync.unlock(&state.mutex)
+	return !state.stopped && state.ready && state.connected &&
+		command.epoch == worker.epoch && command.epoch == state.epoch
+}
+
+session_read :: proc(worker: ^Request_Worker, packet, id, suffix: string) -> bool {
+	res, received := read_api(worker, fmt.temp("{}{}", protocol.session_path(id), suffix))
+	if !received || !protocol.successful(res.status) do return false
+	if packet == "person" {
+		info, valid := protocol.response_data(string(res.body))
+		if !valid || json.text(info, "id") != id do return false
+	} else {
+		if _, valid := protocol.array_response(string(res.body)); !valid do return false
+	}
+	return emit_response(worker, packet, id, res)
+}
+
+serve_command :: proc(worker: ^Request_Worker, command: Packet) {
+	if !command_allowed(worker, command) {
+		fail(worker, command, 409, "The connection changed. Select the session again.")
+		return
+	}
+	if command.serial <= 0 || command.serial <= worker.serial {
+		fail(worker, command, 409, "This command was already handled.")
+		return
+	}
+	worker.serial = command.serial
+
+	switch command.type {
+	case "rooms":
+		code, body := rooms(worker)
+		if !protocol.successful(code) {
+			fail(worker, command, code, protocol.refusal_message(command.type, code))
+			return
+		}
+		result(worker, command, code, body)
+		return
+	case "catalog":
+		if command.data != "" && !protocol.absolute_directory(command.data) {
+			fail(worker, command, 400, "The directory must be absolute.")
+			return
+		}
+		query := protocol.location_query(command.data)
+		if snapshot_item(worker, "agents", fmt.temp("/api/agent{}", query), directory = command.data) &&
+		   snapshot_item(worker, "models", fmt.temp("/api/model{}", query), directory = command.data) {
+			result(worker, command, 204, "")
+		} else {
+			fail(worker, command, 502, "Could not read the agent and model catalog.")
+		}
+		return
+	case "usage":
+		read_usage(worker, command)
+		return
+	case "inspect", "refresh", "messages", "tower":
+		if !protocol.valid_id(command.id, "ses") {
+			fail(worker, command, 400, "The session ID is invalid.")
+			return
+		}
+		read_command(worker, command)
+		return
+	}
+	request, valid := protocol.action(command)
+	if !valid {
+		fail(worker, command, 400, "The command or its input is invalid.")
+		return
+	}
+	mutate(worker, command, request)
+}
+
+read_command :: proc(worker: ^Request_Worker, command: Packet) {
+	id := command.id
+	ok := true
+	switch command.type {
+	case "tower":
+		if worker.endpoint.tower == "" {
+			fail(worker, command, 400, "Save this server in Tower before opening its sessions.")
+			return
+		}
+		if !command_allowed(worker, command) || !launch_tower(worker.endpoint, id) {
+			fail(worker, command, 502, "Could not open Tower.")
+			return
+		}
+	case "refresh":
+		ok = session_read(worker, "person", id, "")
+	case "messages":
+		ok = session_read(worker, "messages", id, "/message?limit=32&order=desc")
+	case "inspect":
+		ok = session_read(worker, "messages", id, "/message?limit=32&order=desc")
+		ok = session_read(worker, "requests", id, "/permission") && ok
+		ok = session_read(worker, "questions", id, "/form") && ok
+		ok = session_read(worker, "inbox", id, "/inbox") && ok
+		ok = session_read(worker, "diff", id, "/diff") && ok
+		inspect_asset(worker, id)
+	}
+	if ok {
+		result(worker, command, 204, "")
+	} else {
+		fail(worker, command, 502, "Could not read all session details.")
+	}
+}
+
+read_usage :: proc(worker: ^Request_Worker, command: Packet) {
+	request, valid := protocol.usage_request(command.id)
+	if !valid {
+		fail(worker, command, 400, "The session ID is invalid.")
+		return
+	}
+	response, received := read_api(worker, request.path, method = request.method)
+	if !received {
+		fail(worker, command, 502, "Could not read context usage from OpenCode.")
+		return
+	}
+	body := string(response.body)
+	if !protocol.successful(response.status) {
+		fail(worker, command, response.status, protocol.usage_refusal(response.status, body))
+		return
+	}
+	if !protocol.valid_usage_response(body, command.id) {
+		fail(worker, command, 502, "OpenCode returned invalid context usage for this session.")
+		return
+	}
+	if !emit_response(worker, "usage", command.id, response) {
+		fail(worker, command, 409, "The connection changed. Select the session again.")
+		return
+	}
+	result(worker, command, 204, "")
+}
+
+MAX_IMAGE_BYTES :: 4 * 1024 * 1024
+
+image_signature :: proc(bytes: string, mime: string) -> bool {
+	switch mime {
+	case "image/png": return strings.has_prefix(bytes, "\x89PNG\r\n\x1A\n")
+	case "image/jpeg": return strings.has_prefix(bytes, "\xFF\xD8\xFF")
+	case "image/webp": return len(bytes) >= 12 && bytes[:4] == "RIFF" && bytes[8:12] == "WEBP"
+	}
+	return false
+}
+
+asset_path :: proc(worker: ^Request_Worker, id: string, asset: json.Value) -> string {
+	if blob := json.text(asset, "blobID"); protocol.valid_id(blob, "blob_") {
+		return fmt.temp("/api/experimental/blob/{}/content", protocol.escape(blob))
+	}
+	if json.text(asset, "environmentID") != "local" do return ""
+	path := json.text(asset, "path")
+	if !protocol.absolute_directory(path) do return ""
+	res, read := read_api(worker, protocol.session_path(id))
+	if !read || !protocol.successful(res.status) do return ""
+	person, ok := protocol.response_data(string(res.body))
+	if !ok || json.text(person, "id") != id do return ""
+	directory := json.text(person, "location", "directory")
+	if !protocol.absolute_directory(directory) do return ""
+
+	file_directory := directory
+	if !strings.has_prefix(directory, "/") {
+		file_directory = strings.replace_all(directory, "\\", "/", context.temp_allocator) or_else directory
+		path = strings.replace_all(path, "\\", "/", context.temp_allocator) or_else path
+	}
+	prefix := fmt.temp("{}/", strings.trim_right(file_directory, "/"))
+	if !strings.has_prefix(path, prefix) do return ""
+	relative := path[len(prefix):]
+	b := strings.builder_make(0, context.temp_allocator)
+	_ = strings.builder_write_string(&b, "/api/fs/read/")
+	for {
+		part, slash, tail := strings.partition(relative, "/")
+		if part == "" || part == "." || part == ".." do return ""
+		_ = strings.builder_write_string(&b, protocol.escape(part))
+		if slash == "" do break
+		_ = strings.builder_write_byte(&b, '/')
+		relative = tail
+	}
+	_ = strings.builder_write_string(&b, protocol.location_query(directory))
+	return strings.to_string(&b)
+}
+
+inspect_asset :: proc(worker: ^Request_Worker, id: string) {
+	list, received := read_api(worker, fmt.temp("/api/experimental/session/{}/asset?type=image&order=desc&limit=6", protocol.escape(id)))
+	if !received || !protocol.successful(list.status) do return
+	data, valid := protocol.response_data(string(list.body))
+	if !valid do return
+	items, ok := json.as_array(data)
+	if !ok do return
+
+	for asset in items {
+		if json.text(asset, "sessionID") != id || json.integer(asset, "bytes") > MAX_IMAGE_BYTES do continue
+		mime := json.text(asset, "mime")
+		if mime != "image/png" && mime != "image/jpeg" && mime != "image/webp" do continue
+		path := asset_path(worker, id, asset)
+		if path == "" do continue
+		image, loaded := read_api(worker, path, max_bytes = MAX_IMAGE_BYTES, accept = mime)
+		if !loaded || !protocol.successful(image.status) || !image_signature(string(image.body), mime) do continue
+		_ = post_current(worker.state, {type = "asset", id = id, data = string(image.body), arg = mime,
+			epoch = worker.epoch, code = i64(image.status)})
+		return
+	}
+}
+
+Write_Response :: struct {
+	bytes: collections.Array(u8),
+	started: time.Monotonic_Instant,
+	timed_out: bool,
+}
+
+collect_write :: proc(user: rawptr, part: http.Body_Part) -> http.Keep_Going {
+	out := (^Write_Response)(user)
+	if time.monotonic_since(out.started) > 2500 * time.Millisecond {
+		out.timed_out = true
+		return .Stop
+	}
+	_ = collections.append_slice(&out.bytes, part.bytes)
+	return .Continue
+}
+
+send_write :: proc(worker: ^Request_Worker, request: protocol.Request) -> (status: int, body: string, refused: bool) {
+	state := worker.state
+	cancel: http.Stop
+	if !admit_write(state, worker.epoch, &cancel) {
+		return 409, protocol.message_body("The connection changed before the command was sent."), false
+	}
+	defer release_write(state)
+
+	out := Write_Response {
+		bytes = collections.array_make(u8, 0, context.temp_allocator),
+		started = time.monotonic_now(),
+	}
+	res, err := http.receive(request.method, fmt.temp("{}{}", worker.endpoint.url, request.path), {
+		headers = headers(worker.endpoint), body = transmute([]u8)(request.body),
+		timeout = 2000 * time.Millisecond, connect_timeout = 1200 * time.Millisecond,
+		max_bytes = 2 * 1024 * 1024, no_redirects = true,
+	}, collect_write, &out, &cancel, context.temp_allocator)
+	if err != .None || out.timed_out {
+		return 0, protocol.message_body("Connection lost during the command. Its outcome is unknown. Check the session before trying again."), false
+	}
+	if !protocol.successful(res.status) {
+		return res.status, "", true
+	}
+	return res.status, string(collections.to_slice(&out.bytes)), false
+}
+
+empty_fork_history :: proc(worker: ^Request_Worker, command: Packet) -> bool {
+	if !command_allowed(worker, command) do return false
+	// The cancellable HTTP receiver gives us the refusal status, without its error body.
+	path := fmt.temp("{}/message?limit=1", protocol.session_path(command.id))
+	response, received := read_api(worker, path, max_bytes = 16 * 1024)
+	if !received || !protocol.successful(response.status) do return false
+	return protocol.empty_message_page(string(response.body))
+}
+
+mutate :: proc(worker: ^Request_Worker, command: Packet, request: protocol.Request) {
+	code, body, refused := send_write(worker, request)
+	if refused {
+		empty := command.type == "fork" && code == 400 && empty_fork_history(worker, command)
+		fail(worker, command, code, protocol.refusal_message(command.type, code, empty))
+		return
+	}
+	if !protocol.successful(code) {
+		result(worker, command, code, body)
+		return
+	}
+	if command.type != "create" && command.type != "child" && command.type != "fork" {
+		result(worker, command, code, body)
+		return
+	}
+	id := protocol.new_session_id(body)
+	if id == "" || id == command.id {
+		fail(worker, command, 502, "The service did not return a new session. Check the session list before trying again.")
+		return
+	}
+	if command.type != "fork" && command.extra != "" {
+		task, valid := protocol.prompt(id, command.extra, "queue")
+		if !valid {
+			_ = post_current(worker.state, {type = "person", id = id, data = body, epoch = worker.epoch, code = i64(code)})
+			fail(worker, command, 502, "The session was created. Could not prepare the first task.")
+			return
+		}
+		task_code, _, task_refused := send_write(worker, task)
+		if !protocol.successful(task_code) {
+			_ = post_current(worker.state, {type = "person", id = id, data = body, epoch = worker.epoch, code = i64(code)})
+			if task_refused {
+				explanation := protocol.refusal_message("queue", task_code)
+				fail(worker, command, task_code, fmt.temp("The session was created. Open it to review the first task. {}", explanation))
+				return
+			}
+			fail(worker, command, 502, "The session was created. The first task was not confirmed. Check its inbox before trying again.")
+			return
+		}
+	}
+	result(worker, command, code, body)
+}

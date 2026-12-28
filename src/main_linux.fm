@@ -1,0 +1,65 @@
+#+build linux
+#module superadmin
+
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
+time :: #import "std:temporal"
+protocol :: #import "client"
+
+Packet :: protocol.Packet
+
+@(default_calling_convention = "c")
+#foreign _ {
+	sa_create :: proc(args: [^]string, count: i64) -> rawptr ---
+	sa_run :: proc(handle: rawptr) -> i32 ---
+	sa_training :: proc(handle: rawptr) -> i32 ---
+	sa_stop :: proc(handle: rawptr) ---
+	sa_destroy :: proc(handle: rawptr) ---
+	sa_post :: proc(handle: rawptr, packet: ^Packet) ---
+	sa_take :: proc(handle: rawptr, packet: ^Packet, timeout_ms: i32) -> i32 ---
+}
+
+main :: proc() -> int {
+	args := os.args[1:]
+	handle := sa_create(raw_data(args), i64(len(args)))
+	if handle == nil do return 1
+	if sa_training(handle) != 0 {
+		code := sa_run(handle)
+		sa_stop(handle)
+		sa_destroy(handle)
+		return int(code)
+	}
+
+	state := memory.new(Client, os.heap_allocator()) or {
+		sa_stop(handle)
+		sa_destroy(handle)
+		return 1
+	}
+	state^ = {handle = handle, args = args}
+	reader := threads.create_and_start_with_data(state, request_worker, name = "office requests")
+	stream: ^threads.Thread
+	if reader != nil {
+		stream = threads.create_and_start_with_data(state, stream_worker, name = "office events")
+	}
+	if reader == nil || stream == nil {
+		post(state, {type = "offline", data = "Could not start the service workers."})
+	}
+
+	code := sa_run(handle)
+	sa_stop(handle)
+	stop_client(state)
+
+	// A system DNS or keyring call can exceed its expected time limit. Keep its stopped
+	// mailbox alive until process exit if the workers cannot be joined within this bound.
+	deadline := time.monotonic_now()
+	for !threads.is_done(reader) || !threads.is_done(stream) {
+		if time.monotonic_since(deadline) >= 3 * time.Second do return int(code)
+		threads.sleep(10 * time.Millisecond)
+	}
+	threads.destroy(reader)
+	threads.destroy(stream)
+	sa_destroy(handle)
+	memory.free(state, os.heap_allocator())
+	return int(code)
+}

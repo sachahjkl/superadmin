@@ -1,0 +1,271 @@
+#include "physics.hpp"
+
+#include <cassert>
+#include <future>
+#include <iostream>
+
+namespace {
+
+using namespace office;
+
+constexpr float tick = 1.0f / 120;
+constexpr float eye = 1.66f;
+constexpr float radius = 0.30f;
+
+Bounds bounds(V centre, V size) { return {{centre}, size}; }
+
+Entity prop(const char *key, V centre, V size, float mass = 0, bool solid = true) {
+    Entity entity;
+    entity.key = key;
+    entity.bounds = bounds(centre, size);
+    entity.mass = mass;
+    entity.solid = solid;
+    return entity;
+}
+
+void advance(Physics &physics, int ticks) {
+    for (int i = 0; i < ticks; ++i) physics.step(tick);
+}
+
+Level fixture() {
+    Level level;
+    level.solids.push_back(bounds({0,-0.1f,0}, {20,0.2f,20}));
+    level.solids.push_back(bounds({2,1,0}, {0.1f,2,5}));
+    level.solids.push_back(bounds({-3,0.85f,1}, {1.8f,0.2f,1.8f}));
+    level.solids.push_back(bounds({0,0.08f,2}, {1.5f,0.16f,1.0f}));
+    level.objects.push_back(prop("chair", {-1,1.3f,-3}, {0.6f,0.6f,0.6f}, 6));
+    level.objects.push_back(prop("glass", {0,1.05f,-2}, {1.4f,2.1f,0.02f}));
+    level.objects.push_back(prop("switch", {0,1.45f,-1}, {0.20f,0.20f,0.03f}, 0, false));
+    level.objects.back().use = Use::Switch;
+    level.stations.resize(1);
+    return level;
+}
+
+Skeleton employee() {
+    Skeleton pose;
+    constexpr V centres[] = {
+        {0,0.94f,0}, {0,1.22f,0}, {0,1.55f,0},
+        {-0.24f,1.22f,0}, {-0.24f,0.97f,0}, {0.24f,1.22f,0}, {0.24f,0.97f,0},
+        {-0.105f,0.69f,0}, {-0.105f,0.28f,0}, {0.105f,0.69f,0}, {0.105f,0.28f,0}
+    };
+    for (int i = 0; i < BoneCount; ++i) pose[i].pos = centres[i] + V{0,0,-3};
+    return pose;
+}
+
+constexpr std::array<V, BoneCount> sizes = {
+    V{0.33f,0.24f,0.26f}, {0.38f,0.39f,0.25f}, {0.24f,0.24f,0.24f},
+    {0.12f,0.28f,0.12f}, {0.10f,0.25f,0.11f}, {0.12f,0.28f,0.12f}, {0.10f,0.25f,0.11f},
+    {0.16f,0.44f,0.18f}, {0.145f,0.44f,0.16f}, {0.16f,0.44f,0.18f}, {0.145f,0.44f,0.16f},
+};
+
+void standing(Physics &physics) {
+    const auto floor = physics.standing({0,0.02f,-1}, eye, radius);
+    assert(floor && std::abs(floor->y) < 0.001f); // The switch only accepts picks.
+    assert(!physics.standing({2,0,0}, eye, radius));
+    assert(!physics.standing({0,0,-2}, eye, radius));
+    assert(!physics.standing({-3,0,1}, eye, radius));
+    assert(!physics.standing({11,0,0}, eye, radius));
+    const auto step = physics.standing({0,0,2}, eye, radius);
+    assert(step && std::abs(step->y - 0.16f) < 0.001f);
+
+    Physics enclosed;
+    Level level;
+    level.solids.push_back(bounds({0,-0.1f,0}, {8,0.2f,8}));
+    for (float sign : {-1.f,1.f}) {
+        level.solids.push_back(bounds({0.5f*sign,1,0}, {0.1f,2,1}));
+        level.solids.push_back(bounds({0,1,0.5f*sign}, {1,2,0.1f}));
+    }
+    enclosed.reset(level);
+    assert(!enclosed.standing({}, eye, radius));
+}
+
+void walking(Physics &physics) {
+    bool grounded = false;
+    const V floor = physics.move({0,2,0}, {0,-4,0}, eye, radius, grounded);
+    assert(grounded && std::abs(floor.y) < 0.04f);
+    const V slide = physics.move(floor, {3,-0.03f,0.9f}, eye, radius, grounded);
+    assert(grounded && slide.x > 1.5f && slide.x < 1.67f && slide.z > 0.65f);
+
+    V steps = floor;
+    for (int i = 0; i < 17; ++i) {
+        steps = physics.move(steps, {0,-0.01f,0.12f}, eye, radius, grounded);
+    }
+    assert(grounded && steps.y > 0.12f && steps.y < 0.20f && steps.z > 1.8f);
+
+    const V blocked = physics.move({-3,0,-0.5f}, {0,-0.01f,2}, eye, radius, grounded);
+    const V crouched = physics.move({-3,0,-0.5f}, {0,-0.01f,2}, 0.68f, radius, grounded);
+    assert(blocked.z < 0 && crouched.z > 1.3f);
+    const V inside = physics.move(crouched, {0,-0.01f,-0.5f}, eye, radius, grounded);
+    assert(grounded && inside.z > 0.8f && inside.z < 1.2f);
+
+    const Ray switchRay{{0,1.45f,0}, front};
+    const auto pick = physics.pick(switchRay, 4);
+    assert(pick.kind == HitKind::Object && pick.index == 2);
+    const V throughSwitch = physics.move(floor, {0,-0.02f,-3}, eye, radius, grounded);
+    assert(grounded && throughSwitch.z < -1.5f && throughSwitch.z > -1.72f);
+}
+
+void objects(Physics &physics) {
+    advance(physics, 300);
+    assert(std::abs(physics.object(0).pos.y - 0.30f) < 0.04f);
+    const auto hits = physics.contacts();
+    assert(std::any_of(hits.begin(), hits.end(), [](const Contact &contact) {
+        return contact.object == 0 && contact.speed > 2 && std::abs(contact.point.y) < 0.05f;
+    }));
+    assert(physics.contacts().empty());
+    assert(physics.pick({{0,1,0},{4,0,0}}, 6).kind == HitKind::Wall);
+    const auto chair = physics.pick({{-1,0.3f,0},front}, 4);
+    assert(chair.kind == HitKind::Object && chair.index == 0);
+    assert(physics.grab(chair) && physics.holding());
+    physics.drag({-1,1.4f,-1});
+    advance(physics, 160);
+    assert(physics.object(0).pos.y > 0.8f && physics.object(0).pos.z > -1.7f);
+    const auto orientation = physics.object(0).rot;
+    physics.turnLoad(ry(PI*.5f));
+    advance(physics, 95);
+    assert(std::abs(Vector4DotProduct(physics.object(0).rot,compose(ry(PI*.5f),orientation)))>.98f);
+    const auto beforeThrow = physics.object(0).pos;
+    physics.release({0,0,27});
+    assert(!physics.holding());
+    advance(physics, 30);
+    assert(physics.object(0).pos.z > beforeThrow.z + 0.55f);
+
+    const int crate = physics.addObject(prop("crate", {3,1.2f,0}, {0.4f,0.4f,0.4f}, 2));
+    assert(crate == 3 && physics.present(crate));
+    advance(physics, 120);
+    assert(std::abs(physics.object(crate).pos.y - 0.2f) < 0.03f);
+    const auto crateHit = physics.pick({{3,0.2f,1}, front}, 2);
+    assert(crateHit.kind == HitKind::Object && crateHit.index == crate);
+    physics.push(crateHit, {-25,0,0});
+    float nearest = physics.object(crate).pos.x;
+    for (int i = 0; i < 55; ++i) {
+        physics.step(tick);
+        const auto x = physics.object(crate).pos.x;
+        assert(x > 2.2f);
+        nearest = std::min(nearest, x);
+    }
+    assert(nearest < 2.85f);
+    physics.moveObject(crate, {{5,1.2f,0},ry(0.35f)});
+    assert(std::abs(physics.object(crate).pos.x - 5) < 0.001f);
+    advance(physics, 110);
+    assert(std::abs(physics.object(crate).pos.x - 5) < 0.04f);
+    assert(physics.grab(physics.pick({{5,0.2f,1},front}, 2)));
+    physics.removeObject(crate);
+    assert(!physics.present(crate) && !physics.holding());
+    assert(physics.addObject(prop("new crate", {5,2,0}, {0.4f,0.4f,0.4f}, 2)) == 4);
+}
+
+void ragdoll(Physics &physics) {
+    const auto standing = employee();
+    physics.staff(0, standing, sizes);
+    const Ray ray{{0,1.22f,0}, front};
+    const auto pane = physics.pick(ray, 6);
+    assert(pane.kind == HitKind::Object && pane.index == 1 && pane.distance < 2);
+    physics.removeObject(pane.index);
+    assert(!physics.present(pane.index) && physics.present(2));
+    const auto chest = physics.pick(ray, 6);
+    assert(chest.kind == HitKind::Person && chest.index == 0 && chest.bone == Chest);
+    assert(chest.distance > 2 && chest.normal.z > 0.9f);
+
+    physics.topple(chest.index, chest.bone, {0,0,-45});
+    assert(physics.fallen(0));
+    advance(physics, 90);
+    const auto falling = physics.pose(0);
+    assert(falling[Head].pos.y < 1.25f);
+    Skeleton newAnimation = standing;
+    for (auto &bone : newAnimation) bone.pos.x += 1;
+    physics.staff(0, newAnimation, sizes);
+    assert(Vector3Distance(falling[Head].pos, physics.pose(0)[Head].pos) < 0.001f);
+    advance(physics, 180);
+    const auto down = physics.pose(0);
+    assert(down[Chest].pos.y < 0.55f && down[Head].pos.y > 0.07f);
+    assert(Vector3Distance(down[Head].pos, down[Chest].pos) < 0.45f);
+    assert(Vector3Distance(down[LForearm].pos, down[LArm].pos) < 0.32f);
+    assert(Vector3Distance(down[RShin].pos, down[RThigh].pos) < 0.46f);
+    physics.recover(0);
+    assert(!physics.fallen(0) && physics.pose(0)[Head].pos.x == newAnimation[Head].pos.x);
+    advance(physics, 30);
+    assert(physics.pick({{1,1.22f,0},front}, 6).kind == HitKind::Person);
+}
+
+void compoundChair(Physics &physics) {
+    Entity chair = prop("open chair", {4,0.5f,-3}, {0.6f,1,0.6f}, 5);
+    chair.use = Use::Seat;
+    chair.parts.box({0,0,0}, {0.6f,0.08f,0.6f}, WHITE);
+    for (float x : {-0.25f, 0.25f}) {
+        for (float z : {-0.25f, 0.25f}) {
+            chair.parts.cylinder({x,-0.27f,z}, 0.035f, 0.46f, WHITE);
+        }
+    }
+    const int index = physics.addObject(chair);
+    advance(physics, 150);
+    assert(Vector3Distance(physics.object(index).pos, chair.bounds.pose.pos) < 0.04f);
+    assert(physics.pick({{4,0.25f,-2},front}, 2).kind == HitKind::Miss);
+    const auto seat = physics.pick({{4,0.5f,-2},front}, 2);
+    assert(seat.kind == HitKind::Object && seat.index == index);
+    const Pose moved{{5,1.2f,-3},ry(0.7f)};
+    physics.moveObject(index, moved);
+    assert(Vector3Distance(physics.object(index).pos, moved.pos) < 0.001f);
+    assert(!physics.standing({5,0,-3}, eye, radius));
+    assert(physics.standing({4,0,-3}, eye, radius));
+    advance(physics, 120);
+    assert(std::abs(physics.object(index).pos.y - 0.5f) < 0.04f);
+}
+
+void visibility(Physics &physics) {
+    vector<int> objects{19}, fallen{31};
+    physics.staff(0, employee(), sizes);
+    const V centre{0,1,-2}, radius{4,4,4};
+    physics.nearby(centre, radius, objects, fallen);
+    assert(objects == vector<int>{0} && fallen.empty());
+    const int crate = physics.addObject(prop("crate", {9,1,1}, {1,1,1}, 2, false));
+    physics.moveObject(0, {{-35,1,-3}});
+    physics.moveObject(crate, {{0,1,-2}});
+    physics.topple(0, Chest, {0,0,-12});
+    physics.nearby(centre, radius, objects, fallen);
+    assert(objects == vector<int>{crate} && fallen == vector<int>{0});
+    physics.nearby({-35,1,-3}, radius, objects, fallen);
+    assert(objects == vector<int>{0} && fallen.empty());
+    physics.recover(0);
+    physics.removeObject(crate);
+    physics.nearby(centre, radius, objects, fallen);
+    assert(objects.empty() && fallen.empty());
+}
+
+void removeSupport(Physics &physics) {
+    const int shelf = physics.addObject(prop("shelf", {6,1,1}, {0.8f,0.12f,0.9f}));
+    const int crate = physics.addObject(prop("raised crate", {6,1.3f,1}, {0.3f,0.3f,0.3f}, 2));
+    advance(physics, 240);
+    assert(physics.object(crate).pos.y > 1.18f);
+    physics.removeObject(shelf);
+    advance(physics, 150);
+    assert(std::abs(physics.object(crate).pos.y - 0.15f) < 0.03f);
+}
+
+} // namespace
+
+int main() {
+    const auto level = fixture();
+    auto warm = std::async(std::launch::async, [&level] {
+        auto physics = std::make_unique<office::Physics>();
+        physics->reset(level);
+        physics->step(tick);
+        return physics;
+    });
+    office::Physics physics;
+    physics.reset(level);
+    standing(physics);
+    walking(physics);
+    objects(physics);
+    ragdoll(physics);
+    compoundChair(physics);
+    removeSupport(physics);
+    auto other = warm.get();
+    assert(other->present(1) && !other->fallen(0) && !other->present(3));
+    other->step(tick);
+    physics.reset(level);
+    assert(physics.present(1) && !physics.fallen(0) && !physics.present(3));
+    assert(physics.contacts().empty());
+    visibility(physics);
+    std::cout << "Physics tests passed\n";
+}

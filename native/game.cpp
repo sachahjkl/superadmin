@@ -1,0 +1,616 @@
+#include "game.hpp"
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#include "device.hpp"
+#endif
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+
+namespace office {
+namespace {
+bool includes(const Floor &floor,const string &id,const Snapshot &state) {
+    auto p=state.find(id);
+    if (!p) return false;
+    if (p->archived)
+        return std::ranges::any_of(floor.level.suites,[&](const Suite &s) { return s.id==p->root; });
+    return floor.station(id)!=nullptr;
+}
+string firstOffice(const Options &options,const Snapshot &state) {
+    if (state.find(options.session)) return options.session;
+    if (state.find(state.preferred)) return state.preferred;
+    if (!state.order.empty()) return state.order.front();
+    return state.history.empty() ? "" : state.history.front();
+}
+}
+
+#if !defined(__EMSCRIPTEN__)
+int play(Runtime &runtime,const Options &options) {
+    SetTraceLogLevel(LOG_WARNING);
+#if defined(__ANDROID__)
+    // Let NativeActivity suspend the render thread while its surface is detached.
+    InitWindow(0,0,"SUPERADMIN");
+#else
+    unsigned flags=FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_ALWAYS_RUN;
+    if (!options.capture.empty() || !options.scenario.empty()) flags|=FLAG_WINDOW_HIDDEN;
+    SetConfigFlags(flags);
+    InitWindow(options.width,options.height,"SUPERADMIN  /  Froment Software");
+#endif
+    if (!IsWindowReady()) throw std::runtime_error("Cannot initialize the graphics window.");
+    struct Window { ~Window() { CloseWindow(); } } window;
+#if defined(__ANDROID__)
+    device::windowReady(!options.training);
+#else
+    SetExitKey(KEY_NULL);
+    SetWindowMinSize(800,540);
+#endif
+    if (options.scenario!="performance") SetTargetFPS(Settings::defaultFrameLimit);
+    Game game(runtime,options);
+    return game.loop();
+}
+#endif
+
+Game::Game(Runtime &runtime,const Options &args) :
+    options(args),service(&runtime),state(runtime.view()),
+    builder(!args.capture.empty() || !args.scenario.empty()),audio(args.audio) {
+    startAtDesk=!args.session.empty();
+    if (args.scenario=="performance") benchmark.emplace();
+    blockClick=true;
+    captured=false;
+    lastTravel=-10;
+}
+
+Game::~Game() { finish(); }
+
+void Game::finish() {
+    if (renderer && options.capture.empty() && options.scenario.empty()) builder.save(prefs);
+    discard();
+}
+
+void Game::notify(string text,bool error) {
+    if (text.empty()) return;
+    if (!notifications.empty() && notifications.back().text==text) {
+        notifications.back().until=clock+3.2;
+        return;
+    }
+    if (notifications.size()>=4) notifications.pop_front();
+    notifications.push_back({std::move(text),clock+(error ? 5.2 : 3.2),error});
+    audio.sound(error ? Sound::Error : Sound::Click,error ? .45f : .18f);
+}
+
+void Game::requestFloor(string id,bool force) {
+    if (!state->online) return;
+    if (floor && changed) save();
+    if (force) {
+        destination=std::move(id);
+        arriving=true;
+        ++ticket;
+    }
+    preparing=true;
+    builder.prepare({state,force ? destination : id,force,floor ? floor->signature : 0,ticket});
+    nextLayout=clock+.67;
+    pendingLayout=false;
+}
+
+void Game::observe() {
+    auto latest=service->view();
+    bool newState=latest!=state || revision==0;
+    const bool connectionChanged=changeConnection(*state,*latest);
+    if (connectionChanged) {
+        touch.cancel();
+        blockClick=true;
+        aligning=false;
+        repairTarget=-1;
+        aim={};
+        loadedNote.clear();
+        inspected.clear();
+        if (lastOnline && !latest->online) {
+            release(false);
+            audio.sound(Sound::Error,.45f);
+        }
+    }
+    if (latest->online && latest->serverKey!=buildingKey) {
+        if (!buildingKey.empty()) {
+            discard();
+            menu.close();
+            doorTarget.clear();
+            loadedNote.clear();
+            focus.clear();
+            lastRequest.clear();
+            inspected.clear();
+            notifications.clear();
+        }
+        buildingKey=latest->serverKey;
+    }
+    state=latest;
+    if (newState) frame.wall.update(*state);
+    if (state->online && newState) {
+        if (lastOnline && state->attention.size()>pendingCount) {
+            audio.sound(Sound::Request,.65f);
+            if (const auto *person=state->find(state->attention.front()))
+                notify(person->address+"  /  "+person->title+" needs you");
+        }
+        pendingCount=state->attention.size();
+        revision=state->revision;
+        if (!floor && !arriving) {
+            focus=firstOffice(options,*state);
+            requestFloor(focus,true);
+        } else if (floor) {
+            pendingLayout=true;
+        }
+    }
+    lastOnline=state->online;
+    Notice notice;
+    // Visit notices lack an epoch. Drain the bounded backlog at the connection boundary.
+    const int noticeLimit=connectionChanged ? 64 : 12;
+    for (int i=0;i<noticeLimit && service->notice(notice);++i) {
+        if (!notice.visit.empty() && state->online && !connectionChanged) awaitingVisit=notice.visit;
+        if (notice.error || notice.visit.empty()) notify(notice.text,notice.error);
+    }
+    if (!awaitingVisit.empty() && state->online) {
+        const auto *person=state->find(awaitingVisit);
+        if (person && (person->desk>=0 || person->archived || person->root.empty())) {
+            auto id=std::exchange(awaitingVisit,{});
+            go(id,!returning);
+        }
+    }
+    if (!signs) {
+        if (auto art=builder.artwork()) {
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+            auto &icon=art->icon;
+            SetWindowIcon({icon.rgba.data(),icon.width,icon.height,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8});
+#endif
+            signs=std::make_unique<Signs>(*art);
+        }
+    }
+    if (signs && !renderer) {
+        if (auto resources=builder.resources()) {
+            prefs=resources->settings;
+            catalog=std::move(resources->catalog);
+            prefs.fullscreen=prefs.fullscreen || !options.windowed;
+            renderer=std::make_unique<Renderer>(*signs,*resources);
+            audio.volume(prefs.volume);
+        }
+    }
+    if (renderer) {
+        if (auto prepared=builder.ready()) receive(std::move(prepared));
+        if (preparing && builder.flushed()) preparing=false;
+    }
+    if (auto problem=builder.error();!problem.empty()) {
+        if (!renderer || (!floor && !preparing) || !options.capture.empty() || !options.scenario.empty())
+            throw std::runtime_error(problem);
+        notify(problem,true);
+        if (arriving && !preparing) arriving=false;
+    }
+    if (pendingLayout && floor && !arriving && !preparing && clock>=nextLayout && state->online &&
+        options.capture.empty() && !floor->physics.holding()) {
+        if (!state->find(focus)) {
+            for (const auto &room:floor->level.suites) {
+                if (state->find(room.id)) { focus=room.id; break; }
+            }
+        }
+        requestFloor(focus,false);
+    }
+    if (floor && changed && clock>nextSave && !floor->physics.holding()) save();
+    while (!notifications.empty() && clock>notifications.front().until) notifications.pop_front();
+}
+
+void Game::retire(std::unique_ptr<Floor> old) {
+    if (!old) return;
+    if (renderer) renderer->forget(*old);
+    builder.discard(std::move(old));
+}
+
+void Game::save() {
+    if (!floor || !changed) return;
+    builder.save(floor->save());
+    changed=false;
+    nextSave=clock+2;
+}
+void Game::discard() {
+    if (floor) {
+        release(false);
+        save();
+        retire(std::move(floor));
+    }
+    while (!cache.empty()) {
+        retire(std::move(cache.front()));
+        cache.pop_front();
+    }
+    cancelTravel();
+    history.clear();
+}
+
+void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
+    if (floor) {
+        release(false);
+        save();
+        if (floor->level.key==next->level.key) retire(std::move(floor));
+        else cache.push_back(std::move(floor));
+    }
+    for (auto it=cache.begin();it!=cache.end();) {
+        if ((*it)->level.key==next->level.key) {
+            retire(std::move(*it));
+            it=cache.erase(it);
+        } else ++it;
+    }
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+    constexpr size_t cachedFloors=0;
+#else
+    constexpr size_t cachedFloors=2;
+#endif
+    while (cache.size()>cachedFloors) {
+        retire(std::move(cache.front()));
+        cache.pop_front();
+    }
+    floor=std::move(next);
+    repairTarget=-1;
+    chase={};
+    cup.reset();
+    touch.cancel();
+    hit={};
+    slotHeld=-1;
+    inspected.clear();
+    effects.reset();
+    aim={};
+    blockClick=true;
+    if (!keepPose) {
+        arrive();
+        return;
+    }
+    if (seated) unseat();
+    else if (!player.flying()) {
+        const Pose eye=player.eye();
+        const Pose safe=player.arrival(floor->physics,eye,floor->level.spawn);
+        if (Vector3DistanceSqr(eye.pos,safe.pos)>1e-8f) player.warp(safe);
+    }
+    if (!state->find(focus) && !floor->level.suites.empty()) focus=floor->level.suites[0].id;
+}
+
+void Game::receive(std::unique_ptr<Prepared> built) {
+    if (built->ticket!=ticket || !state->online) {
+        builder.discard(std::move(built->floor));
+        return;
+    }
+    bool rebuild=floor && !arriving && built->floor->level.key==floor->level.key;
+    if (rebuild && (floor->physics.holding() || changed)) {
+        builder.discard(std::move(built->floor));
+        pendingLayout=true;
+        return;
+    }
+    renderer->upload(*built);
+    pendingLayout=built->revision!=state->revision;
+    activate(std::move(built->floor),rebuild);
+    preparing=false;
+}
+
+void Game::remember() {
+    if (!floor || arriving) return;
+    if (history.size()>=32) history.pop_front();
+    history.push_back({focus,floor->level.key,seated ? standUp : player.eye(),
+                       seated ? flightBeforeSeat : player.flying()});
+}
+
+void Game::jump(Pose pose,bool flying) {
+    repairTarget=-1;
+    chase={};
+    cup.stop();
+    touch.cancel();
+    fingers={};
+    seated=false;
+    seatIndex=-1;
+    release(false);
+    if (!flying) pose=player.arrival(floor->physics,pose,floor->level.spawn);
+    player.warp(pose);
+    player.fly(flying);
+    hit={}; aim={};
+    warp=.94f;
+    lastTravel=clock;
+    blockClick=true;
+    if (frames>0) {
+        audio.sound(Sound::Portal,.7f);
+        effects.emit(Effect::Arrival,pose.pos-up*1.04f);
+    }
+}
+
+void Game::arrive() {
+    arriving=false;
+    focus=destination;
+    const auto &level=floor->level;
+    Pose pose=level.spawn;
+    bool fly=false;
+    if (returning && returning->key==level.key) {
+        pose=returning->eye;
+        fly=returning->flying;
+    } else if (startAtDesk || frames>0) {
+        if (const auto *station=floor->station(focus)) {
+            pose=station->arrival;
+            if (!frames && state->training && !level.suites.empty()) {
+                auto room=std::ranges::find(level.suites,focus,&Suite::id);
+                if (room!=level.suites.end()) pose=room->entry.at({-.5f,1.62f,-.89f},compose(ry(-.12f),rx(-.046f)));
+            }
+        } else if (const auto *person=state->find(focus)) {
+            auto room=std::ranges::find(level.suites,person->root,&Suite::id);
+            if (room!=level.suites.end()) pose=room->entry.at({0,1.62f,2.85f});
+        }
+    }
+    returning.reset();
+    jump(pose,fly);
+    if (const auto *p=state->find(focus)) {
+        if (frames) notify(p->address+"  /  "+p->title);
+        if (state->online && !state->training) {
+            service->submit(Command::forPerson("inspect",*state,*p));
+            inspected=p->id;
+            nextInspect=clock+(p->running ? 2 : 1);
+        }
+    }
+    if (!frames && !options.session.empty() && !state->find(options.session))
+        notify("The requested session is unavailable. Open Dispatch to select an office.",true);
+    if (!frames && !options.capture.empty()) shots=tour(level,options.panorama);
+    if (!frames && state->online && state->people.empty() && options.capture.empty()) open(Page::Spawn);
+}
+
+void Game::go(const string &id,bool rememberPosition) {
+    const auto *p=state->find(id);
+    if (!p) { notify("This destination is no longer available.",true); returning.reset(); return; }
+    if (p->slot<0 || p->root.empty()) {
+        returning.reset();
+        notify("No room is assigned. Opening the session record.");
+        open(Page::Inspect,id);
+        return;
+    }
+    if (rememberPosition) remember();
+    destination=id;
+    if (floor && includes(*floor,id,*state)) {
+        ++ticket;
+        pendingLayout=true;
+        arrive();
+        return;
+    }
+    for (auto it=cache.begin();it!=cache.end();++it) {
+        if (!includes(**it,id,*state)) continue;
+        auto ready=std::move(*it);
+        cache.erase(it);
+        ++ticket;
+        activate(std::move(ready));
+        pendingLayout=true;
+        return;
+    }
+    if (!state->online) {
+        returning.reset();
+        notify("That floor is unavailable while offline.",true);
+        return;
+    }
+    requestFloor(id,true);
+}
+
+void Game::visit(const string &id) {
+    const auto *p=state->find(id);
+    if (!p) { notify("This destination is unavailable.",true); return; }
+    if (!state->online) { go(id); return; }
+    service->submit(Command::forPerson("visit",*state,*p));
+}
+
+void Game::back() {
+    if (history.empty()) { notify("No previous position."); return; }
+    auto prior=std::move(history.back());
+    history.pop_back();
+    returning.reset();
+    if (floor && floor->level.key==prior.key) {
+        if (state->find(prior.session)) focus=prior.session;
+        jump(prior.eye,prior.flying);
+    } else if (state->find(prior.session)) {
+        const auto id=prior.session;
+        returning=std::move(prior);
+        if (!state->online) go(id,false);
+        else visit(id);
+    } else {
+        notify("The previous office has closed.",true);
+    }
+}
+
+void Game::landmark(int index) {
+    if (!floor || index<0 || size_t(index)>=floor->level.landmarks.size()) return;
+    const auto &place=floor->level.landmarks[index];
+    remember();
+    jump(place.eye);
+    notify(place.title);
+}
+
+void Game::attention() {
+    const auto &ids=state->attention;
+    if (ids.empty()) { notify("No requests waiting."); return; }
+    auto last=std::ranges::find(ids,lastRequest);
+    if (last==ids.end() || ++last==ids.end()) last=ids.begin();
+    lastRequest=*last;
+    visit(lastRequest);
+}
+
+void Game::practiceOffice() {
+    if (options.training || state->online) return;
+    discard();
+    service->stop();
+#if defined(__ANDROID__)
+    device::enterTraining();
+#endif
+    options.training=true;
+    options.server.clear();
+    options.session="ses_training01";
+    practice=std::make_unique<Runtime>(options);
+    service=practice.get();
+    state=service->view();
+    revision=0;
+    doorTarget.clear();
+    loadedNote.clear();
+    startAtDesk=true;
+    menu.close();
+}
+
+void Game::reset() {
+    if (!floor || !state->online) return;
+    release(false);
+    changed=false;
+    builder.save(SavedFloor{floor->level.key});
+    requestFloor(focus,true);
+    notify("Facilities is putting the furniture back.");
+}
+
+void Game::cursor(bool enabled) {
+    const bool layout=prefs.touchLayout();
+    if (captured==enabled && usingTouch==layout) return;
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+    if (enabled && !layout) DisableCursor();
+    else if (captured && !usingTouch) {
+        EnableCursor();
+        SetMousePosition(GetScreenWidth()/2,GetScreenHeight()/2);
+    }
+#endif
+    touch.cancel();
+    fingers={};
+    usingTouch=layout;
+    captured=enabled;
+    blockClick=true;
+    aligning=false;
+    aim={};
+    mouseX=mouseY=0;
+}
+
+void Game::open(Page page,string id) {
+    release(false);
+    cursor(false);
+    opened=true;
+    menu.open(page,*state,id.empty() ? focus : id);
+    audio.sound(Sound::Page,.44f);
+}
+
+void Game::decide(const Decision &decision) {
+    switch (decision.action) {
+        case Action::None: return;
+        case Action::Visit: visit(decision.value); break;
+        case Action::Landmark: landmark(decision.number); break;
+        case Action::Equip: equip(Tool(std::clamp(decision.number,0,int(Tool::Count)-1))); break;
+        case Action::DoorTarget:
+            if (const auto *p=state->find(decision.value)) {
+                doorTarget=p->id;
+                equip(Tool::Door);
+                notify("Express door  /  "+p->title);
+            }
+            break;
+        case Action::Prop: spawn(decision.value); break;
+        case Action::Note:
+            loadedNote=decision.value;
+            equip(Tool::Hands);
+            notify(loadedNote.empty() ? "Note cleared." : "Note ready. Aim at an employee to deliver it.");
+            break;
+        case Action::Quit: quit=true; break;
+        case Action::Reset: reset(); break;
+        case Action::Rebuild: if (floor) requestFloor(focus,true); break;
+        case Action::Training: practiceOffice(); break;
+    }
+}
+
+bool Game::runFrame(bool controls) {
+    const bool automated=!options.capture.empty() || !options.scenario.empty();
+    opened=false;
+    float dt=std::clamp(GetFrameTime(),.00001f,.10f);
+    clock+=dt;
+    observe();
+#if !defined(__EMSCRIPTEN__)
+    if (!automated && renderer && targetFps!=prefs.frameLimit) {
+        targetFps=prefs.frameLimit;
+        SetTargetFPS(targetFps);
+    }
+#endif
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+    device::beginFrame();
+    backPressed=device::backPressed();
+#else
+    if (renderer && !automated && prefs.fullscreen!=fullscreen) {
+        ToggleBorderlessWindowed();
+        fullscreen=prefs.fullscreen;
+    }
+    if (!automated && IsKeyPressed(KEY_F11)) prefs.fullscreen=!prefs.fullscreen;
+#endif
+    const bool ready=renderer && floor && menu.page()==Page::Closed && !arriving && !automated;
+    const bool play=ready && controls && IsWindowFocused();
+    cursor(play);
+    const TouchContext context{tool, floor && floor->physics.holding(), player.flying(), wrist>0,
+                               !loadedNote.empty(), !doorTarget.empty(), !state->attention.empty(), thirdPerson, approved};
+#if defined(__ANDROID__)
+    device::desktopMouse(play && !usingTouch);
+#endif
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+    fingers=usingTouch ? touch.update({float(GetScreenWidth()),float(GetScreenHeight())},context,
+                                      device::touches(),play && !device::cancelled()) : TouchFrame{};
+    if (device::cancelled()) fingers.cancelled=true;
+#else
+    fingers=usingTouch ? touch.poll(context,play) : TouchFrame{};
+#endif
+    if (fingers.cancelled) {
+        aim={};
+        aligning=false;
+        blockClick=true;
+        release(false);
+    }
+    if (play) input(dt);
+    else if (ready && (backPressed || IsKeyPressed(KEY_ESCAPE))) open(Page::Settings);
+    else if (!automated && !floor && menu.page()==Page::Closed) {
+        if (IsKeyPressed(KEY_ESCAPE) || backPressed) quit=true;
+        if (trainingShortcut()) practiceOffice();
+        if (renderer && IsKeyPressed(KEY_F1)) open(Page::Help);
+    }
+    if (floor && options.capture.empty()) {
+        simulate(dt);
+        if (benchmark) measure();
+        else if (!options.scenario.empty()) scenario();
+        prepareFrame(dt);
+    }
+
+    BeginDrawing();
+    ClearBackground(rgb(0x202126));
+    if (renderer && floor && !options.capture.empty()) {
+        capture();
+    } else {
+        if (renderer && floor) {
+            renderer->draw(frame,prefs,*floor,*state,effects);
+            if (menu.page()==Page::Closed) {
+                hud();
+                if (usingTouch) touch.draw(renderer->type());
+            }
+        } else welcome();
+        if (renderer && menu.page()!=Page::Closed && !opened) {
+            const Page previous=menu.page();
+            Decision decision=menu.draw(renderer->type(),*service,state,floor ? &floor->level : nullptr,focus,prefs,
+                                        menuNotice(notifications,clock));
+            decide(decision);
+            if (!automated && previous==Page::Settings && menu.page()!=previous) builder.save(prefs);
+            audio.volume(prefs.volume);
+        }
+        if (renderer) overlay();
+    }
+    EndDrawing();
+    if (floor && benchmark) {
+        benchmark->present(focus,arriving);
+        if (benchmark->done()) quit=true;
+    }
+    if (floor) {
+        ++frames;
+        if (options.frameLimit && frames>=options.frameLimit) quit=true;
+    }
+    if (!floor && (automated || options.frameLimit) && clock>36)
+        throw std::runtime_error("The office did not finish loading.");
+    return !quit;
+}
+
+#if !defined(__EMSCRIPTEN__)
+int Game::loop() {
+    while (!WindowShouldClose() && runFrame(true)) {}
+    cursor(false);
+    if (benchmark) {
+        if (!benchmark->done()) throw std::runtime_error("Performance run ended early.");
+        benchmark->report();
+    }
+    return result;
+}
+#endif
+
+} // namespace office

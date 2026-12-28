@@ -1,0 +1,59 @@
+#+build linux
+#module admintool
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+// FTLC supplies its own headers and cannot link the prebuilt physics and Formula objects.
+run_quick :: proc(args: []string) -> cli.Exit {
+	if len(args) > 1 {
+		_ = os.write_standard_error("Usage: admintool quick [mesh | props | staff | grumbo_model | skinning | tools | syntax]\n")
+		return .Usage
+	}
+	build := new_build() or { return .Failed }
+	defer _ = os.remove_all(build.dir)
+	includes := os.get_env("FTLC_INCLUDES", context.temp_allocator)
+	if includes == "" do return toolbox.done("Enter nix develop to use FTLC")
+	paths := strings.fields(includes, context.temp_allocator) or_else nil
+	flags := compile_flags(build)
+	env := isolated_env(build.dir)
+	if env == nil do return toolbox.done("Cannot isolate the tests")
+	matched := false
+	for name in ([]string {"mesh", "props", "staff", "grumbo_model", "skinning", "tools", "syntax"}) {
+		if len(args) == 1 && args[0] != name do continue
+		matched = true
+		cmd := collections.array_make(string, 64, context.temp_allocator)
+		_ = collections.append_slice(&cmd, []string {"ftlc", "--cache=off", "-j", "4"})
+		_ = collections.append_slice(&cmd, flags[1:])
+		_ = collections.append_slice(&cmd, paths)
+		if name == "syntax" {
+			files := sources("native", ".cpp", false) or { return .Failed }
+			_ = collections.append_slice(&cmd, []string {"-DNDEBUG", "-fsyntax-only"})
+			_ = collections.append_slice(&cmd, files)
+			if !run_command(collections.to_slice(&cmd), env) do return .Failed
+			continue
+		}
+		exe := fmt.temp("{}/{}", build.dir, name)
+		_ = collections.append_slice(&cmd, []string {
+			"-o", exe, fmt.temp("native/{}.cpp", name), fmt.temp("tests/{}.cpp", name),
+		})
+		if name == "staff" || name == "tools" || name == "grumbo_model" || name == "skinning" {
+			_ = collections.append(&cmd, "native/mesh.cpp")
+		}
+		if name == "skinning" {
+			_ = collections.append_slice(&cmd, []string {"native/grumbo_model.cpp", "native/staff.cpp"})
+		}
+		if name == "tools" {
+			_ = collections.append_slice(&cmd, []string {
+				"native/sidearm.cpp", "native/magnet.cpp", "native/locksmith.cpp", "native/stationery.cpp",
+			})
+		}
+		if !run_command(collections.to_slice(&cmd), env) || !run_command({"timeout", "30s", exe}, env) do return .Failed
+	}
+	if !matched do return toolbox.done("Choose mesh, props, staff, grumbo_model, skinning, tools or syntax")
+	return .Done
+}

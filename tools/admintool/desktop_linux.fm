@@ -1,0 +1,61 @@
+#module admintool
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+run_portable :: proc(args: []string) -> cli.Exit {
+	release := len(args) == 1 && args[0] == "release"
+	if len(args) != 0 && !release {
+		_ = os.write_standard_error("Usage: admintool portable [release]\n")
+		return .Usage
+	}
+	inputs := os.get_env("SA_INPUTS", context.temp_allocator)
+	if inputs == "" do return toolbox.done("Set SA_INPUTS to the result of nix build .#desktop-inputs")
+	version := build_number() or { return .Failed }
+	dir := "build/desktop"
+	mode := "Debug"
+	if release {
+		dir = "build/portable"
+		mode = "Release"
+	}
+	if !run_command({
+		"cmake", "-S", "desktop", "-B", dir, "-G", "Ninja",
+		fmt.temp("-DCMAKE_BUILD_TYPE={}", mode), fmt.temp("-DSA_BUILD={}", version),
+		fmt.temp("-DSA_INPUTS={}", inputs), "-DCMAKE_C_FLAGS_DEBUG=-O0", "-DCMAKE_CXX_FLAGS_DEBUG=-O0",
+	}) do return .Failed
+	if !run_command({"cmake", "--build", dir, "--parallel", "4"}) do return .Failed
+	if !run_command({"ctest", "--test-dir", dir, "--output-on-failure"}) do return .Failed
+	if release {
+		exe := fmt.temp("{}/{}", dir, UPDATE_LINUX)
+		headers := publish_command({"readelf", "-d", "-l", exe}) or { return .Failed }
+		if !strings.contains(headers, "/lib64/ld-linux-x86-64.so.2") || strings.contains(headers, "/nix/store/") {
+			return toolbox.done("portable: use the target system toolchain for the Linux release")
+		}
+		for library in ([]string {"libstdc++", "libgcc_s", "libsodium", "libraylib", "libJolt", "libwebp", "libsqlite"}) {
+			if strings.contains(headers, library) do return toolbox.done(fmt.temp("portable: link {} statically", library))
+		}
+	}
+	return .Done
+}
+
+run_desktop_inputs :: proc(args: []string) -> cli.Exit {
+	if len(args) != 1 || args[0] == "" {
+		_ = os.write_standard_error("Usage: admintool desktop-inputs <directory>\n")
+		return .Usage
+	}
+	out := args[0]
+	if !make_directory(out) do return .Failed
+	build := Build {trame = os.get_env("TRAME", context.temp_allocator)}
+	if build.trame == "" do return toolbox.done("Enter nix develop to set TRAME")
+	if !run_command(formula_command(build, "build", "src", {
+		"--emit", "obj", "--release", "-o", fmt.temp("{}/client_linux.o", out),
+	})) do return .Failed
+	if !run_command({"bun", "test", "./macos/tests", "./web/tests"}) do return .Failed
+	if !run_command({"bun", "build", "macos/worker.mjs", "--format=iife", "--target=browser",
+		"--outfile", fmt.temp("{}/worker.js", out)}) do return .Failed
+	return toolbox.ended(run_command({"rsvg-convert", "-w", "1024", "-h", "1024", "assets/superadmin.svg",
+		"-o", fmt.temp("{}/Superadmin.png", out)}))
+}

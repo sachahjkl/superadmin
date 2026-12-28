@@ -7,9 +7,34 @@ Office jokes must never submit a prompt, grant permission or delete work by acci
 Addresses must survive new work, layout edits and server reconnections. Put rapid access in the player's hands.
 Keep the building legible at walking speed, and make every important action accessible without a walk.
 
+The Nix package uses store paths for fonts and artwork. Portable builds link both into the executable.
+The optional server plugin has a separate output so a server does not need the game.
+Keep the same dependencies for the development and release builds.
+FTLC can check all translation units and run the self-contained geometry tests. Clang links the complete program
+because Formula and the physics library supply native objects. Verify both paths against the same tests.
+The installed game can start from the desktop, from Tower or on an Android device. Resolve assets independently of the current
+directory. The server plugin ships only its entry points. Tests and type declarations stay on the build host.
+Run its live HTTP checks on a private server. A normal build needs no running OpenCode instance.
+
 ## File Index
 
 - [Building](building.md): permanent addresses, staffing, locomotion and persistent changes.
+- [Executive office](executive.md): the throne, command wall and safe access to sessions.
 - [Scene](scene.md): the look of the office, interaction, materials and simulation.
+- [Player](player.md): camera placement, floating hands, strikes and rubber stamp impressions.
+- [Field repairs](repairs.md): robot impacts, desk recovery and collision sounds.
+- [Facilities](facilities.md): Grumbo's errands and separation from real sessions.
+- [Grumbo](grumbo-model.md): character proportions, movement and hand-held props.
+- [Layout](layout.md): control layout, input devices and settings.
+- [Articulated surfaces](skinning.md): continuous joints for moving and fallen characters.
+- [Portraits](portraits.md): how to fit hair, eyes and facial detail to the skull.
+- [Ceramic mugs](ceramic.md): the cup, wrist motion, liquid surface and spills.
 - [OpenCode](opencode.md): authority, synchronization, identity and safe commands.
+- [Snapshots](snapshots.md): changes to the office view during long conversations.
 - [Transport](transport.md): the worker boundary and packet lifetimes.
+- [Android](android.md): native activity, controls, service connection and packaging.
+- [macOS](macos.md): the Apple silicon application and the shared service worker.
+- [Private updates](updates.md): CI artifacts, local signing and platform installers.
+- [Browser](browser.md): web input, the render loop, storage and hosting.
+- [Browser build](browser-build.md): linking the shared office for WebAssembly.
+- [Browser transport](browser-transport.md): direct connections to an OpenCode server.
