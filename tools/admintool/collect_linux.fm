@@ -72,7 +72,8 @@ collect_master :: proc() -> (sha: string, ok: bool) {
 
 collect_repo_matches :: proc(repository: json.Value) -> bool {
 	return json.integer(repository, "id") == COLLECT_REPOSITORY_ID &&
-		json.text(repository, "full_name") == COLLECT_REPOSITORY
+		json.text(repository, "full_name") == COLLECT_REPOSITORY &&
+		!json.boolean(repository, "fork", default = true)
 }
 
 collect_run :: proc(sha: string) -> (selected: Collect_Run, ok: bool) {
@@ -193,7 +194,7 @@ run_collect :: proc(args: []string) -> cli.Exit {
 		return .Usage
 	}
 	repository := collect_json(COLLECT_API) or { return toolbox.done("collect: cannot query repository") }
-	if !collect_repo_matches(repository) || !json.boolean(repository, "private") || json.boolean(repository, "fork", default = true) {
+	if !collect_repo_matches(repository) {
 		return toolbox.done("collect: unexpected repository")
 	}
 	sha := collect_master() or { return toolbox.done("collect: cannot identify master") }

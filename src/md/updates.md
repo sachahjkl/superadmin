@@ -1,12 +1,13 @@
-# Private updates
+# Signed updates
 
-Keep the source and build artifacts in the owner's private GitHub repository. The photographs in
-the game belong to the owner. Never include a GitHub access token, signing key or service password
-in a client. No update request uses an OpenCode origin or sends information about a session.
+The source, GitHub Actions artifacts and Nix build outputs are public. The owner approved the
+finished portrait and hand cutouts for distribution with the game. Keep the original photographs,
+player data, access tokens, signing keys and service passwords out of Git and all build inputs.
+No update request uses an OpenCode origin or sends information about a session.
 
-The office artwork includes private photographs. A machine can use a public Nix cache to download
-dependencies. Disable the post-build hook for this flake. Otherwise a local build can publish its
-entire closure, including images and binaries. Never add a cache upload step to the workflow.
+Let each builder use its configured Nix cache. Workhorse uploads public outputs through its
+post-build hook. The workflow needs no cache credentials. Access to the hosted office and the
+signed update channel remains separate from access to the code and build outputs.
 
 Use the successful master build number as the update sequence, offset by four to preserve the first
 local APK versions. All three builds share the same sequence. A retry of one run keeps its number.
@@ -28,8 +29,10 @@ client on its target system. Use the same CMake targets for the embedded files a
 Link the Linux release against the runner's GNU C library. Keep its update verifier and C++
 runtime in the executable. Check the ELF dependencies before uploading.
 
-A user service on workhorse reads the private repository through its existing GitHub CLI.
-It accepts only the build workflow for the current master commit after a successful push.
+A user service on workhorse reads GitHub through the host's GitHub CLI. Repository visibility
+can change without changing who owns a build. Match the repository ID and full name and reject
+forks. Accept only the build workflow for a successful push of the current master commit.
+Pull request builds never authorize a signature, even if they produce the same file names.
 Upload the three files directly with the GitHub artifact action. Check their sizes and hashes
 against the records for that run. Never unpack a workflow archive or execute an artifact on the
 signing host as part of publication. A missing, ambiguous or incomplete set leaves the old
@@ -56,4 +59,4 @@ The full Nix build remains immutable and independent of the update channel.
 
 On Apple silicon, ship `Superadmin-macos-arm64.zip` with a native application. Sparkle consumes the
 signed appcast enclosures. Let the player finish an office visit before a restart. No client needs
-access to the private GitHub API.
+access to the GitHub API.

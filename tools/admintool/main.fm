@@ -31,7 +31,7 @@ main :: proc() {
 		{name = "desktop-inputs", usage = "<directory>: prepare the desktop client and artwork", run = run_desktop_inputs},
 		{name = "portable", usage = "[release]: build and test the single-file Linux game", run = run_portable},
 		{name = "publish", usage = "<directory> <build> <keys> <output>: sign and publish a verified CI build", run = run_publish},
-		{name = "collect", usage = "<keys> <output>: publish a successful private master build", run = run_collect},
+		{name = "collect", usage = "<keys> <output>: publish a successful master build", run = run_collect},
 		{name = "quick", usage = "[mesh | props | staff | grumbo_model | skinning | tools | syntax]: check native changes with FTLC", run = run_quick},
 		{name = "test", usage = "Run the fast tests", run = run_test},
 		{name = "plugin", usage = "[http]: check room allocation and optionally test a private server", run = run_plugin},

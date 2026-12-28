@@ -35,7 +35,7 @@ Run its live HTTP checks on a private server. A normal build needs no running Op
 - [Transport](transport.md): the worker boundary and packet lifetimes.
 - [Android](android.md): native activity, controls, service connection and packaging.
 - [macOS](macos.md): the Apple silicon application and the shared service worker.
-- [Private updates](updates.md): CI artifacts, local signing and platform installers.
+- [Signed updates](updates.md): public builds, local signing and platform installers.
 - [Browser](browser.md): web input, the render loop, storage and hosting.
 - [Browser build](browser-build.md): linking the shared office for WebAssembly.
 - [Browser transport](browser-transport.md): direct connections to an OpenCode server.

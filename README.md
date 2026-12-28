@@ -2,9 +2,21 @@
 
 Run your OpenCode sessions from a first-person office. Visit employees, assign work and jump to requests that need you.
 
-## Install a private build
+## Try Superadmin
 
-Connect to Tailscale. Open the [download directory](https://workhorse.panthera-python.ts.net/superadmin-updates/).
+On x86-64 Linux with Nix flakes enabled, run the training office from the public repository:
+
+```sh
+nix run --accept-flake-config github:sachahjkl/superadmin -- --training
+```
+
+You can also [build from source](#build-and-run) or download a [GitHub Actions artifact](https://github.com/sachahjkl/superadmin/actions/workflows/build.yml).
+Sign in to GitHub to download an artifact. The Android artifact is unsigned.
+If you already use the signed Android app, install updates from the same channel to keep your saved servers.
+
+## Signed downloads
+
+If you have access to the owner's Tailscale network, open the [download directory](https://workhorse.panthera-python.ts.net/superadmin-updates/).
 The `build` field in [latest.json](https://workhorse.panthera-python.ts.net/superadmin-updates/latest.json) identifies the current directory.
 
 - **Android 9 or later:** Open `Superadmin.apk`. To keep your saved servers, install it over the previous release.
@@ -17,11 +29,15 @@ The `build` field in [latest.json](https://workhorse.panthera-python.ts.net/supe
 - **Apple silicon, macOS 14 or later:** Open `Superadmin-macos-arm64.zip`. Move **Superadmin** to **Applications**.
   The app has an ad hoc signature and no Apple notarization. If macOS blocks the first launch, verify the download first.
   Use **System Settings → Privacy & Security → Open Anyway** for this app. Sparkle checks for updates during live play.
-- **Browser:** Open [Superadmin](https://superadmin.sacha.house) and sign in to the site.
-  To connect to workhorse, allow local network access and enter `https://workhorse.panthera-python.ts.net:9443`.
-  Reload the page to use a new deployment.
 
 The clients need no GitHub token. If workhorse is offline, you can still open the training office.
+
+## Hosted office
+
+Open [Superadmin](https://superadmin.sacha.house) and sign in with the site password.
+Training needs only this password. A live connection to workhorse also needs Tailscale and the OpenCode password.
+Allow local network access and enter `https://workhorse.panthera-python.ts.net:9443`.
+Reload the page to use a new deployment.
 
 ## Start in training
 
@@ -182,7 +198,8 @@ On Linux, use `--no-audio` to start without an audio device.
 ## Build and run
 
 Use x86-64 Linux with Nix flakes enabled. Start each block in a fresh shell at the repository root.
-The artwork includes private photographs. Accept this flake's settings to disable automatic cache uploads.
+The flake offers the [Froment binary cache](https://cache.froment.software) for downloads.
+Only builders with an upload service publish their outputs. Keep credentials and original photographs outside the checkout.
 
 ### Linux (Wayland or X11)
 
@@ -198,7 +215,7 @@ Enable `programs.nix-ld.enable` on the host. From the repository root, install t
 
 ```sh
 install -Dm700 ~/Downloads/superadmin-linux-x86_64 ~/.local/bin/superadmin-linux-x86_64
-nix profile add --accept-flake-config --option post-build-hook '' .#launcher
+nix profile add --accept-flake-config .#launcher
 superadmin --version
 ```
 
@@ -236,12 +253,13 @@ Open the site in a browser with WebGL 2, workers and shared WebAssembly memory.
 Opening the HTML file directly cannot provide isolation. For live play, allow the game's origin in OpenCode's CORS settings.
 The browser connects directly to OpenCode. If HTTPS blocks an HTTP server as mixed content, use the server's HTTPS origin.
 
-### Private releases
+### Signed updates
 
-Push to `master` to build all three downloads. GitHub stores unsigned Android packages and native desktop builds.
-The workhorse service checks the repository, current commit, workflow result and artifact digests.
-It signs the APK, the Linux update manifest and the Mac update archive locally.
-See [private updates](src/md/updates.md) for the trust boundary and file names.
+GitHub Actions builds all three downloads on pushes to `master` and on pull requests.
+The workhorse service signs only successful pushes to the current `master` commit of `sachahjkl/superadmin`.
+It checks the repository ID, workflow, commit and artifact digests.
+It signs the APK, the shared update manifest and the Mac update archive locally.
+See [signed updates](src/md/updates.md) for the checks and file names.
 
 Use `./build/admintool portable` in `nix develop --accept-flake-config .#desktop` for a debug build with embedded assets.
 The CI release uses the target system compiler. The Apple silicon runner also verifies the application signature.

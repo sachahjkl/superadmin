@@ -1,8 +1,6 @@
 {
   description = "Run OpenCode sessions from a first-person office";
   nixConfig = {
-    # The artwork and executables contain private photographs.
-    post-build-hook = "";
     extra-substituters = ["https://cache.froment.software"];
     extra-trusted-public-keys = ["homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg="];
   };

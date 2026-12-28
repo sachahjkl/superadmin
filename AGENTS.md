@@ -7,7 +7,9 @@ Use raylib and Jolt in the native scene. The optional OpenCode extension runs in
 
 ## Development
 
-- Keep releases, photographs and Nix outputs private. Accept the flake settings to disable automatic cache uploads.
+- Treat the repository, CI artifacts and Nix outputs as public. Use the host's normal cache settings.
+- Include only the finished artwork. Keep original photographs, session data, credentials and signing keys out of build inputs.
+- Publish signed updates from workhorse over Tailscale. Keep the hosted office behind its own login.
 - Enter `nix develop --accept-flake-config`. Run `./build.sh` to build the Formula tool and the game.
 - Use `./build/admintool test` for fast tests and `./build/admintool check` before delivery.
 - Run graphics tests only on isolated, headless displays. Use an isolated service for mutation tests.

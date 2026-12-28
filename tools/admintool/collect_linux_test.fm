@@ -5,6 +5,26 @@
 fmt :: #import "std:format"
 #import "std:testing"
 
+@(test)
+collect_requires_original_repository :: proc(t: ^testing.T) {
+	cases := []struct {text: string, matches: bool} {
+		{`{"id":1515277674,"full_name":"sachahjkl/superadmin","fork":false,"private":false}`, true},
+		{`{"id":1515277674,"full_name":"sachahjkl/superadmin","fork":false,"private":true}`, true},
+		{`{"id":1515277674,"full_name":"sachahjkl/superadmin","fork":false}`, true},
+		{`{"id":1515277674,"full_name":"sachahjkl/superadmin","fork":true,"private":true}`, false},
+		{`{"id":1515277674,"full_name":"sachahjkl/superadmin","private":true}`, false},
+		{`{"id":1515277674,"full_name":"sachahjkl/superadmin","fork":"false","private":true}`, false},
+		{`{"id":1515277674,"full_name":"sachahjkl/superadmin","fork":null,"private":true}`, false},
+		{`{"id":1515277675,"full_name":"sachahjkl/superadmin","fork":false,"private":true}`, false},
+		{`{"id":1515277674,"full_name":"other/superadmin","fork":false,"private":true}`, false},
+	}
+	for item in cases {
+		value, err := json.parse(transmute([]u8) item.text, allocator = context.temp_allocator)
+		assert(err.kind == .None)
+		testing.expect(t, collect_repo_matches(value) == item.matches)
+	}
+}
+
 fixture_artifact :: proc(id: int, name: string, branch := "master") -> string {
 	return fmt.temp(`{{"id":{},"name":"{}","size_in_bytes":8123,"expired":false,
 "archive_download_url":"https://api.github.com/repos/sachahjkl/superadmin/actions/artifacts/{}/zip",
