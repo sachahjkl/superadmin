@@ -106,6 +106,8 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"56-lower",office,67,Tool::Coffee,true,false,Page::Closed,{},Moment::Lower},
         {"57-spill",office,67,Tool::Coffee,true,false,Page::Closed,{},Moment::Spill},
         {"58-third",lookAt({-1.6f,1.62f,4.63f},{.53f,1.04f,-4.68f}),69,Tool::Grab,true,false,Page::Closed,{},Moment::Chase},
+        {"teleport-first",atrium,73,Tool::Hands,true,true,Page::Closed,{},Moment::TeleportFirst},
+        {"teleport-third",lookAt({-1.6f,1.62f,4.63f},{.53f,1.04f,-4.68f}),69,Tool::Grab,true,false,Page::Closed,{},Moment::TeleportThird},
         {"59-ink",ink,53,Tool::Baton,true,true,Page::Closed,{},Moment::Stamp},
         {"pistol-fire",ink.at({0,0,1.2f}),69,Tool::Pistol,true,false,Page::Closed,{},Moment::HipFire},
         {"pistol-outside",ink.at({0,0,1.2f}),69,Tool::Pistol,true,false,Page::Closed,{},Moment::OutsideFire},
@@ -163,7 +165,7 @@ void Game::capture() {
     }
     if (s.moment==Moment::Spill) cup.jolt(1);
     muzzle=s.moment==Moment::Recoil ? .96f : 0.f;
-    thirdPerson=s.moment==Moment::Chase || s.moment==Moment::OutsideFire;
+    thirdPerson=s.moment==Moment::Chase || s.moment==Moment::OutsideFire || s.moment==Moment::TeleportThird;
     if (s.moment==Moment::HipFire || s.moment==Moment::OutsideFire || s.moment==Moment::Spall) {
         if (hit.kind!=HitKind::Wall) throw std::runtime_error("Missing surface for a pistol shot.");
         prepareFrame(0);
@@ -214,7 +216,8 @@ void Game::capture() {
     if (!frame.avatar) frame.eye=s.eye;
     frame.fov=s.fov;
     frame.time=1.46;
-    frame.warp=0;
+    if (s.moment==Moment::TeleportFirst) frame.teleport={.24f};
+    if (s.moment==Moment::TeleportThird) frame.teleport={.745f};
     frame.highlight=-1;
     frame.showWeapon=s.hands && !frame.avatar;
     frame.instant=true;
@@ -314,6 +317,7 @@ void Game::scenario() {
     switch (scenarioStep) {
         case 0: {
             expect(leader!=level.stations.end(),"missing initial office");
+            expect(teleportStart<0,"training started with a teleport");
             const auto &g=floor->grumbo;
             expect(g.index==int(level.stations.size()),"Grumbo replaced a workstation");
             player.warp(lookAt(g.feet+V{-.55f,1.37f,1.26f},floor->staff[g.index].bones[Chest].pos));
@@ -496,6 +500,7 @@ void Game::scenario() {
         }
         case 7: {
             if (state->pins[1]!="ses_training30") return;
+            expect(teleportStart<0,"the floor rebuild started a teleport");
             auto door=std::ranges::find(level.objects,Use::Shortcut,&Entity::use);
             expect(door!=level.objects.end() && door->person==state->pins[1],"rebuilding the floor lost the express door");
             auto box=std::ranges::find(level.objects,scenarioID,&Entity::key);
@@ -513,11 +518,13 @@ void Game::scenario() {
         case 8:
             if (focus!="ses_training30") return;
             expect(level.projectID==state->find(focus)->projectID,"door took the player to the wrong department");
+            expect(teleportStart==clock,"the express door did not start a teleport on arrival");
             back();
             advance();
             break;
         case 9: {
             if (focus!="ses_training01") return;
+            expect(teleportStart==clock,"return travel did not start a teleport on arrival");
             expect(Vector3Distance(player.eye().pos,scenarioOrigin.pos)<.034f &&
                    std::abs(Vector4DotProduct(player.eye().rot,scenarioOrigin.rot))>.9999f,"return lost position or view");
             look();
@@ -553,6 +560,7 @@ void Game::scenario() {
 
             jump(destination);
             expect(close(player.eye(),destination),"clear destination changed the view");
+            expect(teleportStart==clock,"the jump and the scan did not start together");
             remember();
             jump(exit);
             const int chair=int(level.objects.size());
@@ -612,6 +620,7 @@ void Game::scenario() {
                    "third person changed the interaction ray");
             press(KEY_F5);
             expect(!thirdPerson,"cannot return to first person");
+            expect(teleportStart<0,"the lift or camera switch started a teleport");
             use();
             expect(seated && seatIndex==hit.index && frame.wall.count()>1,"cannot browse the wall from the throne");
             advance();

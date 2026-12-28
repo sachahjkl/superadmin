@@ -134,7 +134,7 @@ struct Effect {
 Clip makeEffect(Sound sound) {
     constexpr std::array lengths{
         .20f, .19f, .23f, .30f, .22f, .22f, .48f, .45f, .69f, .31f,
-        .33f, .23f, .32f, .19f, .65f, .54f, .13f, .59f, .39f, .76f, 1.08f,
+        .33f, .23f, .32f, .19f, .86f, .54f, .13f, .59f, .39f, .76f, 1.08f,
         .35f, 1.42f, 2.92f, 1.18f, 1.71f, .16f, 1.35f, .76f, .49f, 1.40f,
         .25f, .57f, .13f, 1.57f, 1.30f, .18f, .35f, .32f, .45f, .23f, .19f,
         .258f, .80f, .20f, .31f, .16f, .28f
@@ -249,10 +249,11 @@ Clip makeEffect(Sound sound) {
         room = .10f;
         break;
     case Sound::Portal:
-        e.texture(0, .60f, .45f, .022f, .42f, .08f, .32f, 18);
-        e.tone(0, .61f, .30f, 1170, 96, .29f, .035f, .15f);
-        e.tone(.025f, .53f, .23f, 81, 448, .23f, .041f, .14f);
-        e.chime(.21f, .14f, 631, .40f);
+        e.texture(0, .74f, .49f, .022f, .42f, .18f, .38f, 7);
+        e.tone(0, .34f, .26f, 94, 960, .28f, .045f, .21f);
+        e.tone(.28f, .48f, .29f, 770, 73, .24f, .016f, .083f);
+        e.chime(.49f, .13f, 587, .36f);
+        e.chime(.56f, .08f, 881, .29f);
         room = .27f;
         break;
     case Sound::Page:
@@ -812,6 +813,10 @@ struct Mixer {
             emitter.pos.y += 3.f * unit((time - .44f) / .64f);
         }
         Spatial source = locate(emitter);
+        if (emitter.sound == Sound::Portal) {
+            // Cross the listener at the scan reversal, then settle in the centre.
+            source.pan = .77f * wave((time-.30f)/1.04f) * unit((.83f-time)/.29f);
+        }
         if (emitter.sound == Sound::Printer) {
             const float carriage = unit((time - .10f) / .08f) * unit((1.17f - time) / .12f);
             source.pan = std::clamp(source.pan + .12f * carriage * wave(time / .27f), -1.f, 1.f);

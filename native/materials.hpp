@@ -106,6 +106,7 @@ out vec4 finalColor;
 uniform vec3 eye;
 uniform float clockTime;
 uniform int inHand;
+uniform vec2 playerScan;
 uniform int lightCount;
 uniform vec4 bulbs[16];
 uniform vec4 energy[16];
@@ -624,6 +625,20 @@ void main() {
         float excess=max(0.,peak-.68);
         float white=.68+.32*excess/(.32+excess);
         color*=min(1.,white/max(peak,.0001));
+    }
+    if (playerScan.y>0.) {
+        // World cells give adjacent meshes one continuous, broken scan edge.
+        vec3 cell=floor(position*vec3(39.,92.,39.));
+        float seed=fract(dot(cell,vec3(.1031,.317,.713)));
+        seed=fract(seed*(seed+31.7));
+        float distanceBelow=playerScan.x-position.y;
+        if (distanceBelow<(seed-.5)*.24) discard;
+        float band=1.-smoothstep(.015,.23,abs(distanceBelow));
+        vec3 glowColor=mix(vec3(.24,.36,1.),vec3(.12,1.,.98),seed);
+        color=mix(color,glowColor,band);
+        color+=band*band*vec3(.5,.8,1.);
+        color+=glowColor*rim*.58*playerScan.y;
+        alpha=max(alpha,band);
     }
     finalColor=vec4(max(vec3(.001),color),alpha);
 }

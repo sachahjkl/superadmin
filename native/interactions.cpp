@@ -116,7 +116,7 @@ void Game::executive(bool enter) {
     const auto dest=std::ranges::find(places,enter ? "Executive office" : "Atrium",&Destination::title);
     if (dest==places.end()) return;
     audio.sound(Sound::Lift,.7f);
-    landmark(int(dest-places.begin()));
+    landmark(int(dest-places.begin()),Arrival::Place);
 }
 
 void Game::recall() {

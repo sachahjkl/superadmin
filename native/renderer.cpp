@@ -376,6 +376,8 @@ struct Renderer::Impl {
     std::array<Monitor,ScreenSlots::capacity> monitors;
     vector<int> moving,fallen;
     vector<Draw> opaque,glass,shadows;
+    size_t playerOpaque=0,playerGlass=0,playerShadows=0;
+    Vector2 scan{};
     const Floor *sunFloor=nullptr;
     V sunCentre{};
     double nextSun=-1;
@@ -537,8 +539,17 @@ struct Renderer::Impl {
         },[&](int i) { if (!floor.physics.fallen(i)) person(i); });
         for (int i:fallen) if (i!=floor.grumbo.index) person(i);
         if (floor.grumbo.index>=0) person(floor.grumbo.index);
+        // The player ends each batch. Switch uniforms once for the whole avatar.
+        playerOpaque=opaque.size();
+        playerGlass=glass.size();
+        playerShadows=shadows.size();
+        scan={};
         if (frame.avatar) {
             const auto &actor=*frame.avatar;
+            if (frame.teleport.active()) {
+                const float hip=actor.poses[avatar::Torso].pos.y;
+                scan={frame.teleport.height(hip),frame.teleport.strength()};
+            }
             const auto drawPart=[&](int part) {
                 const auto &pose=actor.poses[part];
                 queue(body[part],pose,pose.pos,.66f,12,1,0);
@@ -560,7 +571,9 @@ struct Renderer::Impl {
         depth.set("viewProjection",vp);
         depth.set("ceiling",ceiling);
         int loc=depth.location("world"),bones=depth.location("bones[0]");
-        for (const auto &d:shadows) {
+        for (size_t i=0;i<shadows.size();++i) {
+            if (i==playerShadows && scan.y>0) depth.set("ceiling",std::min(ceiling,scan.x));
+            const auto &d=shadows[i];
             d.position(loc,bones);
             d.model->solid.draw();
         }
@@ -710,7 +723,10 @@ struct Renderer::Impl {
         int bones=material.location("bones[0]");
         float glow=-1,accent=-1;
         if (transparent) rlDisableDepthMask();
-        for (auto &entry:list) {
+        const auto first=transparent ? playerGlass : playerOpaque;
+        for (size_t i=0;i<list.size();++i) {
+            if (i==first && scan.y>0) material.set("playerScan",scan);
+            const auto &entry=list[i];
             entry.position(pose,bones);
             if (glow!=entry.glow) {
                 glow=entry.glow;
@@ -729,6 +745,7 @@ struct Renderer::Impl {
             mesh.draw();
             if (entry.damaged && !transparent) material.set("damagedParts",0);
         }
+        if (scan.y>0 && first<list.size()) material.set("playerScan",Vector2{});
         if (transparent) rlEnableDepthMask();
         rlDisableVertexArray();
         rlDisableShader();
@@ -898,9 +915,11 @@ struct Renderer::Impl {
         if (level.clockCase>=0 && floor.physics.present(level.clockCase))
             hands(clockDial(floor.physics.object(level.clockCase)));
         rlEnd();
-        for (const auto &d:opaque) for (const auto &mark:d.model->marks) {
+        for (size_t i=0;i<opaque.size();++i) for (const auto &mark:opaque[i].model->marks) {
+            const auto &d=opaque[i];
             if (mark.face==Imprint::Face::Halo && !floor.lights) continue;
             auto pose=d.pose*mark.pose;
+            if (i>=playerOpaque && scan.y>0 && pose.pos.y>scan.x) continue;
             if (view.reads(pose,mark.size,mark.size.y*209.f)) imprint(mark,pose);
         }
         floor.visibility.signs.query([&](V p,float r) { return view.sees(p,r,36); },[&](int i) {
@@ -955,6 +974,45 @@ struct Renderer::Impl {
         rlEnableColorBlend();
     }
 
+    void scanRings(const Frame &frame) const {
+        V centre=frame.avatar->poses[avatar::Torso].pos;
+        centre.y=scan.x;
+        const V side=rotate(frame.eye.rot,{1,0,0});
+        const auto vertex=[&](V p,Color c) {
+            rlColor4ub(c.r,c.g,c.b,static_cast<unsigned char>(c.a*scan.y));
+            rlVertex3f(p.x,p.y,p.z);
+        };
+        rlDisableDepthMask();
+        rlDisableBackfaceCulling();
+        rlBegin(RL_QUADS);
+        for (int i=0;i<96;++i) {
+            const float angle=i*PI/48+frame.teleport.phase*1.7f;
+            const V a{std::cos(angle),0,std::sin(angle)};
+            const V b{std::cos(angle+PI/48),0,std::sin(angle+PI/48)};
+            const auto band=[&](float inner,float outer,Color from,Color to) {
+                vertex(centre+a*inner,from);
+                vertex(centre+b*inner,from);
+                vertex(centre+b*outer,to);
+                vertex(centre+a*outer,to);
+            };
+            band(.28f,.52f,rgb(0x356cff,0),rgb(0x12dfff,140));
+            band(.52f,.54f,rgb(0x89ffff),rgb(0xedffff));
+            band(.54f,.64f,rgb(0x24bdff,128),rgb(0x604aff,0));
+            if (i%12<8) band(.67f,.683f,rgb(0x807aff),rgb(0x58eaff));
+            const float seed=float((i*37)%97)/97;
+            const V point=centre+a*(.36f+seed*.29f)+up*(float((i*61)%97)/97*.58f);
+            const V tail=point+up*(.018f+.12f*seed);
+            vertex(point-side*.006f,rgb(0x9fffff));
+            vertex(point+side*.006f,rgb(0x9fffff));
+            vertex(tail+side*.003f,rgb(0x516aff,0));
+            vertex(tail-side*.003f,rgb(0x516aff,0));
+        }
+        rlEnd();
+        rlDrawRenderBatchActive();
+        rlEnableBackfaceCulling();
+        rlEnableDepthMask();
+    }
+
     void finish(const Frame &frame,const Settings &settings,const View &view) {
         constexpr Vector2 clip{1.f/nearPlane,1.f/farPlane};
         if (settings.occlusion) {
@@ -987,7 +1045,7 @@ struct Renderer::Impl {
         lens.set("texel",Vector2{1.f/width,1.f/height});
         lens.set("effects",int(settings.effects));
         lens.set("ao",int(settings.occlusion));
-        lens.set("warp",frame.warp);
+        lens.set("flight",frame.teleport.flight());
         lens.set("gain",settings.brightness);
         if (settings.occlusion) {
             lens.set("clip",clip);
@@ -1016,11 +1074,13 @@ struct Renderer::Impl {
         BeginMode3D(view.camera);
         setup(frame,settings,floor,state,view,gallery);
         const auto arcs=paint(opaque,false);
-        if (frame.avatar && frame.tool==Tool::Coffee)
+        if (frame.avatar && frame.tool==Tool::Coffee &&
+            (scan.y==0 || frame.avatar->poses[frame.avatar->right].pos.y+.09f<scan.x))
             coffee(frame,settings,frame.avatar->tool,projection());
         signage(frame,settings,floor,state,view);
         effects.project(view,scene.rt,decals.shader);
         paint(glass,true);
+        if (scan.y>0) scanRings(frame);
         for (const auto &drop:frame.drops) {
             const V at=drop.centre({frame.eye,frame.fov});
             const V normal=Vector3Normalize(frame.eye.pos-at);

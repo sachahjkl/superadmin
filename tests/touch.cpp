@@ -549,6 +549,15 @@ void executionLock() {
 }
 
 void travel() {
+    const auto start=Teleport::at(0);
+    const auto gone=Teleport::at(.36f*Teleport::duration);
+    const auto end=Teleport::at(Teleport::duration);
+    assert(start.active() && start.strength()==0 && start.height(.89f)>1.9f);
+    assert(gone.strength()==1 && gone.height(.89f)<-.12f);
+    assert(Teleport::at(.2f).height(.89f)>gone.height(.89f));
+    assert(Teleport::at(.5f).height(.89f)>gone.height(.89f));
+    assert(!end.active() && end.strength()==0 && end.height(.89f)==start.height(.89f));
+    assert(!Teleport::at(1).active());
     const Snapshot online{.epoch=2,.online=true,.serverKey="office"};
     auto offline=online;
     offline.online=false;
@@ -558,6 +567,8 @@ void travel() {
     other.serverKey="other";
     for (const auto *changed:{&offline,&next,&other}) {
         Travel visit;
+        visit.arrival=Arrival::Teleport;
+        visit.teleportStart=1;
         visit.arriving=visit.preparing=visit.pendingLayout=true;
         visit.destination="pending";
         visit.awaitingVisit="waiting";
@@ -565,6 +576,7 @@ void travel() {
         const auto oldTicket=visit.ticket;
         assert(!visit.changeConnection(online,online) && visit.arriving);
         assert(visit.changeConnection(online,*changed));
+        assert(visit.arrival==Arrival::Place && !Teleport::at(1-visit.teleportStart).active());
         assert(!visit.arriving && !visit.preparing && !visit.pendingLayout);
         assert(visit.ticket!=oldTicket && visit.destination.empty());
         assert(!visit.returning && visit.awaitingVisit.empty());

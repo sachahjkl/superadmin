@@ -17,7 +17,11 @@ struct ReturnPoint {
     bool flying = false;
 };
 
+enum class Arrival { Place, Teleport };
+
 struct Travel {
+    Arrival arrival=Arrival::Place;
+    double teleportStart=-1;
     std::optional<ReturnPoint> returning;
     string destination, awaitingVisit;
     bool arriving=false, preparing=false, pendingLayout=false;
@@ -25,6 +29,8 @@ struct Travel {
 
     void cancelTravel() {
         ++ticket;
+        arrival=Arrival::Place;
+        teleportStart=-1;
         destination.clear();
         awaitingVisit.clear();
         returning.reset();
@@ -55,7 +61,8 @@ struct Lock {
 enum class Moment {
     Rest, Welcome, Watch, Aim, Recoil, Jab, Overhand, Slap, Raise, Sip, Lower, Spill,
     Profile, Turn, Carry, Laugh, Bending, Reach, Touch, Chair, Chase, CommandPage,
-    Stamp, Damage, Repair, Shock, HipFire, OutsideFire, Spall, LcdOff, LcdColour, LcdMotion, LcdSettings, LcdTouch
+    Stamp, Damage, Repair, Shock, HipFire, OutsideFire, Spall, LcdOff, LcdColour, LcdMotion, LcdSettings, LcdTouch,
+    TeleportFirst, TeleportThird
 };
 struct Shot {
     string name;
@@ -123,7 +130,7 @@ private:
     uint64_t revision=0;
     double time=0, clock=0, nextSave=0, nextLayout=0, nextInspect=0, lastTravel=0;
     double nextContact=0, nextStamp=0;
-    float accumulator=0, equipTime=0, attack=0, muzzle=0, zoom=0, alarm=0, warp=0, recoil=0;
+    float accumulator=0, equipTime=0, attack=0, muzzle=0, zoom=0, alarm=0, recoil=0;
     float mouseX=0,mouseY=0, reach=0, cooldown=0, coffee=0;
     float swing=0, wrist=0;
     Pose standUp;
@@ -145,7 +152,7 @@ private:
     void finish();
     void notify(string text,bool error=false);
     void observe();
-    void requestFloor(string target,bool force);
+    void requestFloor(string target,bool force,Arrival mode=Arrival::Place);
     void receive(std::unique_ptr<Prepared> built);
     void retire(std::unique_ptr<Floor> old);
     void activate(std::unique_ptr<Floor> next,bool keepPose=false);
@@ -154,10 +161,10 @@ private:
     void arrive();
     void go(const string &id,bool remember=true);
     void visit(const string &id);
-    void landmark(int index);
+    void landmark(int index,Arrival mode=Arrival::Teleport);
     void back();
     void remember();
-    void jump(Pose pose,bool flying=false);
+    void jump(Pose pose,bool flying=false,Arrival mode=Arrival::Teleport);
     void attention();
     void practiceOffice();
     void reset();

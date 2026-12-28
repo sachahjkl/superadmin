@@ -77,10 +77,11 @@ void Game::notify(string text,bool error) {
     audio.sound(error ? Sound::Error : Sound::Click,error ? .45f : .18f);
 }
 
-void Game::requestFloor(string id,bool force) {
+void Game::requestFloor(string id,bool force,Arrival mode) {
     if (!state->online) return;
     if (floor && changed) save();
     if (force) {
+        arrival=mode;
         destination=std::move(id);
         arriving=true;
         ++ticket;
@@ -179,7 +180,10 @@ void Game::observe() {
         if (!renderer || (!floor && !preparing) || !options.capture.empty() || !options.scenario.empty())
             throw std::runtime_error(problem);
         notify(problem,true);
-        if (arriving && !preparing) arriving=false;
+        if (arriving && !preparing) {
+            arriving=false;
+            arrival=Arrival::Place;
+        }
     }
     if (pendingLayout && floor && !arriving && !preparing && clock>=nextLayout && state->online &&
         options.capture.empty() && !floor->physics.holding()) {
@@ -290,7 +294,7 @@ void Game::remember() {
                        seated ? flightBeforeSeat : player.flying()});
 }
 
-void Game::jump(Pose pose,bool flying) {
+void Game::jump(Pose pose,bool flying,Arrival mode) {
     repairTarget=-1;
     chase={};
     cup.stop();
@@ -303,13 +307,11 @@ void Game::jump(Pose pose,bool flying) {
     player.warp(pose);
     player.fly(flying);
     hit={}; aim={};
-    warp=.94f;
     lastTravel=clock;
     blockClick=true;
-    if (frames>0) {
-        audio.sound(Sound::Portal,.7f);
-        effects.emit(Effect::Arrival,pose.pos-up*1.04f);
-    }
+    const bool teleport=frames && mode==Arrival::Teleport;
+    teleportStart=teleport ? clock : -1;
+    if (teleport) audio.sound(Sound::Portal,.7f);
 }
 
 void Game::arrive() {
@@ -334,7 +336,7 @@ void Game::arrive() {
         }
     }
     returning.reset();
-    jump(pose,fly);
+    jump(pose,fly,std::exchange(arrival,Arrival::Place));
     if (const auto *p=state->find(focus)) {
         if (frames) notify(p->address+"  /  "+p->title);
         if (state->online && !state->training) {
@@ -360,6 +362,7 @@ void Game::go(const string &id,bool rememberPosition) {
     }
     if (rememberPosition) remember();
     destination=id;
+    arrival=Arrival::Teleport;
     if (floor && includes(*floor,id,*state)) {
         ++ticket;
         pendingLayout=true;
@@ -376,11 +379,12 @@ void Game::go(const string &id,bool rememberPosition) {
         return;
     }
     if (!state->online) {
+        arrival=Arrival::Place;
         returning.reset();
         notify("That floor is unavailable while offline.",true);
         return;
     }
-    requestFloor(id,true);
+    requestFloor(id,true,Arrival::Teleport);
 }
 
 void Game::visit(const string &id) {
@@ -408,11 +412,11 @@ void Game::back() {
     }
 }
 
-void Game::landmark(int index) {
+void Game::landmark(int index,Arrival mode) {
     if (!floor || index<0 || size_t(index)>=floor->level.landmarks.size()) return;
     const auto &place=floor->level.landmarks[index];
     remember();
-    jump(place.eye);
+    jump(place.eye,false,mode);
     notify(place.title);
 }
 

@@ -196,6 +196,9 @@ void playerSounds() {
     const auto slap = play(Sound::Slap, 18);
     const auto punch = play(Sound::Punch, 23);
     const auto stamp = play(Sound::Stamp, 27);
+    const auto portal = play(Sound::Portal, 66);
+    assert(energy(portal, 70*ms, 170*ms, 0) > 2*energy(portal, 70*ms, 170*ms, 1));
+    assert(energy(portal, 470*ms, 570*ms, 1) > 2*energy(portal, 470*ms, 570*ms, 0));
     check("slosh", slosh, .08f, .29f, 130, 220);
     check("spill", spill, .14f, .47f, 245, 330);
     check("gulp", gulp, .18f, .45f, 180, 300);

@@ -9,6 +9,20 @@
 
 namespace office {
 
+struct Teleport {
+    static constexpr float duration=.84f;
+    float phase=1;
+
+    static Teleport at(double elapsed) {
+        return {std::clamp(float(elapsed)/duration,0.f,1.f)};
+    }
+    bool active() const { return phase<1; }
+    // The scan starts above the head and reverses below the shoes.
+    float flight() const { return phase<.36f ? 1-phase/.36f : (phase-.36f)/.64f; }
+    float height(float hip) const { return hip-1.10f+2.32f*flight(); }
+    float strength() const { return std::min(1.f,(1-flight())*5); }
+};
+
 struct Frame {
     Pose eye;
     float fov = 69;
@@ -16,7 +30,8 @@ struct Frame {
     Tool tool = Tool::Hands;
     Pose weapon;
     bool showWeapon = true;
-    float muzzle = 0, alarm = 0, warp = 0;
+    float muzzle = 0, alarm = 0;
+    Teleport teleport;
     int highlight = -1;
     bool instant = false;
     WallTime local;

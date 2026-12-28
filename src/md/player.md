@@ -17,6 +17,17 @@ the frame and the direction of the impulse. Never repeat the preceding photograp
 on the other wrist. Apply enough upward momentum to lift an employee off a seat. A prepared note
 still goes to its exact recipient. Neither a normal punch nor a slap can send a command.
 
+## Quick travel
+
+Move the player immediately. Play departure and reassembly at the destination so even a cached jump
+needs no wait or saved frame. Only an explicit jump starts the effect. Loading a floor, rebuilding
+slots, riding a lift or switching cameras must never start it. Discard the cue with a cancelled trip.
+
+Contract the tunnel towards the aim point, then send its rings back past the camera with a stereo sweep.
+Keep the centre clear and the photographic hands in front. Darken the edges instead of flashing white.
+In chase view, scan through the body, floating hands and tool together. Anchor the scan to the moving
+avatar. Use the existing lens and material passes so the effect needs no extra image of the office.
+
 ## Rubber stamp
 
 The pad can say ACCEPTÉ or REFUSÉ. A secondary action switches the pad. Keep object removal on a

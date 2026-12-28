@@ -153,7 +153,7 @@ in vec2 fragTexCoord;
 out vec4 finalColor;
 uniform sampler2D texture0, depthImage, ambient, halo;
 uniform vec2 texel, clip;
-uniform float warp, gain;
+uniform float flight, gain;
 uniform int effects, ao;
 
 float luminance(vec3 c) { return dot(c,vec3(.29,.592,.118)); }
@@ -192,10 +192,40 @@ float contact(vec2 uv) {
     }
     return sum/weight;
 }
+// Each angular lane carries one tapered filament. The two broken rings share
+// the same vanishing point, independent of resolution and camera aspect.
+vec3 tunnel(vec2 p,float radius) {
+    float angle=atan(p.y,p.x)*.15915494+.5;
+    float lane=angle*192.;
+    float seed=fract(floor(lane)*.618034);
+    float speed=fract(seed*37.21);
+    float across=abs(fract(lane)-.5);
+    float tip=.16+(speed*.88+.32)*(.25+flight*1.65)+seed*.58;
+    float tail=clamp(1.-(tip-radius)/(.15+.65*seed),0.,1.);
+    float ray=tail*tail*(1.-smoothstep(tip,tip+.018,radius));
+    float width=.04+.14*speed;
+    float core=1.-smoothstep(width*.45,width+.055,across);
+    float halo=1.-smoothstep(.0,.5,across);
+    vec3 cyan=vec3(.17,.95,1.);
+    vec3 tint=mix(vec3(.37,.28,1.),cyan,seed);
+    vec3 light=tint*(.08+.28*halo*seed+ray*(.94*core+.43*halo));
+    float arc=fract(angle*12.+flight*.21);
+    float gate=smoothstep(.03,.07,arc)*(1.-smoothstep(.79,.85,arc));
+    float d=radius-(.26+flight*1.35);
+    float ring=abs(d);
+    float echo=abs(d-.095);
+    float ticks=1.-smoothstep(.07,.22,abs(fract(lane*.5)-.5));
+    light+=gate*cyan*(.64*(1.-smoothstep(.003,.012,ring))+.32*(1.-smoothstep(.0,.085,ring)));
+    light+=ticks*vec3(.75,.59,1.)*(1.-smoothstep(.01,.038,echo));
+    return light;
+}
 void main() {
     vec2 p=fragTexCoord-.5;
     float r=dot(p,p);
-    vec2 uv=.5+p*(1.-warp*.16*r);
+    vec2 radial=p*(2.*max(texel.x,texel.y))/texel;
+    float radius=length(radial);
+    float strength=(1.-smoothstep(.38,1.,flight))*smoothstep(.22,.86,radius);
+    vec2 uv=.5+p*(1.-strength*.095*min(radius,1.5));
     vec4 surface=texture(texture0,uv);
     vec3 c=effects!=0 ? antialias(uv) : surface.rgb;
     if (ao!=0 && surface.a>.01) c*=1.-surface.a*contact(uv);
@@ -210,7 +240,10 @@ void main() {
         c+=vec3(.012,.017,.024)*(1.-smoothstep(.0,.57,l));
     }
     c*=gain;
-    c+=warp*vec3(.22,.32,.35)*(.35+2.6*r);
+    if (strength>0.) {
+        vec3 light=tunnel(radial,radius);
+        c=mix(c,c*vec3(.28,.39,.56)+light,strength);
+    }
     finalColor=vec4(max(c,vec3(0.)),1.);
 }
 )GLSL";

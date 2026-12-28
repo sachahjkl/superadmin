@@ -325,7 +325,6 @@ void Game::simulate(float dt) {
         audio.sound(Sound::Gulp,.91f);
         notify("Coffee break  /  Sprint boost");
     }
-    reduce(warp,dt*2.8f);
     reduce(cooldown,dt);
     reduce(alarm,dt);
     reduce(coffee,dt);
@@ -454,7 +453,7 @@ void Game::prepareFrame(float dt) {
     frame.muzzle=muzzle;
     reduce(muzzle,dt*17.f);
     frame.alarm=alarm>0 ? (.38f+.25f*std::sin(float(time)*8)) : 0;
-    frame.warp=warp;
+    frame.teleport=Teleport::at(clock-teleportStart);
     frame.highlight=hit.kind==HitKind::Object && ((tool==Tool::Grab && hit.distance<19) || hit.distance<2.8f) ? hit.index : -1;
     if (floor->physics.holding()) {
         // The carried model has a fixed field of view. Project the cable onto its actual winch tip.
