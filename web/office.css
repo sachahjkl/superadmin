@@ -30,13 +30,14 @@ button {
     touch-action: manipulation;
 }
 button.primary { background: linear-gradient(#5b5e62, #484b4f 48%, #414347 50%, #383a3d); }
-button:is(:hover, :focus-visible):enabled { color: #ffda99; background: linear-gradient(#626569, #404245); }
+button:is(:hover, :focus-visible, [data-gamepad-focus]):enabled { color: #ffda99; background: linear-gradient(#626569, #404245); }
 button:active:enabled {
     background: linear-gradient(#26282a, #37393c);
     box-shadow: var(--inset);
     transform: translateY(1px);
 }
 button:focus-visible, input:focus, textarea:focus { outline: 2px solid #fff; outline-offset: 2px; }
+[data-gamepad-focus]:focus { outline: 3px solid #ffda99; outline-offset: 2px; }
 button:disabled { color: #c1c2c3; cursor: progress; }
 button svg { width: 1.35em; height: 1.35em; stroke: currentColor; fill: none; stroke-width: 1.8; }
 .icon {
@@ -99,11 +100,6 @@ h1 {
     font-size: clamp(1.15rem, 1.6vw, 2rem);
     width: 17em;
     gap: .45em;
-    padding: .4em;
-    border: 1px solid #101113;
-    border-radius: 3px;
-    background: #262729ed;
-    box-shadow: var(--raised), 0 .35em 1em #0006;
 }
 #choices button {
     padding: .52em .8em;
@@ -111,6 +107,13 @@ h1 {
     text-align: left;
 }
 #choices .icon { width: 1.9em; }
+#version {
+    display: block;
+    margin-top: .8em;
+    font: 600 clamp(.85rem, 1vw, 1.1rem)/1.2 monospace;
+    color: #dddfe3;
+    text-shadow: 0 1px 3px #000;
+}
 #status, noscript {
     display: block;
     margin: 1rem 0 0;

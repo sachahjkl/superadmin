@@ -1,0 +1,36 @@
+#+build linux
+#module admintool
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+
+@(test)
+publish_preserves_numbered_downloads :: proc(t: ^testing.T) {
+	root, err := os.make_directory_temp("", "superadmin-publish-test-", context.temp_allocator)
+	assert(err == .None)
+	defer _ = os.remove_all(root)
+
+	staged := fmt.temp("{}/stage", root)
+	target := fmt.temp("{}/56", root)
+	assert(os.make_directory(staged) == .None)
+	assert(os.make_directory(target) == .None)
+	target_file := fmt.temp("{}/{}", target, UPDATE_MANIFEST)
+	staged_file := fmt.temp("{}/{}", staged, UPDATE_MANIFEST)
+	original := transmute([]u8) "first"
+	replacement := transmute([]u8) "other"
+	assert(os.write_entire_file(staged_file, original) == .None)
+	testing.expect(t, !publish_install_downloads(staged, target))
+	assert(os.write_entire_file(target_file, original) == .None)
+	testing.expect(t, publish_compare(target, staged, {UPDATE_MANIFEST}))
+	assert(os.write_entire_file(staged_file, replacement) == .None)
+	testing.expect(t, !publish_compare(target, staged, {UPDATE_MANIFEST}))
+	testing.expect(t, !publish_install_downloads(staged, target))
+
+	next := fmt.temp("{}/57", root)
+	testing.expect(t, publish_install_downloads(staged, next))
+	old_bytes, old_error := os.read_entire_file(target_file, context.temp_allocator)
+	testing.expect(t, old_error == .None && transmute(string) old_bytes == "first")
+	new_bytes, new_error := os.read_entire_file(fmt.temp("{}/{}", next, UPDATE_MANIFEST), context.temp_allocator)
+	testing.expect(t, new_error == .None && transmute(string) new_bytes == "other")
+}

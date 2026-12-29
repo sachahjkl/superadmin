@@ -1,5 +1,6 @@
 import {openAudio} from "./audio.mjs";
 import {parseOrigin} from "./connection.mjs";
+import {gamepadReader, lobbyGamepad} from "./gamepad.mjs";
 import {controls, Screen, viewport} from "./input.mjs";
 import {serverPicker} from "./servers.mjs";
 import {forgetServer, openStorage, recentServers} from "./storage.mjs";
@@ -12,8 +13,58 @@ const server = byId("server");
 const password = byId("password");
 const origin = byId("origin");
 const notice = byId("notice");
+const lobbyButtons = [byId("connect"), byId("training")];
+const readPads = gamepadReader(navigator, window);
+const lobbyPad = lobbyGamepad();
 let audio, storage, network, noticeTimer;
 let started = false, ended = false;
+let lobbyFocus;
+
+function clearLobbyFocus(blur = false) {
+    const button = lobbyFocus;
+    lobbyFocus = undefined;
+    if (!button) return;
+    button.removeAttribute("data-gamepad-focus");
+    if (blur && document.activeElement === button) button.blur();
+}
+
+function lobbyFrame() {
+    if (started || ended) return;
+    requestAnimationFrame(lobbyFrame);
+    if (document.hidden || !document.hasFocus() || lobby.hidden || byId("training").disabled) return;
+    const owner = lobbyPad.owner;
+    const action = lobbyPad.update(readPads(), server.open ? "sign-in" : "choices");
+    if (owner !== lobbyPad.owner) clearLobbyFocus(true);
+    if (action === "back") {
+        if (server.open) cancelSignIn();
+        else clearLobbyFocus(true);
+    } else if (!server.open && (action === "next" || action === "previous")) {
+        const choices = lobbyButtons.filter(button => !button.disabled && !button.hidden);
+        const current = choices.indexOf(document.activeElement);
+        const step = action === "next" ? 1 : -1;
+        const index = current === -1 ? (step > 0 ? 0 : choices.length - 1) :
+            (current + step + choices.length) % choices.length;
+        clearLobbyFocus();
+        lobbyFocus = choices[index];
+        lobbyFocus?.setAttribute("data-gamepad-focus", "");
+        lobbyFocus?.focus({preventScroll: true});
+    } else if (!server.open && action === "select" && lobbyFocus && lobbyFocus === document.activeElement &&
+        !lobbyFocus.disabled && !lobbyFocus.hidden) {
+        lobbyFocus.click();
+    }
+}
+
+function suspendLobbyPad() {
+    lobbyPad.reset();
+    clearLobbyFocus();
+}
+
+window.addEventListener("blur", suspendLobbyPad);
+lobby.addEventListener("pointerdown", () => clearLobbyFocus());
+lobby.addEventListener("keydown", () => clearLobbyFocus());
+lobby.addEventListener("focusout", event => {
+    if (event.target === lobbyFocus) clearLobbyFocus();
+});
 
 function inform(message) {
     notice.textContent = message;
@@ -30,6 +81,7 @@ function disconnect() {
 async function end(message) {
     if (ended) return;
     ended = true;
+    suspendLobbyPad();
     input.show(Screen.ended);
     input.closeEdit();
     disconnect();
@@ -47,7 +99,7 @@ async function end(message) {
 function frame(now) {
     if (ended) return;
     try {
-        const screen = runtime._sa_web_frame(now, +input.playing());
+        const screen = runtime._sa_web_frame(now);
         if (screen <= Screen.ended) {
             void end(screen < 0 ? "The office stopped unexpectedly." : "");
             return;
@@ -80,6 +132,7 @@ function connect(address, secret) {
         }
         password.value = "";
         byId("server-error").textContent = data.reason;
+        input.cancel();
         server.showModal();
         password.focus();
     };
@@ -90,6 +143,8 @@ function connect(address, secret) {
 async function launch(address) {
     if (started || ended) return;
     started = true;
+    const launchPad = lobbyFocus === byId("training") ? lobbyPad.owner : undefined;
+    suspendLobbyPad();
     const training = !address;
     const secret = training ? "" : password.value;
     password.value = "";
@@ -112,7 +167,7 @@ async function launch(address) {
         if (!training) connect(address, secret);
         if (!storage.persistent) inform(storage.reason);
         else if (!audio) inform("Audio is unavailable. The office will run without sound.");
-        input.show(Screen.loading);
+        input.show(Screen.loading, launchPad);
         requestAnimationFrame(frame);
     } catch {
         void end("Cannot open the office. Check WebGL 2 and worker support in this browser.");
@@ -129,8 +184,10 @@ const runtime = window.Module = {
         byId("connect").disabled = byId("training").disabled = false;
     },
 };
-const input = controls(runtime, () => audio?.resume(), inform);
+const input = controls(runtime, () => audio?.resume(), inform, readPads);
 runtime.office = {
+    beginInput: input.beginFrame,
+    gamepads: input.gamepads,
     edit: input.edit,
     cancelEdit: input.cancelEdit,
     command(packet) { network?.postMessage({type: "command", packet}); },
@@ -152,6 +209,7 @@ void recentServers().then(servers => {
 
 byId("retry").onclick = () => location.reload();
 byId("connect").onclick = () => {
+    suspendLobbyPad();
     byId("server-error").textContent = "";
     byId("recent").open = false;
     server.showModal();
@@ -160,6 +218,7 @@ byId("connect").onclick = () => {
 function cancelSignIn() {
     if (picker.busy) return;
     server.close();
+    suspendLobbyPad();
     if (started) input.cancel(true);
 }
 byId("cancel").onclick = cancelSignIn;
@@ -185,6 +244,7 @@ byId("login").onsubmit = event => {
         network.postMessage({type: "start", origin: address, password: password.value});
         password.value = "";
         server.close();
+        input.cancel();
         canvas.focus({preventScroll: true});
     } catch {
         byId("server-error").textContent = "Enter an HTTP or HTTPS address without a path or credentials.";
@@ -205,6 +265,7 @@ byId("full").onclick = async () => {
 canvas.addEventListener("webglcontextlost", () => void end("The graphics context was lost. Reload the office."));
 document.addEventListener("visibilitychange", () => {
     if (document.hidden && !ended) {
+        suspendLobbyPad();
         input.cancel();
         void storage?.flush();
     }
@@ -228,4 +289,5 @@ if (!window.crossOriginIsolated || typeof SharedArrayBuffer === "undefined") {
     script.src = "superadmin.js";
     script.onerror = () => void end("Cannot load the game files. Reload the page to try again.");
     document.head.append(script);
+    requestAnimationFrame(lobbyFrame);
 }

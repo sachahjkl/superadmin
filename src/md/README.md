@@ -32,6 +32,7 @@ Run its live HTTP checks on a private server. A normal build needs no running Op
 - [Grumbo's cart](cart.md): pushing, passengers and loaded lift rides.
 - [Grumbo](grumbo-model.md): character proportions, movement and hand-held props.
 - [Layout](layout.md): control layout, input devices and settings.
+- [Gamepads and equipment wheel](gamepad.md): device ownership, selection and safe transitions between controls.
 - [Articulated surfaces](skinning.md): continuous joints for moving and fallen characters.
 - [Portraits](portraits.md): how to fit hair, eyes and facial detail to the skull.
 - [Ceramic mugs](ceramic.md): the cup, wrist motion, liquid surface and spills.

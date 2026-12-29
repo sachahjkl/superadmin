@@ -91,13 +91,18 @@ android_resources :: proc(dir, assets, fonts, aapt, platform: string) -> bool {
 		if !android_copy(fmt.temp("{}/{}", fonts, name), fmt.temp("{}/{}", font_dir, name)) do return false
 	}
 
-	version := build_number() or_return
+	code := build_number() or_return
+	version := source_version(".", nil)
+	if version == "" {
+		_ = toolbox.done("Expected a version in VERSION")
+		return false
+	}
 	compiled := fmt.temp("{}/resources.zip", dir)
 	if !run_command({aapt, "compile", "--dir", res, "-o", compiled}) do return false
 	return run_command({
 		aapt, "link", "-o", fmt.temp("{}/package.apk", dir), "-I", platform,
 		"--manifest", "android/AndroidManifest.xml", "--min-sdk-version", ANDROID_MIN_API,
-		"--replace-version", "--version-code", version, compiled,
+		"--version-code", code, "--version-name", version, compiled,
 	})
 }
 

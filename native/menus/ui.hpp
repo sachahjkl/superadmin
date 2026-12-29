@@ -2,6 +2,7 @@
 
 #include "../text.hpp"
 #include "core.hpp"
+#include "gamepad.hpp"
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
 #include "../device.hpp"
 #elif defined(__APPLE__)
@@ -87,6 +88,7 @@ struct UI {
     const Type &type;
     Focus &focus;
     Touch &touch;
+    MenuPad &pad;
     const bool touchLayout;
     float scale, x, y;
     Vector2 mouse;
@@ -95,8 +97,8 @@ struct UI {
     bool dictating = false;
     std::optional<Rect> clip;
 
-    UI(const Type &type, Focus &focus, Touch &touch, PressGate &pressGate, bool touchLayout)
-        : type(type), focus(focus), touch(touch), touchLayout(touchLayout),
+    UI(const Type &type, Focus &focus, Touch &touch, PressGate &pressGate, bool touchLayout, MenuPad &pad)
+        : type(type), focus(focus), touch(touch), pad(pad), touchLayout(touchLayout),
           scale(std::max(0.1f, std::min(GetScreenWidth() / 1280.f, GetScreenHeight() / 720.f))),
           x((GetScreenWidth() - width * scale) / 2), y((GetScreenHeight() - height * scale) / 2),
           mouse{(GetMouseX() - x) / scale, (GetMouseY() - y) / scale},
@@ -121,6 +123,9 @@ struct UI {
 #endif
         click = armed && touch.tapped;
 #endif
+        if (click || pointerDown || touch.finger >= 0 || enter || shift || ctrl || alt || IsKeyPressed(KEY_TAB) ||
+            IsKeyDown(KEY_UP) || IsKeyDown(KEY_DOWN) || IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_RIGHT) ||
+            GetMouseWheelMove() != 0) pad.usePointerOrKeyboard();
     }
 
     float legible(float size) const { return std::max(touchLayout ? 25.f : 15.f, size); }
@@ -274,7 +279,26 @@ struct UI {
     }
     bool over(Rect r) const { return (!clip || contains(*clip, mouse)) && contains(r, mouse); }
 
-    bool target(Rect r, const string &id, bool enabled = true, bool activate = true, const string &pointerID = {}) {
+    bool padTarget(Rect r, string_view id, string_view identity = {}, PadControl kind = PadControl::Button,
+                   bool selectable = true) {
+        if (clip && (r.x < clip->x || r.x + r.width > clip->x + clip->width ||
+                     r.y < clip->y || r.y + r.height > clip->y + clip->height)) return false;
+        return pad.control(r, id, identity, kind, selectable);
+    }
+
+    void finishPad() {
+        if (const auto *bounds = pad.finish()) {
+            const Rect outline = inset(pixels(screen(*bounds)), 2);
+            const int thickness = std::max(2, int(std::round(2 * scale)));
+            if (std::min(outline.width, outline.height) > 2 * (thickness + 1)) {
+                for (int i = 0; i < thickness; ++i) rim(inset(outline, i), paper, paper);
+                rim(inset(outline, thickness), deep, deep);
+            }
+        }
+    }
+
+    bool target(Rect r, const string &id, bool enabled = true, bool activate = true, const string &pointerID = {},
+                std::optional<string_view> padID = {}, string_view padIdentity = {}) {
         if (!enabled) return false;
         if (!id.empty() && (!clip || (r.y >= clip->y && r.y + r.height <= clip->y + clip->height)))
             focus.current.push_back(id);
@@ -285,16 +309,19 @@ struct UI {
                 if (pointed) click = false;
             }
         }
-        return focus.activate(id, pointed, activate && enter);
+        const bool keyboardOrPointer = focus.activate(id, pointed, activate && enter);
+        const bool controller = (activate || padID) && padTarget(r, padID.value_or(id), padIdentity);
+        return keyboardOrPointer || controller;
     }
     bool held(Rect r, const string &id) const {
         return over(r) && (deviceInput ? touch.finger >= 0 && !touch.dragged && touch.control == id :
                            pointerDown && focus.id == id);
     }
     bool button(Rect r, const string &name, const string &id = {}, bool enabled = true, bool primary = false,
-                bool selected = false, Icon icon = Icon::Count, std::optional<size_t> count = {}) {
+                 bool selected = false, Icon icon = Icon::Count, std::optional<size_t> count = {},
+                 string_view padIdentity = {}) {
         const string &key = id.empty() ? name : id;
-        const bool action = target(r, id, enabled, true, key);
+        const bool action = target(r, id, enabled, true, key, key, padIdentity);
         const bool focused = enabled && !id.empty() && focus.id == id;
         const bool down = enabled && (action || held(r, deviceInput ? key : id));
         const bool hovered = enabled && over(r);
@@ -336,7 +363,7 @@ struct UI {
         surface({track.x, track.y + offset, width, bar}, rgb(0x808080), false);
     }
     void scroll(Rect r, size_t &top, size_t visible, size_t total, const string &id = {}, bool keys = true,
-                float step = 0) {
+                 float step = 0, string_view padID = {}, bool padFocus = true) {
         const size_t limit = total > visible ? total - visible : 0;
         const int wheel = over(r) ? int(std::round(GetMouseWheelMove() * 3)) : 0;
         if (!id.empty()) {
@@ -362,6 +389,11 @@ struct UI {
             if (pressed(KEY_PAGE_UP)) delta -= int(std::max<size_t>(1, visible - 1));
             if (IsKeyPressed(KEY_HOME)) top = 0;
             if (IsKeyPressed(KEY_END)) top = limit;
+        }
+        if (limit) {
+            const auto view = padID.empty() ? string_view(id) : padID;
+            padTarget(r, view, {}, padFocus ? PadControl::Scroll : PadControl::List, false);
+            delta += pad.scroll(view, int(std::max<size_t>(1, visible - 1)));
         }
         top = size_t(std::clamp<int64_t>(int64_t(top) + delta, 0, int64_t(limit)));
     }
@@ -447,6 +479,8 @@ inline bool UI::input(Rect r, Edit &edit, const string &id, const string &placeh
     }
 #endif
     const bool pointed = target(r, id, enabled, false);
+    const bool selected = enabled && padTarget(r, id);
+    if (selected) focus.id = id;
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
     editorOpened = false;
     if (enabled) {
@@ -456,7 +490,7 @@ inline bool UI::input(Rect r, Edit &edit, const string &id, const string &placeh
             changed = updated.text != edit.text;
             if (changed) edit = std::move(updated);
         }
-        if (pointed || (focus.id == id && enter)) {
+        if (pointed || selected || (focus.id == id && enter)) {
             device::DraftCheck current;
             if (draft) {
                 // Only the runtime outlives the editor. Freeze the execution at the opening gesture.
@@ -486,7 +520,7 @@ inline bool UI::input(Rect r, Edit &edit, const string &id, const string &placeh
         const size_t hit = multiline ? std::min(edit.top + row, layout.size() - 1) : 0;
         edit.move(cellOffset(edit.text, layout[hit], column + (multiline ? 0 : edit.top)), shift);
     }
-    bool moved = pointed || focus.advance;
+    bool moved = pointed || selected || focus.advance;
     if (active) {
         if (ctrl && IsKeyPressed(KEY_A)) {
             edit.anchor = 0;
@@ -539,11 +573,20 @@ inline bool UI::input(Rect r, Edit &edit, const string &id, const string &placeh
             changed = true;
         }
     }
-    if (changed) layout = rows();
+    if (changed) {
+        pad.cancelPress();
+        layout = rows();
+    }
     const size_t caretRow = rowAt(layout, edit.cursor);
     const size_t caretColumn = codepoints(edit.text, layout[caretRow].begin, edit.cursor);
     if (multiline) {
         const size_t maxTop = layout.size() > visible ? layout.size() - visible : 0;
+        if (maxTop) {
+            const string scrollID = "edit.scroll." + id;
+            padTarget(r, scrollID, {}, PadControl::List, false);
+            const int delta = pad.scroll(scrollID, int(std::max<size_t>(1, visible - 1)));
+            edit.top = size_t(std::clamp<int64_t>(int64_t(edit.top) + delta, 0, int64_t(maxTop)));
+        }
         if (over(r)) {
             const auto delta = int(std::round(-GetMouseWheelMove() * 2));
             edit.top = size_t(std::clamp<int64_t>(int64_t(edit.top) + delta, 0, int64_t(maxTop)));

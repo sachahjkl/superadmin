@@ -1,0 +1,203 @@
+#module admintool
+
+#import "std:crypto"
+#import "std:crypto/minisign2"
+#import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:text/strconv"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+MINISIGN_PUBLIC :: string(#load("../../minisign2.pub"))
+MINISIGN_PUBLIC_FILE :: "minisign2.pub"
+MINISIGN_SECRET_FILE :: "minisign2.key"
+MINISIGN_SUFFIX :: ".minisig2"
+MINISIGN_MAX_SIDECAR :: 20 * 1024
+UPDATE_MAX_ARTIFACT :: 512 * 1024 * 1024
+UPDATE_MAX_CHANGELOG :: 1024 * 1024
+UPDATE_MAX_VERSION :: 128
+UPDATE_MAX_MANIFEST :: 4096
+UPDATE_CHANGELOG :: "CHANGELOG.md"
+UPDATE_MANIFEST :: "latest.json"
+
+Release_Identity :: struct {
+	version: string,
+	build: string,
+}
+
+release_version :: proc(text: string) -> bool {
+	if len(text) == 0 || len(text) > UPDATE_MAX_VERSION do return false
+	remaining := text
+	for index in 0..<3 {
+		part, rest, more := strings.cut_byte(remaining, '.')
+		if more != (index < 2) || len(part) == 0 || (len(part) > 1 && part[0] == '0') do return false
+		for byte_value in transmute([]u8) part {
+			if byte_value < '0' || byte_value > '9' do return false
+		}
+		remaining = rest
+	}
+	return true
+}
+
+release_build :: proc(text: string) -> (number: int, ok: bool) {
+	if len(text) < 1 || len(text) > 10 || text[0] == '0' do return 0, false
+	for byte_value in transmute([]u8) text {
+		if byte_value < '0' || byte_value > '9' do return 0, false
+	}
+	number, ok = strconv.parse_int(text, 10)
+	return number, ok && number >= 5 && number <= COLLECT_MAX_BUILD
+}
+
+release_changelog_matches :: proc(text, version: string) -> bool {
+	remaining := text
+	for len(remaining) > 0 {
+		line, rest, _ := strings.cut_byte(remaining, '\n')
+		remaining = rest
+		if strings.has_suffix(line, "\r") do line = line[:len(line) - 1]
+		if !strings.has_prefix(line, "## [") do continue
+		heading, suffix, closed := strings.cut_byte(line[4:], ']')
+		if !closed || (suffix != "" && !strings.has_prefix(suffix, " - ")) do return false
+		if heading != "Unreleased" do return heading == version
+	}
+	return false
+}
+
+minisign_platform :: proc(name: string) -> string {
+	switch name {
+	case UPDATE_ANDROID: return "android"
+	case UPDATE_LINUX: return "linux-x86_64"
+	case UPDATE_MACOS: return "macos-arm64"
+	case UPDATE_CHANGELOG, UPDATE_MANIFEST: return "all"
+	}
+	return ""
+}
+
+minisign_comment :: proc(name: string, release: Release_Identity) -> string {
+	return fmt.temp("file:{}\tversion:{}\tbuild:{}\tplatform:{}", name, release.version, release.build, minisign_platform(name))
+}
+
+minisign_comment_release :: proc(comment, name: string) -> (release: Release_Identity, ok: bool) {
+	platform := minisign_platform(name)
+	if platform == "" do return {}, false
+	file_field, rest, _ := strings.cut_byte(comment, '\t')
+	version_field, fields, _ := strings.cut_byte(rest, '\t')
+	build_field, platform_field, _ := strings.cut_byte(fields, '\t')
+	if file_field != fmt.temp("file:{}", name) || platform_field != fmt.temp("platform:{}", platform) ||
+		!strings.has_prefix(version_field, "version:") || !strings.has_prefix(build_field, "build:") do return {}, false
+	version := version_field[8:]
+	build := build_field[6:]
+	_, valid_build := release_build(build)
+	return {version, build}, release_version(version) && valid_build
+}
+
+minisign_open :: proc(filename: string) -> (file: os.File, status: linux.File_Status, ok: bool) {
+	// O_NOFOLLOW rejects a symlink atomically. O_NONBLOCK prevents waiting on a FIFO.
+	no_follow :: 0o400000
+	pathname := strings.clone_to_cstring(filename, context.temp_allocator) or { return {}, {}, false }
+	fd := linux.file_open(([^]u8)(pathname), linux.O_RDONLY | linux.O_CLOEXEC | linux.O_NONBLOCK | no_follow, 0)
+	if fd < 0 do return {}, {}, false
+	file = {descriptor = i32(fd), kind = .Handle}
+	if linux.file_status_fd(i32(fd), &status) != 0 || (status.mode & linux.S_IFMT) != linux.S_IFREG {
+		_ = os.close(file)
+		return {}, {}, false
+	}
+	return file, status, true
+}
+
+minisign_read :: proc(filename: string, destination: []u8) -> (data: []u8, ok: bool) {
+	file, status := minisign_open(filename) or_return
+	defer _ = os.close(file)
+	if status.size <= 0 || status.size > i64(len(destination)) do return nil, false
+	data = destination[:int(status.size)]
+	count, err := os.read_at(file, data, 0)
+	if err != .None || count != len(data) do return nil, false
+	return data, true
+}
+
+minisign_load_key :: proc(filename: string, key: ^minisign2.Seckey) -> bool {
+	file, status := minisign_open(filename) or_return
+	defer _ = os.close(file)
+	mode := status.mode & 0o7777
+	if status.user_id != linux.geteuid() || (mode != 0o400 && mode != 0o600) || status.size != 145 do return false
+	text: [146]u8
+	defer crypto.wipe(text[:])
+	count, read_error := os.read_at(file, text[:], 0)
+	if (read_error != .None && read_error != .EOF) || count != 145 || text[144] != '\n' ||
+		!collect_hex(transmute(string) text[:144], 144) do return false
+	decoded: [72]u8
+	defer crypto.wipe(decoded[:])
+	written, decode_error := base.hex_decode_into(decoded[:], text[:144])
+	if decode_error != .None || len(written) != len(decoded) do return false
+	for index in 0..<len(key.key_id) do key.key_id[index] = decoded[index]
+	for index in 0..<len(key.sk) do key.sk[index] = decoded[8 + index]
+	for index in 0..<len(key.pk) do key.pk[index] = key.sk[32 + index]
+	return true
+}
+
+minisign_map :: proc(filename, name: string) -> (data: []u8, ok: bool) {
+	limit := UPDATE_MAX_ARTIFACT
+	if name == UPDATE_CHANGELOG do limit = UPDATE_MAX_CHANGELOG
+	if name == UPDATE_MANIFEST do limit = UPDATE_MAX_MANIFEST
+	file, status := minisign_open(filename) or_return
+	defer _ = os.close(file)
+	if status.size <= 0 || status.size > i64(limit) do return nil, false
+	address := linux.memory_map_raw(nil, uint(status.size), linux.PROT_READ, linux.MAP_PRIVATE, file.descriptor, 0)
+	if address < 0 do return nil, false
+	return ([^]u8)(uintptr(address))[:int(status.size)], true
+}
+
+minisign_verify_data :: proc(data: []u8, signature, name: string, key: minisign2.Pubkey, expected: Release_Identity) -> (comment: string, ok: bool) {
+	if minisign2.verify_bytes(data, signature, key, &comment) != .None do return "", false
+	release := minisign_comment_release(comment, name) or_return
+	if expected.version != "" && release != expected do return "", false
+	if name == UPDATE_CHANGELOG && !release_changelog_matches(transmute(string) data, release.version) do return "", false
+	if name == UPDATE_MANIFEST {
+		manifest, err := json.parse(data, allocator = context.temp_allocator)
+		number, _ := release_build(release.build)
+		if err.kind != .None || json.text(manifest, "version") != release.version ||
+			json.integer(manifest, "build") != i64(number) do return "", false
+	}
+	return comment, true
+}
+
+minisign_verify_file :: proc(filename, name: string, key: minisign2.Pubkey, expected: Release_Identity) -> (comment: string, ok: bool) {
+	buffer: [MINISIGN_MAX_SIDECAR]u8
+	sidecar := minisign_read(fmt.temp("{}{}", filename, MINISIGN_SUFFIX), buffer[:]) or_return
+	data := minisign_map(filename, name) or_return
+	defer _ = linux.memory_unmap_raw(rawptr(raw_data(data)), uint(len(data)))
+	verified := minisign_verify_data(data, transmute(string) sidecar, name, key, expected) or_return
+	comment, err := strings.clone(verified, context.temp_allocator)
+	return comment, err == .None
+}
+
+minisign_sign_file :: proc(filename, name: string, release: Release_Identity, key: ^minisign2.Seckey) -> bool {
+	data := minisign_map(filename, name) or_return
+	defer _ = linux.memory_unmap_raw(rawptr(raw_data(data)), uint(len(data)))
+	buffer: [MINISIGN_MAX_SIDECAR]u8
+	randomizer: [16]u8
+	if linux.getrandom(randomizer[:]) != i64(len(randomizer)) do return false
+	expected := minisign_comment(name, release)
+	signature, err := minisign2.sign_bytes(data, key^, randomizer, "Superadmin release signature", expected, buffer[:])
+	if err != .None do return false
+	sidecar := fmt.temp("{}{}", filename, MINISIGN_SUFFIX)
+	return os.write_entire_file(sidecar, transmute([]u8) signature) == .None
+}
+
+run_verify :: proc(args: []string) -> cli.Exit {
+	if len(args) != 1 || args[0] == "" {
+		_ = os.write_standard_error("Usage: admintool verify <file>\n")
+		return .Usage
+	}
+	// A backslash is an ordinary filename byte on Linux.
+	name := args[0][strings.last_index_byte(args[0], '/') + 1:]
+	if minisign_platform(name) == "" do return toolbox.done("verify: unknown release filename")
+	key, err := minisign2.parse_pubkey(MINISIGN_PUBLIC)
+	if err != .None do return toolbox.done("verify: invalid embedded public key")
+	comment := minisign_verify_file(args[0], name, key, {}) or { return toolbox.done("verify: invalid release signature") }
+	_ = os.write_standard_output(fmt.temp("{}\n", comment))
+	return .Done
+}

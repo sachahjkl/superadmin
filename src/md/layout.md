@@ -87,6 +87,10 @@ A continuous horizontal panorama loops without a cut. A baked blur keeps the cos
 of the office size. Keep the title, controls and saved servers sharp at display resolution.
 Use large controls with a neutral graphite finish. Avoid a solid green screen. Keep the company
 icon green. A saved server takes one tap to open. Offer other servers and training separately.
+Draw the launch buttons directly over the panorama. Their own raised edges mark the hit areas.
+An outer bevel makes the group look like another button. Keep the layout group transparent.
+Use the same treatment for saved server buttons. Keep a surface behind fields that need text contrast.
+Show the installed version once, clear of the controls and any download progress.
 
 ## Audio mixer
 

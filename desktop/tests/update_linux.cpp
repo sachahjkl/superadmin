@@ -18,6 +18,16 @@ using namespace office;
 
 constexpr size_t partialSize = 8192;
 
+// Formula tests cover cryptography. This substitute checks the exact inputs from the worker.
+extern "C" int32_t sa_verify_linux_manifest(const char *body, int64_t bodySize,
+                                            const char *signature, int64_t signatureSize,
+                                            const char *comment, int64_t commentSize) {
+    std::string expected(comment, commentSize);
+    expected += '\n';
+    expected.append(body, bodySize);
+    return std::string_view(signature, signatureSize) == expected;
+}
+
 std::string contents(const char *name) {
     std::ifstream input(name);
     return {std::istreambuf_iterator<char>(input), {}};
@@ -32,10 +42,15 @@ int serve(int argc, char **argv) {
     std::string url = argv[argc - 1];
     assert(url.starts_with(channel));
     auto path = url.substr(strlen(channel));
-    if (path == "latest.json" || path == "latest.json.sig") {
+    if (path == "latest.json" || path == "latest.json.sig" || path == "latest.json.minisig2") {
+        if (!fs::exists(path)) {
+            std::cout << "404";
+            return 0;
+        }
         std::cout << contents(path.c_str());
     } else {
         assert(path == "11/superadmin-linux-x86_64");
+        std::ofstream("artifact-requested") << path;
         if (fs::exists("replacement")) fs::rename("replacement", "app");
         auto artifact = contents("artifact");
         std::string_view remaining = artifact;
@@ -75,7 +90,7 @@ int main(int argc, char **argv) {
     char hex[65];
     crypto_hash_sha256(digest, bytes(artifact), artifact.size());
     sodium_bin2hex(hex, sizeof hex, digest, sizeof digest);
-    nlohmann::json manifest = {{"build", 11}, {"linux", {{"size", artifact.size()},
+    nlohmann::json manifest = {{"version", "1.2.3"}, {"build", 11}, {"linux", {{"size", artifact.size()},
         {"sha256", hex}, {"url", "http://invalid.example/"}}}};
     auto sign = [&](const nlohmann::json &value) {
         auto body = value.dump(2) + "\n";
@@ -83,6 +98,8 @@ int main(int argc, char **argv) {
         crypto_sign_detached(signature, nullptr, bytes(body), body.size(), sk);
         std::ofstream("latest.json") << body;
         std::ofstream("latest.json.sig").write(reinterpret_cast<char *>(signature), sizeof signature);
+        std::ofstream("latest.json.minisig2") << "file:latest.json\tversion:" << value["version"].get<std::string>()
+            << "\tbuild:" << value["build"].dump() << "\tplatform:all\n" << body;
     };
     std::ofstream("app") << "old";
     assert(chmod("app", 0750) == 0);
@@ -135,6 +152,33 @@ int main(int argc, char **argv) {
     sign(manifest);
     std::ofstream("latest.json", std::ios::app) << " ";
     attempt(false);
+    sign(manifest);
+    fs::remove("latest.json.minisig2");
+    assert(capture([&] { attempt(false, "old", true); }).empty());
+    std::ofstream("latest.json.minisig2") << "malformed signature";
+    attempt(false);
+    std::ofstream("latest.json.minisig2") << "file:latest.json\tversion:1.2.4\tbuild:11\tplatform:all\n"
+        << contents("latest.json");
+    attempt(false);
+    std::ofstream("latest.json.minisig2") << "file:latest.json\tversion:1.2.3\tbuild:11\tplatform:all\n"
+        << contents("latest.json") << ' ';
+    attempt(false);
+    std::ofstream("latest.json.minisig2") << std::string(manifestLimit + 1, 'x');
+    attempt(false);
+    for (auto version : {"01.2.3", "1.02.3", "1.2.03", "1.2", "1..3", "1.2.3.4", "1.2.3\t"}) {
+        invalid = manifest;
+        invalid["version"] = version;
+        sign(invalid);
+        attempt(false);
+    }
+    for (auto build : {nlohmann::json(11.0), nlohmann::json("11"), nlohmann::json(uint64_t{INT_MAX} + 1)}) {
+        invalid = manifest;
+        invalid["build"] = build;
+        sign(invalid);
+        attempt(false);
+    }
+    assert(!fs::exists("artifact-requested"));
+    expectProgress(UpdateStage::Idle, 0, 0);
     sign(manifest);
     std::ofstream("status") << "302";
     attempt(false);

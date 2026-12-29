@@ -1,9 +1,12 @@
 #module admintool
 
+#import "std:encoding/base"
 #import "std:encoding/json"
 fmt :: #import "std:format"
+#import "std:memory"
 #import "std:os"
 #import "std:strings"
+#import "std:sys/linux"
 #import "std:temporal"
 cli :: #import "trame:cli"
 toolbox :: #import "trame:toolbox"
@@ -27,7 +30,7 @@ Collect_Artifact :: struct {
 	digest: string,
 }
 
-collect_gh :: proc(endpoint: string, destination := os.File{}) -> (data: []u8, ok: bool) {
+collect_gh :: proc(endpoint: string, destination := os.File{}, capture_limit := 0) -> (data: []u8, ok: bool) {
 	desc := os.Process_Desc {
 		command = {"gh", "api", "--hostname", "github.com", "--method", "GET",
 			"-H", "Accept: application/vnd.github+json",
@@ -37,6 +40,7 @@ collect_gh :: proc(endpoint: string, destination := os.File{}) -> (data: []u8, o
 		kill_tree = true,
 		kill_with_parent = true,
 	}
+	if capture_limit > 0 do return collect_capture(desc, capture_limit)
 	if destination.kind == .Closed {
 		output, err := os.process_run(desc, context.temp_allocator)
 		return output.stdout_bytes, err == .None && output.exit_code == 0
@@ -50,8 +54,40 @@ collect_gh :: proc(endpoint: string, destination := os.File{}) -> (data: []u8, o
 	return nil, wait_error == .None && state.success
 }
 
-collect_json :: proc(endpoint: string) -> (value: json.Value, ok: bool) {
-	data := collect_gh(endpoint) or_return
+collect_capture :: proc(command: os.Process_Desc, limit: int) -> (data: []u8, ok: bool) {
+	buffer := memory.allocate_bytes_non_zeroed(limit + 1, allocator = context.temp_allocator) or { return nil, false }
+	output, writer, pipe_error := os.pipe()
+	if pipe_error != .None do return nil, false
+	defer _ = os.close(output)
+	desc := command
+	desc.stdout = writer
+	desc.stderr = os.null_file
+	child, err := os.process_start(desc)
+	_ = os.close(writer)
+	if err != .None do return nil, false
+	defer _ = os.process_close(&child)
+	deadline := temporal.monotonic_advance(temporal.monotonic_now(), temporal.Minute)
+	poll_fds := [1]linux.Poll_Fd {{fd = output.descriptor, events = {.IN}}}
+	count := 0
+	for {
+		remaining := temporal.monotonic_diff(temporal.monotonic_now(), deadline)
+		if remaining <= 0 do return nil, false
+		timeout := i32((remaining + temporal.Millisecond - 1) / temporal.Millisecond)
+		ready, poll_error := linux.poll(poll_fds[:], timeout)
+		if ready != 1 || poll_error != .NONE do return nil, false
+		size, read_error := os.read(output, buffer[count:])
+		count += size
+		if count > limit || (read_error != .None && read_error != .EOF) do return nil, false
+		if read_error == .EOF || size == 0 do break
+	}
+	remaining := temporal.monotonic_diff(temporal.monotonic_now(), deadline)
+	if remaining <= 0 do return nil, false
+	state, wait_error := os.process_wait(&child, remaining)
+	return buffer[:count], wait_error == .None && state.success
+}
+
+collect_json :: proc(endpoint: string, capture_limit := 0) -> (value: json.Value, ok: bool) {
+	data := collect_gh(endpoint, capture_limit = capture_limit) or_return
 	value, parse_error := json.parse(data, allocator = context.temp_allocator)
 	return value, parse_error.kind == .None
 }
@@ -108,7 +144,7 @@ collect_latest :: proc(root: string) -> (build: i64, ok: bool) {
 	path := fmt.temp("{}/latest.json", root)
 	info, err := os.lstat(path, context.temp_allocator)
 	if err == .Not_Found do return 0, true
-	if err != .None || info.type != .Regular do return 0, false
+	if err != .None || info.type != .Regular || info.size <= 0 || info.size > UPDATE_MAX_MANIFEST do return 0, false
 	data, read_error := os.read_entire_file(path, context.temp_allocator)
 	if read_error != .None do return 0, false
 	channel, parse_error := json.parse(data, allocator = context.temp_allocator)
@@ -142,7 +178,7 @@ collect_select :: proc(response: json.Value, run: Collect_Run, sha: string) -> (
 		id := json.integer(item, "id")
 		size := json.integer(item, "size_in_bytes")
 		digest := json.text(item, "digest")
-		if id <= 0 || size <= 0 || size > 512 * 1024 * 1024 ||
+		if id <= 0 || size <= 0 || size > UPDATE_MAX_ARTIFACT ||
 			json.boolean(item, "expired", default = true) ||
 			json.text(item, "archive_download_url") != fmt.temp("https://api.github.com/{}", collect_artifact_path(id)) ||
 			!strings.has_prefix(digest, "sha256:") || !collect_hex(digest[7:], 64) do return {}, false
@@ -188,6 +224,37 @@ collect_download :: proc(artifact: Collect_Artifact, path: string) -> bool {
 	return digest == artifact.digest
 }
 
+collect_source_bytes :: proc(value: json.Value, name: string, limit: int) -> (data: []u8, ok: bool) {
+	size := json.integer(value, "size")
+	if size <= 0 || size > i64(limit) || json.text(value, "type") != "file" ||
+		json.text(value, "path") != name || json.text(value, "encoding") != "base64" ||
+		!collect_hex(json.text(value, "sha"), 40) do return nil, false
+	content := json.text(value, "content")
+	encoded_size := (int(size) + 2) / 3 * 4
+	// GitHub wraps Base64 with line feeds. Keep the decoded file bytes intact.
+	if len(content) < encoded_size || len(content) > encoded_size + (encoded_size + 59) / 60 do return nil, false
+	encoded := memory.allocate_bytes_non_zeroed(encoded_size, allocator = context.temp_allocator) or { return nil, false }
+	count := 0
+	for byte_value in transmute([]u8) content {
+		if byte_value == '\n' do continue
+		if count == len(encoded) do return nil, false
+		encoded[count] = byte_value
+		count += 1
+	}
+	if count != len(encoded) do return nil, false
+	decoded, err := base.base64_decode(encoded, allocator = context.temp_allocator)
+	return decoded, err == .None && i64(len(decoded)) == size
+}
+
+collect_source_file :: proc(directory, sha, name: string, limit: int) -> bool {
+	// Allow the Base64 text, escaped line feeds and the contents response fields.
+	encoded := (limit + 2) / 3 * 4
+	response_limit := encoded + 2 * ((encoded + 59) / 60) + 8192
+	value := collect_json(fmt.temp("{}/contents/{}?ref={}", COLLECT_API, name, sha), response_limit) or_return
+	data := collect_source_bytes(value, name, limit) or_return
+	return os.write_entire_file(fmt.temp("{}/{}", directory, name), data) == .None
+}
+
 run_collect :: proc(args: []string) -> cli.Exit {
 	if len(args) != 2 || args[0] == "" || args[1] == "" {
 		_ = os.write_standard_error("Usage: admintool collect <keys> <output>\n")
@@ -215,6 +282,10 @@ run_collect :: proc(args: []string) -> cli.Exit {
 	directory, err := os.make_directory_temp(parent, "superadmin-collect-", context.temp_allocator)
 	if err != .None do return toolbox.done("collect: cannot create private temporary directory")
 	defer _ = os.remove_all(directory)
+	if !collect_source_file(directory, sha, "VERSION", UPDATE_MAX_VERSION + 1) ||
+		!collect_source_file(directory, sha, UPDATE_CHANGELOG, UPDATE_MAX_CHANGELOG) {
+		return toolbox.done("collect: invalid release files at the master revision")
+	}
 	for artifact, index in artifacts {
 		path := fmt.temp("{}/{}", directory, COLLECT_FILES[index])
 		if !collect_download(artifact, path) do return toolbox.done(fmt.temp("collect: invalid download: {}", COLLECT_FILES[index]))

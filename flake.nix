@@ -91,30 +91,30 @@
       name = "superadmin-atlases";
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [
-          ./build.sh
-          ./tools
-          ./assets/froment.svg
-          ./assets/icon-192.png
-          ./native/bridge.h
-          ./native/office.hpp
-          ./native/scene.hpp
-          ./native/cart.hpp
-          ./native/icons.hpp
-          ./native/hands.hpp
-          ./native/mug.hpp
-          ./native/equipment.hpp
-          ./native/defibrillator.hpp
-          ./native/defibrillator.cpp
-          ./native/mesh.cpp
-          ./native/tools.cpp
-          ./native/props.cpp
-          ./native/sidearm.cpp
-          ./native/magnet.cpp
-          ./native/locksmith.cpp
-          ./native/stationery.cpp
-          ./native/sip.hpp
-        ];
+        fileset = lib.fileset.unions (toolFiles
+          ++ [
+            ./tools
+            ./assets/froment.svg
+            ./assets/icon-192.png
+            ./native/bridge.h
+            ./native/office.hpp
+            ./native/scene.hpp
+            ./native/cart.hpp
+            ./native/icons.hpp
+            ./native/hands.hpp
+            ./native/mug.hpp
+            ./native/equipment.hpp
+            ./native/defibrillator.hpp
+            ./native/defibrillator.cpp
+            ./native/mesh.cpp
+            ./native/tools.cpp
+            ./native/props.cpp
+            ./native/sidearm.cpp
+            ./native/magnet.cpp
+            ./native/locksmith.cpp
+            ./native/stationery.cpp
+            ./native/sip.hpp
+          ]);
       };
       TRAME = trame;
       nativeBuildInputs = [formula pkgs.clang pkgs.librsvg];
@@ -158,21 +158,22 @@
       FTLC_INCLUDES = lib.concatMapStringsSep " " (dep: "-I${lib.getDev dep}/include") headers;
       LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
     };
-    version = "0.1.0";
+    version = lib.removeSuffix "\n" (builtins.readFile ./VERSION);
+    toolFiles = [./build.sh ./tools/admintool ./minisign2.pub ./VERSION];
     source = lib.fileset.toSource {
       root = ./.;
-      fileset = lib.fileset.unions [
-        ./build.sh
-        ./CHANGELOG.md
-        ./changelog.d
-        ./desktop
-        ./native
-        ./README.md
-        ./ROADMAP.md
-        ./src
-        ./tests
-        ./tools
-      ];
+      fileset = lib.fileset.unions (toolFiles
+        ++ [
+          ./CHANGELOG.md
+          ./changelog.d
+          ./desktop
+          ./native
+          ./README.md
+          ./ROADMAP.md
+          ./src
+          ./tests
+          ./tools
+        ]);
     };
     sqliteSource = pkgs.fetchzip {
       url = "https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip";
@@ -183,16 +184,15 @@
       sqlite = sqliteSource;
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [
-          ./assets/superadmin.svg
-          ./build.sh
-          ./desktop
-          ./macos
-          ./native
-          ./src
-          ./tools/admintool
-          ./web
-        ];
+        fileset = lib.fileset.unions (toolFiles
+          ++ [
+            ./assets/superadmin.svg
+            ./desktop
+            ./macos
+            ./native
+            ./src
+            ./web
+          ]);
       };
     };
     web = import ./web {
@@ -200,15 +200,15 @@
       sqlite = sqliteSource;
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [./web ./build.sh ./native ./tools/admintool];
+        fileset = lib.fileset.unions (toolFiles ++ [./web ./native]);
       };
     };
     android = import ./android {
-      inherit nixpkgs system pkgs formula trame jolt-source artwork version;
+      inherit nixpkgs system pkgs formula trame jolt-source artwork version toolFiles;
       sqlite = sqliteSource;
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [./android ./build.sh ./native ./tools/admintool];
+        fileset = lib.fileset.unions (toolFiles ++ [./android ./native]);
       };
     };
     native =

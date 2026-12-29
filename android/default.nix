@@ -8,6 +8,7 @@
   artwork,
   sqlite,
   version,
+  toolFiles,
   src,
 }: let
   # Keep the Android SDK licence and the cross compiler out of the desktop shell.
@@ -82,7 +83,7 @@ in {
     inherit version;
     src = pkgs.lib.fileset.toSource {
       root = ../.;
-      fileset = pkgs.lib.fileset.unions [../build.sh ../tools/admintool];
+      fileset = pkgs.lib.fileset.unions toolFiles;
     };
     TRAME = trame;
     nativeBuildInputs = [formula pkgs.makeWrapper];

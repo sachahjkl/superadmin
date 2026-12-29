@@ -1,0 +1,93 @@
+#+build linux
+#module admintool
+
+#import "std:crypto"
+#import "std:crypto/minisign2"
+#import "std:encoding/base"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+
+@(test)
+minisign_requires_canonical_release_metadata :: proc(t: ^testing.T) {
+	testing.expect(t, release_version("0.12.3"))
+	for invalid in ([]string {"", "0.12", "0.1.2.3", "0.01.2", "1.2.3-rc", "1.2.3\r", "1.2.3 ", "v1.2.3"}) {
+		testing.expect(t, !release_version(invalid))
+	}
+	testing.expect(t, release_changelog_matches("# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-01-01\n", "1.2.3"))
+	testing.expect(t, !release_changelog_matches("## [1.2.4]\n\n## [1.2.3]\n", "1.2.3"))
+	testing.expect(t, !release_changelog_matches("## [1.2.3]extra\n", "1.2.3"))
+	testing.expect(t, !release_changelog_matches("## [Unreleased]\n", "1.2.3"))
+
+	release := Release_Identity {"1.2.3", "56"}
+	comment := minisign_comment(UPDATE_LINUX, release)
+	testing.expect(t, comment == "file:superadmin-linux-x86_64\tversion:1.2.3\tbuild:56\tplatform:linux-x86_64")
+	decoded, valid := minisign_comment_release(comment, UPDATE_LINUX)
+	testing.expect(t, valid && decoded == release)
+	_, wrong_platform := minisign_comment_release(comment, UPDATE_MACOS)
+	testing.expect(t, !wrong_platform)
+	for invalid in ([]string {
+		"file:superadmin-linux-x86_64\tversion:1.2.03\tbuild:56\tplatform:linux-x86_64",
+		"file:superadmin-linux-x86_64\tversion:1.2.3\tbuild:056\tplatform:linux-x86_64",
+		"file:superadmin-linux-x86_64\tversion:1.2.3\tbuild:4\tplatform:linux-x86_64",
+		"file:superadmin-linux-x86_64\tversion:1.2.3\tbuild:2100000001\tplatform:linux-x86_64",
+		"file:superadmin-linux-x86_64\tversion:1.2.3\tbuild:56\tplatform:all",
+		"file:superadmin-linux-x86_64\tversion:1.2.3\tbuild:56\tplatform:linux-x86_64\textra:x",
+	}) {
+		_, accepted := minisign_comment_release(invalid, UPDATE_LINUX)
+		testing.expect(t, !accepted)
+	}
+}
+
+@(test)
+minisign_checks_generated_signature_and_key_file :: proc(t: ^testing.T) {
+	directory, dir_error := os.make_directory_temp("", "superadmin-minisign-test-", context.temp_allocator)
+	assert(dir_error == .None)
+	defer _ = os.remove_all(directory)
+
+	public_key, secret_key := minisign2.keygen_from_seed({7, 11}, {13, 17, 19})
+	defer crypto.wipe_value(&secret_key)
+	key_path := fmt.temp("{}/{}", directory, MINISIGN_SECRET_FILE)
+	encoded: [145]u8
+	defer crypto.wipe(encoded[:])
+	_, id_error := base.hex_encode_into(encoded[:16], secret_key.key_id[:])
+	_, secret_error := base.hex_encode_into(encoded[16:144], secret_key.sk[:])
+	assert(id_error == .None && secret_error == .None)
+	encoded[144] = '\n'
+	key_file, open_error := os.open(key_path, {.Write, .Create, .Excl}, os.perm_number(0o600))
+	assert(open_error == .None)
+	count, write_error := os.write(key_file, encoded[:])
+	assert(write_error == .None && count == len(encoded))
+	assert(os.close(key_file) == .None)
+
+	loaded: minisign2.Seckey
+	defer crypto.wipe_value(&loaded)
+	testing.expect(t, minisign_load_key(key_path, &loaded))
+	testing.expect(t, loaded.key_id == secret_key.key_id && loaded.sk == secret_key.sk && loaded.pk == public_key.pk)
+	assert(os.chmod(key_path, os.perm_number(0o644)) == .None)
+	testing.expect(t, !minisign_load_key(key_path, &loaded))
+	assert(os.chmod(key_path, os.perm_number(0o400)) == .None)
+	link := fmt.temp("{}/link", directory)
+	assert(os.symlink(key_path, link) == .None)
+	testing.expect(t, !minisign_load_key(link, &loaded))
+
+	release := Release_Identity {"1.2.3", "56"}
+	filename := fmt.temp("{}/{}", directory, UPDATE_LINUX)
+	assert(os.write_entire_file(filename, transmute([]u8) "test artifact") == .None)
+	testing.expect(t, minisign_sign_file(filename, UPDATE_LINUX, release, &loaded))
+	comment, verified := minisign_verify_file(filename, UPDATE_LINUX, public_key, release)
+	testing.expect(t, verified && comment == minisign_comment(UPDATE_LINUX, release))
+
+	_, wrong_key := minisign_verify_file(filename, UPDATE_LINUX, {}, release)
+	testing.expect(t, !wrong_key)
+	_, wrong_build := minisign_verify_file(filename, UPDATE_LINUX, public_key, {"1.2.3", "57"})
+	testing.expect(t, !wrong_build)
+	_, wrong_filename := minisign_verify_file(filename, UPDATE_MACOS, public_key, {})
+	testing.expect(t, !wrong_filename)
+	assert(os.write_entire_file(filename, transmute([]u8) "same size now") == .None)
+	_, changed := minisign_verify_file(filename, UPDATE_LINUX, public_key, release)
+	testing.expect(t, !changed)
+	assert(os.write_entire_file(fmt.temp("{}{}", filename, MINISIGN_SUFFIX), transmute([]u8) "malformed") == .None)
+	_, malformed := minisign_verify_file(filename, UPDATE_LINUX, public_key, release)
+	testing.expect(t, !malformed)
+}

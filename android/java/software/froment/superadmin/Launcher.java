@@ -2,6 +2,7 @@ package software.froment.superadmin;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -183,8 +184,17 @@ public final class Launcher extends Activity {
         }
     }
 
-    private void artwork(ImageView brand, Button connect, Button training) {
+    private String installedVersion() {
+        try {
+            return "v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException missing) {
+            return "";
+        }
+    }
+
+    private void artwork(ImageView brand, Button connect, Button training, TextView version) {
         new Thread(() -> {
+            String installed = installedVersion();
             Bitmap panorama = asset("panorama.jpg");
             Bitmap logo = asset("neon.png");
             Drawable mark = logo == null ? getApplicationInfo().loadIcon(getPackageManager()) : null;
@@ -202,6 +212,7 @@ public final class Launcher extends Activity {
                 }
                 if (logo != null) brand.setImageBitmap(logo);
                 else brand.setImageDrawable(mark);
+                version.setText(installed);
                 icon(connect, dispatch);
                 icon(training, tools);
             });
@@ -259,13 +270,18 @@ public final class Launcher extends Activity {
         return layers;
     }
 
-    private LinearLayout panel() {
+    private LinearLayout column() {
         LinearLayout group = new LinearLayout(this);
         group.setOrientation(LinearLayout.VERTICAL);
-        group.setBackground(surface(false, 0xf237383b, 0xf2232426));
-        group.setPadding(dp(8), dp(8), dp(8), dp(8));
-        group.setElevation(dp(6));
         return group;
+    }
+
+    private TextView caption(int size) {
+        TextView text = new TextView(this);
+        text.setTextColor(PAPER);
+        text.setTextSize(size);
+        text.setShadowLayer(dp(3), 0, dp(1), 0xff000000);
+        return text;
     }
 
     private Button button(String text, View.OnClickListener click) {
@@ -318,15 +334,11 @@ public final class Launcher extends Activity {
         row.setGravity(Gravity.TOP);
         Button action = button("Update", null);
         action.setTextSize(15);
-        TextView status = new TextView(this);
-        status.setTextColor(PAPER);
-        status.setTextSize(14);
+        TextView status = caption(14);
         status.setTypeface(BOLD);
         status.setMinLines(2);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        TextView amount = new TextView(this);
-        amount.setTextColor(PAPER);
-        amount.setTextSize(12);
+        TextView amount = caption(12);
         amount.setMinLines(beside ? 2 : 1);
 
         ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -342,8 +354,7 @@ public final class Launcher extends Activity {
         progress.setMax(100);
         progress.setContentDescription("Update download progress");
 
-        LinearLayout details = new LinearLayout(this);
-        details.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout details = column();
         details.addView(status);
         add(details, progress, 7, 3);
         details.addView(amount);
@@ -364,7 +375,10 @@ public final class Launcher extends Activity {
 
     private void buildEditor() {
         editor = new ScrollView(this);
-        LinearLayout form = panel();
+        LinearLayout form = column();
+        form.setBackground(surface(false, 0xf237383b, 0xf2232426));
+        form.setPadding(dp(8), dp(8), dp(8), dp(8));
+        form.setElevation(dp(6));
         editor.addView(form);
         message = new TextView(this);
         message.setTextColor(PAPER);
@@ -584,19 +598,21 @@ public final class Launcher extends Activity {
         int side = Math.max(dp(compact ? 14 : 28), (dp(width) - dp(1000)) / 2);
         columns.setPadding(side, dp(8), side, dp(8));
         root.addView(columns);
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout left = column();
         ImageView brand = new ImageView(this);
         brand.setContentDescription("Froment Software");
         brand.setScaleType(ImageView.ScaleType.FIT_START);
         if (height >= 220) add(left, brand, compact ? 34 : 50, 0);
         add(left, title(), narrow ? 38 : compact ? 58 : 78, 0);
-        choices = panel();
+        choices = column();
         Button connect = button(narrow ? "Connect" : "Connect to OpenCode", v -> edit(null, true, "OpenCode server"));
         Button training = button(narrow ? "Training" : "Training office", v -> launch("", "", false));
         add(choices, connect, compact ? 54 : 62, 0);
         add(choices, training, compact ? 54 : 62, 6);
         updater = buildUpdater(state, !narrow);
+        TextView version = caption(13);
+        version.setTypeface(Typeface.MONOSPACE);
+        add(choices, version, 22, 6);
         left.addView(choices);
         menu = new ScrollView(this);
         menu.addView(left);
@@ -605,23 +621,20 @@ public final class Launcher extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, .54f);
         params.leftMargin = dp(narrow ? 6 : compact ? 16 : 36);
         columns.addView(right, params);
-        history = panel();
-        TextView heading = new TextView(this);
+        history = column();
+        TextView heading = caption(18);
         heading.setText("Recent servers");
-        heading.setTextColor(PAPER);
-        heading.setTextSize(18);
         heading.setTypeface(BOLD);
         add(history, heading, 32, 0);
         ListView list = new ListView(this);
+        list.setDivider(null);
         list.setDividerHeight(dp(4));
-        list.setBackground(surface(true, 0xff151618, 0xff202124));
-        list.setPadding(dp(4), dp(4), dp(4), dp(4));
         history.addView(list, -1, -2);
         history.setVisibility(View.GONE);
         right.addView(history);
         buildEditor();
         right.addView(editor);
         setContentView(root);
-        artwork(brand, connect, training);
+        artwork(brand, connect, training, version);
     }
 }

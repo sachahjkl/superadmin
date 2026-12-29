@@ -50,6 +50,8 @@ run_native_tests :: proc(build: Build, files: []string) -> bool {
 		geometry := previews || strings.has_suffix(file, "/staff.cpp")
 		if previews {
 			inputs = []string {"-UNDEBUG", "-no-pie", "-Wl,--gc-sections", file, "tools/previews.cpp"}
+		} else if strings.has_suffix(file, "/gamepad.cpp") {
+			inputs = []string {"-UNDEBUG", "-no-pie", "-Wl,--gc-sections", "-DGAMEPAD_TEST_RAYLIB_STUBS", file}
 		}
 		if !link(build, flags, inputs, exe) do return false
 		if strings.has_suffix(file, "/experiment_view.cpp") {
@@ -147,6 +149,6 @@ run_check :: proc(args: []string) -> cli.Exit {
 	out := fmt.temp("{}/capture", build.dir)
 	if !capture_training(game, out, build.dir) do return .Failed
 	images := sources(out, ".png", false) or { return .Failed }
-	if len(images) < 168 do return toolbox.done("The training tour did not capture all rooms, menus and tools")
+	if len(images) < 190 do return toolbox.done("The training tour did not capture all rooms, menus and tools")
 	return toolbox.ended(publish_game(game))
 }

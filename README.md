@@ -35,6 +35,21 @@ The `build` field in [latest.json](https://workhorse.panthera-python.ts.net/supe
 
 The clients need no GitHub token. If workhorse is offline, you can still open the training office.
 
+### Verify a download
+
+From version 0.2.0, each numbered directory contains a Minisign 2 signature for each download, `CHANGELOG.md` and `latest.json`.
+Get the matching `.minisig2` file. Keep both files together with their original names.
+Use a trusted checkout of Superadmin on Linux. For example, to check the APK:
+
+```sh
+nix develop --accept-flake-config
+./build.sh verify ~/Downloads/Superadmin.apk
+```
+
+The tool uses the [public key](minisign2.pub) embedded at build time. It needs no network access to verify a file.
+Check the printed filename, version, build and platform against the release you chose.
+If verification fails or the details differ, discard the download.
+
 ## Hosted office
 
 Open [Superadmin](https://superadmin.sacha.house) and sign in with the site password.
@@ -107,9 +122,12 @@ Two tools can act immediately:
 
 - **Hands:** Press R or tap the note icon. Write a note and select **Prepare note**.
   With **Hands** equipped, strike a nearby employee or tap **Deliver** to send the note as a steer.
-  Press Delete to discard a prepared note on desktop.
-- **Service pistol:** Hold the right mouse button or the left sights button over a running employee.
-  When locked, left-click or tap Fire to interrupt that execution. Release aim to change targets.
+  Press Delete to discard a prepared note. With **Hands** equipped, you can also press D-pad down.
+- **Service pistol:** Aim at an employee with a running session. Wait for the lock before you fire.
+  On a gamepad, hold LT and press RT. With a mouse, hold the right button and left-click.
+  On a touch screen, hold the sights on the left and tap **Fire**.
+  If you mix gamepad triggers with mouse or touch controls, release all controls and aim again.
+  Release aim to change targets.
   An interrupt keeps session history and queued input. An unaimed shot only affects the office.
 
 ### Compare two session copies
@@ -172,6 +190,51 @@ Review the draft before sending it. **Cancel** discards the recording. Dictation
 In Dispatch, press / to search. Select a row with the arrow keys. Press Enter to visit or Space to inspect.
 Use Shift + 1–9 to pin a session. During play, use Alt + 1–9 to visit it. On touch, use **Set a pin**.
 
+### Equipment wheel
+
+1. Hold **LB** on the gamepad or **Z** on the keyboard. You can keep moving while the wheel is open.
+2. With **LB** held, aim with the right stick. With **Z** held, move the mouse.
+   The centre shows what the highlighted item does.
+3. On the gamepad, change pages with **RB** or D-pad left or right. Centre the stick before aiming again.
+   With **Z** held, scroll the mouse wheel to change pages.
+4. Release **LB** or **Z** to apply the highlighted choice once.
+
+To cancel, return to the centre, press **B** or **Escape**, or right-click.
+The first page equips a tool. The next two pages place props in front of you.
+The last page opens Equipment, Help or the note editor, changes your view, toggles flight or takes you to another location.
+Equipping a tool never fires it or sends a note. Release the triggers before using your choice.
+
+### Gamepad on desktop and in the browser
+
+Connect a mapped gamepad. Release the buttons and triggers. Centre both sticks.
+If you change controllers, release the controls on the new gamepad before using it.
+
+On desktop, if the server is offline, press **A** to open the training office or **B** to quit.
+In a browser, use a controller with the standard Gamepad API mapping.
+Press and release a button to let the browser detect it.
+On the browser launch screen, use the D-pad and **A** to choose **Training office** or **Connect to OpenCode**.
+Use the keyboard for text and passwords. The gamepad works without mouse capture.
+To switch to the mouse in the browser, double-click the game.
+
+Button names follow the Xbox layout: A is the bottom button, B the right, X the left and Y the top.
+
+| Control | Action |
+| --- | --- |
+| Left stick / right stick | Move / look. Click the left stick to sprint or the right stick to inspect. |
+| A / B | Jump / crouch or brake. |
+| X / Y | Interact / lift or drop. Hold X and move the right stick to rotate a load. |
+| RT / LT | Use the primary action / aim or use the alternate action. |
+| LB | Hold to open the [equipment wheel](#equipment-wheel). |
+| RB | Switch label maker modes, call Grumbo at the cart, arrange the desk or open Equipment. |
+| D-pad left / right | Cycle tools or adjust the distance of a load. |
+| D-pad up / down | Check the watch / clear portals or remove a placed prop with the stamp. |
+| View / Start | Open Dispatch / Settings. |
+
+In menus, use the left stick or D-pad to move the outline. Press **A** to select.
+In Dispatch, select a session first. Then select **Visit** or **Inspect**.
+Scroll with the right stick. Use **LB** and **RB** to turn pages or adjust a slider.
+Press **B** to go back or **Start** to close the menu. For the controls in play, open **Help → Gamepad and wheel**.
+
 ## Around the office
 
 ### Travel and the executive office
@@ -189,14 +252,19 @@ Use Shift + 1–9 to pin a session. During play, use Alt + 1–9 to visit it. On
   Select a screen. Select another to swap their feeds, or use the controls to move the arm.
   **Read** zooms in. Tap or click the picture to return. **Return** retracts that arm. **Done** closes the controls.
   The office saves the arrangement and seat height.
+- **Arrange with a gamepad:** On the throne, press RB. Use the D-pad to focus a screen.
+  Press A to select it. Press A on another screen to swap feeds.
+  Use the right stick to move the screen and LT or RT to adjust depth.
+  Press X to read or Y to return the arm. Use the left stick to change seat height.
+  Press LB or RB to change pages. View resets the desk. B goes back. Start finishes the adjustment.
 - **Gallery:** Enter the trophy room through the gilt doorway. The grandfather clock hides a second passage.
   Use the winding key to open it. Inside the bunker, use **Exit** to reopen it.
 
 ### Print a pair of portals
 
-1. Press **4** or select **Equipment → Label maker**. Press **P** or tap **Portals**.
+1. Press **4** or select **Equipment → Label maker**. Press **P** or **RB**, or tap **Portals**.
 2. Aim at a clear, upright wall within 38 metres. The dashed outline shows where the label fits.
-3. Left-click or tap **A** to print the cyan opening. Right-click or tap **B** to print the amber opening.
+3. Press **RT**, left-click or tap **A** for the cyan opening. Press **LT**, right-click or tap **B** for the amber opening.
 4. Look through either opening. Walk through it to come out at the other end. You keep your speed and direction relative to the opening.
 
 A green outline accepts either letter. A cyan or amber outline accepts only the matching letter.
@@ -206,8 +274,8 @@ Print the same letter again to move that end. If the new position is blocked, th
 If the exit is blocked, clear it first. To send a loose prop through, throw it. Release the winch before walking through.
 Drivers, passengers and loaded carts stay together on the starting side.
 
-To clear the pair, step out of the opening. Press **X** or tap **Clear**.
-Press **P** or tap **Doors** to return to express doors. The label maker remembers your selected session.
+To clear the pair, step out of the opening. Press **X** on the keyboard or D-pad down, or tap **Clear**.
+Press **P** or **RB**, or tap **Doors** to return to express doors. The label maker remembers your selected session.
 Changing tools keeps both openings. You can link the atrium to the research hall for a return trip.
 When you visit another floor of offices, both labels disappear. The research hall has a separate pair of fixed openings.
 
@@ -372,8 +440,14 @@ The browser connects directly to OpenCode. If HTTPS blocks an HTTP server as mix
 GitHub Actions builds all three downloads on pushes to `master` and on pull requests.
 The workhorse service signs only successful pushes to the current `master` commit of `sachahjkl/superadmin`.
 It checks the repository ID, workflow, commit and artifact digests.
-It signs the APK, the shared update manifest and the Mac update archive locally.
+It reads `VERSION` and `CHANGELOG.md` from that commit. It signs the three downloads, changelog and manifest with Minisign 2.
+Android keeps the original installation certificate. Sparkle verifies the signed Mac archive.
+The portable Linux updater requires both the Ed25519 and Minisign 2 manifest signatures.
 See [signed updates](src/md/updates.md) for the checks and file names.
+
+`VERSION` identifies the changes in the [changelog](CHANGELOG.md). The build number orders installations across releases.
+To prepare a release, run `./build/admintool changelog preview`. Then run `./build/admintool changelog assemble X.Y.Z` with the new version.
+This command updates both files. Use `./build/admintool changelog check` to check them together.
 
 Use `./build/admintool portable` in `nix develop --accept-flake-config .#desktop` for a debug build with embedded assets.
 The CI release uses the target system compiler. The Apple silicon runner also verifies the application signature.

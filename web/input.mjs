@@ -1,4 +1,5 @@
 import {dictation} from "./dictation.mjs";
+import {padActivity, padUsed} from "./gamepad.mjs";
 
 export const Screen = Object.freeze({ ended: 0, loading: 1, menu: 2, desktop: 3, touch: 4, saving: 5 });
 
@@ -12,22 +13,54 @@ export function viewport() {
     return [Math.max(1, Math.round(innerWidth * ratio)), Math.max(1, Math.round(innerHeight * ratio)), +coarse.matches];
 }
 
-export function controls(module, resume, notice) {
+export function controls(module, resume, notice, readPads) {
     const {canvas} = module;
     const overlay = byId("unlock");
     const editor = byId("editor");
+    const server = byId("server");
     const points = new Map();
     const keys = new Set();
+    const activity = padActivity();
     let screen = Screen.ended;
+    let pads = [], preferredPad, menuGesture = false;
+    let dropPads = false;
     let touchBuffer, field, token, limit;
     let stopSpeech;
     let locked = false;
     const captured = () => document.pointerLockElement === canvas;
-    const playing = () => !editor.open && document.hasFocus() &&
-        (screen === Screen.touch || (screen === Screen.desktop && captured()));
+    const focused = () => !document.hidden && document.hasFocus() && !editor.open && !server.open;
+    const mousePlaying = () => focused() && (screen === Screen.touch || (screen === Screen.desktop && captured()));
+    const playing = () => mousePlaying() || (focused() && screen === Screen.desktop && preferredPad !== undefined);
+
+    function updateOverlay() {
+        overlay.hidden = screen !== Screen.desktop || captured() || preferredPad !== undefined;
+    }
+
+    function beginFrame() {
+        pads = [];
+        const cancelled = dropPads;
+        dropPads = false;
+        if (focused() && (screen === Screen.menu || screen === Screen.desktop || screen === Screen.touch)) {
+            const samples = readPads();
+            if (preferredPad !== undefined && !samples.some(pad => pad?.id === preferredPad))
+                preferredPad = undefined;
+            const armed = activity.update(samples);
+            if (!cancelled) pads = armed;
+            const active = pads.find(pad => pad && padUsed(pad));
+            if (active) {
+                preferredPad ??= active.id;
+                menuGesture = false;
+            }
+        } else activity.reset();
+        updateOverlay();
+        return playing();
+    }
 
     function cancel(back = false) {
         points.clear();
+        activity.reset();
+        dropPads = true;
+        menuGesture = false;
         if (screen) module._sa_web_cancel(+back);
     }
 
@@ -44,7 +77,7 @@ export function controls(module, resume, notice) {
     });
 
     function capture() {
-        if (screen !== Screen.desktop || captured()) return;
+        if (screen !== Screen.desktop || !focused() || captured()) return;
         canvas.focus({preventScroll: true});
         resume();
         const failed = () => {
@@ -65,20 +98,31 @@ export function controls(module, resume, notice) {
             document.exitPointerLock();
             return;
         }
-        if (previous !== locked) cancel(previous && screen === Screen.desktop);
-        overlay.hidden = screen !== Screen.desktop || locked;
+        if (previous !== locked) {
+            if (locked) preferredPad = undefined;
+            cancel(previous && screen === Screen.desktop);
+        }
+        updateOverlay();
     }
     document.addEventListener("pointerlockchange", lockChanged);
     document.addEventListener("pointerlockerror", () => {
-        if (screen === Screen.desktop) overlay.hidden = false;
+        updateOverlay();
     });
-    byId("play").onclick = capture;
+    byId("play").onclick = event => { if (event.isTrusted) capture(); };
     byId("settings").onclick = () => cancel(true);
+    canvas.addEventListener("dblclick", event => {
+        if (event.isTrusted && event.button === 0) capture();
+    });
 
-    function show(next) {
+    function show(next, launchPad) {
         if (next === screen) return;
         const before = screen;
+        if (before === Screen.ended) preferredPad = launchPad;
+        const resumeMouse = menuGesture && before === Screen.menu && next === Screen.desktop;
+        menuGesture = false;
         screen = next;
+        activity.reset();
+        dropPads = true;
         if (next !== Screen.menu && stopSpeech) cancelEdit();
         points.clear();
         if (screen && !touchBuffer) {
@@ -86,22 +130,23 @@ export function controls(module, resume, notice) {
             if (!touchBuffer) throw new Error("Cannot allocate the touch controls.");
         }
         if (captured() && next !== Screen.desktop && next !== Screen.loading) document.exitPointerLock();
-        overlay.hidden = next !== Screen.desktop || captured();
-        if (screen && !editor.open) canvas.focus({preventScroll: true});
-        if (!editor.open && before === Screen.menu && next === Screen.desktop &&
-            navigator.userActivation?.isActive) capture();
+        updateOverlay();
+        if (screen && !editor.open && !server.open) canvas.focus({preventScroll: true});
+        if (resumeMouse && navigator.userActivation?.isActive) capture();
     }
 
     // Install these handlers before GLFW attaches its window listeners.
     function keyboard(event) {
         if (event.type === "keyup" && keys.delete(event.code)) return;
-        if (!screen || editor.open || event.target !== canvas || !overlay.hidden) {
-            if (!editor.open && !overlay.hidden && event.type === "keydown" && event.key === "Escape") cancel(true);
+        if (!screen) return;
+        if (!focused() || event.target !== canvas || !overlay.hidden) {
+            if (focused() && !overlay.hidden && event.type === "keydown" && event.key === "Escape") cancel(true);
             event.stopImmediatePropagation();
             return;
         }
         if (event.type === "keydown") {
             keys.add(event.code);
+            if (screen === Screen.menu && event.isTrusted && !event.repeat) menuGesture = true;
             if (event.key === "F1" || event.key === "F5" || event.key === " " ||
                 event.key === "Tab" || event.key === "Backspace" ||
                 (event.altKey && /^Digit[1-9]$/.test(event.code))) event.preventDefault();
@@ -131,8 +176,9 @@ export function controls(module, resume, notice) {
     }
 
     canvas.addEventListener("pointerdown", event => {
-        if (!screen || editor.open || screen === Screen.desktop || screen === Screen.saving) return;
+        if (!screen || !focused() || screen === Screen.desktop || screen === Screen.saving) return;
         if (event.pointerType === "mouse" && event.button !== 0) return;
+        if (screen === Screen.menu && event.isTrusted && event.pointerType === "mouse") menuGesture = true;
         event.preventDefault();
         resume();
         canvas.focus({preventScroll: true});
@@ -157,9 +203,9 @@ export function controls(module, resume, notice) {
     canvas.addEventListener("contextmenu", event => event.preventDefault());
     for (const type of ["mousedown", "mouseup", "mousemove", "wheel"]) {
         canvas.addEventListener(type, event => {
-            if (!screen || editor.open) return;
+            if (!screen || !focused()) return;
             if (event.button > 0 || type === "wheel") event.preventDefault();
-            if (!playing()) {
+            if (!mousePlaying()) {
                 if (type === "mousedown" && event.button === 3 && screen === Screen.menu) cancel(true);
                 return;
             }
@@ -259,5 +305,5 @@ export function controls(module, resume, notice) {
         closeEdit();
     };
 
-    return {show, playing, edit, cancelEdit, closeEdit, cancel};
+    return {show, playing, beginFrame, gamepads: () => pads, edit, cancelEdit, closeEdit, cancel};
 }

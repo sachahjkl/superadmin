@@ -15,6 +15,22 @@ Release only a complete set. Store immutable downloads under their number. Publi
 The workhorse publisher checks the upstream run and signs on the host. Neither signing key goes to CI.
 Serve the channel over the existing Tailscale HTTPS service. An unreachable channel must never prevent play.
 
+## Release identity
+
+Keep the semantic version in one source. It identifies the user-visible changes across all targets.
+The build number orders installations, including rebuilds of the same version. Never reset it at a version boundary.
+Assemble each version from its own changelog fragments. A tag names the exact source that passed the push workflow.
+Keep the changelog and public verification key readable without opening the office or connecting to OpenCode.
+
+Minisign 2 authenticates the exact numbered downloads, changelog and channel manifest.
+Use Formula's standard library and an independent signing key kept only on workhorse. Bind the file name,
+version, build and target in the trusted comment. Verify the signed bytes before publication.
+The release manifest binds the version to the size and digest of each file, including the changelog.
+The publisher must take the version and changelog from the verified revision. A stale service cannot choose them.
+Keep the platform trust checks: the original Android certificate, the Sparkle enclosure signature and
+the detached Ed25519 signature read by installed Linux clients. A discrepancy leaves the previous release active.
+Publish the manifest last. Keep the numbered manifest and signatures available for offline verification.
+
 The channel is `https://workhorse.panthera-python.ts.net/superadmin-updates/`. `latest.json` gives the
 integer `build` and an object for each target: `android`, `linux` and `macos`. Each gives `size` in bytes
 and a lowercase hex `sha256`. A URL consists of the channel, the decimal build, a slash and the fixed

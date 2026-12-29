@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
-project(Superadmin LANGUAGES C CXX)
+include(../native/version.cmake)
+project(Superadmin VERSION ${SA_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,7 +40,7 @@ file(GLOB office CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../native/*.cpp"
 add_library(superadmin SHARED ${office} main_android.cpp "${glue}/android_native_app_glue.c")
 set_source_files_properties("${glue}/android_native_app_glue.c" PROPERTIES COMPILE_OPTIONS -fvisibility=default)
 target_include_directories(superadmin PRIVATE ../native "$ENV{OFFICE_JSON}/include" "$ENV{OFFICE_WEBP}/src")
-target_compile_definitions(superadmin PRIVATE SA_ASSET_DIRECTORY="office" SA_FONT_DIRECTORY="fonts")
+target_compile_definitions(superadmin PRIVATE SA_ASSET_DIRECTORY="office" SA_FONT_DIRECTORY="fonts" SA_VERSION="${SA_VERSION}")
 target_link_options(superadmin PRIVATE -Wl,--wrap=fopen -Wl,--gc-sections -Wl,-z,max-page-size=16384
     "$<$<CONFIG:Release>:-Wl,--strip-all>")
 target_link_libraries(superadmin PRIVATE raylib Jolt sqlite webpdecoder android log EGL GLESv3 OpenSLES dl m)

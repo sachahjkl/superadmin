@@ -1,8 +1,6 @@
 #include "game.hpp"
 #include "monitor_arm.hpp"
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
 #include "device.hpp"
-#endif
 #include "equipment.hpp"
 #include "life.hpp"
 #include "sip.hpp"
@@ -19,21 +17,26 @@ bool down(int key) { return IsKeyDown(key); }
 bool pressed(int key) { return IsKeyPressed(key); }
 bool alt() { return down(KEY_LEFT_ALT) || down(KEY_RIGHT_ALT); }
 using A=TouchAction;
+using B=PadButton;
+constexpr float radiansPerDot=.00248f;
+
+Vector2 stickLook(Vector2 stick,float dt) {
+    // Keep fine movement near the centre, with a full turn in 1.5 seconds at the edge.
+    const float speed=(.24f+.76f*Vector2Length(stick))*dt*DEG2RAD/radiansPerDot;
+    return {stick.x*240*speed,stick.y*180*speed};
+}
 }
 
 void Game::input(float dt) {
     // An early return (menu, travel, watch) must also discard a simultaneous tap.
     const auto prompt=std::exchange(fingers.prompt,PromptAction::None);
+    if (pad.cancelled && !backPressed) return;
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
     const auto &mouse=device::mouse();
 #else
     // A visible pointer in Touch mode is one finger. Consume its left click only once.
     const bool direct=!usingTouch;
-    const struct {
-        Vector2 delta;
-        float wheel;
-        bool left,right,pressed,alternate,released,middle,back;
-    } mouse{
+    const device::Mouse mouse{
         direct ? GetMouseDelta() : Vector2{},GetMouseWheelMove(),
         direct && IsMouseButtonDown(MOUSE_BUTTON_LEFT),IsMouseButtonDown(MOUSE_BUTTON_RIGHT),
         direct && IsMouseButtonPressed(MOUSE_BUTTON_LEFT),IsMouseButtonPressed(MOUSE_BUTTON_RIGHT),
@@ -41,27 +44,32 @@ void Game::input(float dt) {
         IsMouseButtonPressed(MOUSE_BUTTON_SIDE) || IsMouseButtonPressed(MOUSE_BUTTON_BACK)
     };
 #endif
-    if (pressed(KEY_TAB) || fingers.pressed(A::Dispatch)) { open(Page::Dispatch); return; }
-    if (pressed(KEY_ESCAPE) || fingers.pressed(A::Settings) || backPressed) { open(Page::Settings); return; }
+    if (wheelInput(mouse)) return;
+    if (pressed(KEY_TAB) || fingers.pressed(A::Dispatch) || pad.pressed(B::View)) { open(Page::Dispatch); return; }
+    if (pressed(KEY_ESCAPE) || fingers.pressed(A::Settings) || backPressed || pad.pressed(B::Start)) {
+        open(Page::Settings);
+        return;
+    }
     if (pressed(KEY_F1)) { open(Page::Help); return; }
     if (repairTarget>=0) return;
-    if (onThrone() && !floor->physics.holding()) {
-        if (pressed(KEY_M) || fingers.pressed(A::Arrange)) { arrange(true); return; }
-        adjustSeat(int(down(KEY_UP))-int(down(KEY_DOWN)));
+    const bool lifting=floor->physics.holding();
+    const bool desk=onThrone() && !lifting;
+    const bool quick=pad.pressed(B::RightBumper);
+    if (desk) {
+        if (pressed(KEY_M) || fingers.pressed(A::Arrange) || quick) { arrange(true); return; }
+        adjustSeat(int(down(KEY_UP) || pad.held(B::Up))-int(down(KEY_DOWN) || pad.held(B::Down)));
     }
     if (pressed(KEY_F5) || fingers.pressed(A::Camera)) {
-        thirdPerson=!thirdPerson;
-        chase={};
-        audio.sound(Sound::Switch,.5f);
+        choose({WheelAction::Camera});
         return;
     }
     if (pressed(KEY_F6)) {
-        const auto eye=player.eye().pos;
-        executive(!inExecutiveOffice(eye) && !lift::inside(eye-lift::sill(lift::Deck::Executive)));
+        choose({WheelAction::Executive});
         return;
     }
-    if (inExecutiveOffice(player.eye().pos) && (pressed(KEY_PAGE_UP) || pressed(KEY_PAGE_DOWN))) {
-        turnPage(pressed(KEY_PAGE_DOWN) ? 1 : -1);
+    const int cycle=int(pad.pressed(B::Right))-int(pad.pressed(B::Left));
+    if (inExecutiveOffice(player.eye().pos) && (pressed(KEY_PAGE_UP) || pressed(KEY_PAGE_DOWN) || (desk && cycle))) {
+        turnPage(desk && cycle ? cycle : pressed(KEY_PAGE_DOWN) ? 1 : -1);
         return;
     }
     if (pressed(KEY_Q) || fingers.pressed(A::Tools)) { open(Page::Tools); return; }
@@ -72,22 +80,20 @@ void Game::input(float dt) {
     if (pressed(KEY_HOME)) { remember(); jump(floor->level.spawn); return; }
     if (pressed(KEY_H)) prefs.hints=!prefs.hints;
     if (pressed(KEY_V) || fingers.pressed(A::Noclip)) {
-        cancelLift();
-        letGo();
-        unseat();
-        if (player.flying()) {
-            player.warp(player.arrival(floor->physics,player.eye(),floor->level.spawn));
-            player.fly(false);
-        } else player.fly(true);
-        audio.sound(Sound::Switch,.5f);
-        notify(player.flying() ? "Noclip on" : "Noclip off");
+        choose({WheelAction::Noclip});
         return;
     }
     if (fingers.pressed(A::Back) || pressed(KEY_BACKSPACE) || mouse.back) {
         back();
         return;
     }
-    if (pressed(KEY_DELETE) && !loadedNote.empty()) { loadedNote.clear(); notify("Prepared note cleared."); }
+    const bool clear=!desk && pad.pressed(B::Down);
+    if ((pressed(KEY_DELETE) || (clear && tool!=Tool::Baton && !(tool==Tool::Door && portalMode))) &&
+        !loadedNote.empty()) {
+        loadedNote.clear();
+        notify("Prepared note cleared.");
+        return;
+    }
     for (int i=0;i<numberedTools;++i) {
         if (!pressed(KEY_ONE+i)) continue;
         if (alt()) {
@@ -98,23 +104,31 @@ void Game::input(float dt) {
         if (i<int(Tool::Count)) equip(Tool(i));
     }
 
-    auto delta=Vector2Add(mouse.delta,Vector2Scale(fingers.look,1.58f));
+    const bool primaryHeld=mouse.left || fingers.held(A::Primary) || pad.held(B::RightTrigger);
+    const bool aimHeld=mouse.right || fingers.held(A::Secondary) || pad.held(B::LeftTrigger);
+    if (tool==Tool::Pistol && (pad.held(B::LeftTrigger) || pad.held(B::RightTrigger)) &&
+        (mouse.pressed || mouse.left || mouse.right || fingers.pressed(A::Primary) ||
+         fingers.held(A::Primary) || fingers.held(A::Secondary))) {
+        // A trigger cannot fire through a sight held on another device.
+        aim={};
+        blockClick=true;
+    }
+    auto delta=Vector2Add(Vector2Add(mouse.delta,Vector2Scale(fingers.look,1.58f)),stickLook(pad.right,dt));
     if (blockClick) {
         delta={};
-        if (!mouse.left && !mouse.right && !fingers.held(A::Primary) && !fingers.held(A::Secondary)) blockClick=false;
+        if (!primaryHeld && !aimHeld) blockClick=false;
     }
-    const bool lifting=floor->physics.holding();
     if (lifting) {
-        const auto turn=down(KEY_E) ? std::exchange(delta,Vector2{}) : fingers.rotation;
+        const auto turn=down(KEY_E) || pad.held(B::West) ? std::exchange(delta,Vector2{}) : fingers.rotation;
         if (turn.x || turn.y) {
             const Q pitch=QuaternionFromAxisAngle(rotate(player.eye().rot,{1,0,0}),turn.y*.008f);
             floor->physics.turnLoad(compose(ry(turn.x*.008f),pitch));
         }
     }
-    const bool reading=floor->pushing<0 && (((down(KEY_C) || fingers.held(A::Watch)) && !lifting) || wrist>0);
-    const bool aimHeld=mouse.right || fingers.held(A::Secondary);
+    const bool reading=floor->pushing<0 && (((down(KEY_C) || fingers.held(A::Watch) ||
+                        (!desk && pad.held(B::Up))) && !lifting) || wrist>0);
     const bool aiming=!reading && hasSights(tool) && !blockClick && aimHeld;
-    player.turn(delta,.00248f*prefs.sensitivity*(aiming ? .61f : 1.f),prefs.invert);
+    player.turn(delta,radiansPerDot*prefs.sensitivity*(aiming ? .61f : 1.f),prefs.invert);
     mouseX=smooth(mouseX,std::clamp(delta.x*.0018f,-.047f,.047f),17,dt);
     mouseY=smooth(mouseY,std::clamp(delta.y*.0018f,-.047f,.047f),17,dt);
     look();
@@ -122,7 +136,7 @@ void Game::input(float dt) {
     if (aiming && hit.kind==HitKind::Person) aim.track(tool,*state,target());
     aligning=aiming;
     if (reading) {
-        blockClick=mouse.left || mouse.right;
+        blockClick=primaryHeld || aimHeld;
         return;
     }
     if (prompt!=PromptAction::None) {
@@ -134,39 +148,43 @@ void Game::input(float dt) {
          ((tool==Tool::Baton || tool==Tool::Door) && fingers.pressed(A::Primary)) ||
          (tool==Tool::Coffee && (fingers.pressed(A::Primary) || fingers.pressed(A::Secondary)))) &&
         fingers.actionTarget!=touchTarget()) return;
-    if (!lifting && pressed(KEY_E)) { use(); return; }
+    if (!lifting && (pressed(KEY_E) || pad.pressed(B::West))) { use(); return; }
     if (floor->pushing>=0) return;
-    if (!lifting && !seated && pressed(KEY_B) && hit.kind==HitKind::Object && hit.distance<=3.45f &&
+    if (!lifting && !seated && (pressed(KEY_B) || quick) && hit.kind==HitKind::Object && hit.distance<=3.45f &&
         floor->level.objects[hit.index].use==Use::Cart) { ringBell(hit.index); return; }
-    if (tool==Tool::Door && (pressed(KEY_P) || fingers.pressed(A::LabelMode))) {
+    if (tool==Tool::Door && (pressed(KEY_P) || fingers.pressed(A::LabelMode) || quick)) {
         portalMode=!portalMode;
         blockClick=true;
         touch.setTarget({});
         audio.sound(Sound::Switch,.63f);
         return;
     }
-    if (tool==Tool::Door && portalMode && (pressed(KEY_X) || fingers.pressed(A::ClearPortals))) {
+    if (quick) { open(Page::Tools); return; }
+    if (tool==Tool::Door && portalMode && (pressed(KEY_X) || fingers.pressed(A::ClearPortals) || clear)) {
         clearPortals();
         return;
     }
-    if (tool==Tool::Baton && pressed(KEY_X)) { recall(); return; }
-    if (pressed(KEY_T) || fingers.pressed(A::Inspect)) {
+    if (tool==Tool::Baton && (pressed(KEY_X) || clear)) { recall(); return; }
+    if (pressed(KEY_T) || fingers.pressed(A::Inspect) || pad.pressed(B::RightStick)) {
         inspectCurrent();
         return;
     }
-    if (pressed(KEY_G)) {
+    if (pressed(KEY_G) || pad.pressed(B::North)) {
         if (floor->physics.holding()) release(false);
         else pickUp();
         return;
     }
-    float wheel=mouse.wheel+float(fingers.pressed(A::ReachFar))-float(fingers.pressed(A::ReachNear));
-    if (lifting) reach=std::clamp(reach+wheel*.57f,1.05f,17.f);
-    else if (std::abs(wheel)>.1f) equip(Tool((int(tool)+(wheel>0 ? -1 : 1)+int(Tool::Count))%int(Tool::Count)));
-    const bool alternate=mouse.alternate || fingers.pressed(A::Secondary);
+    const float scroll=mouse.wheel+float(fingers.pressed(A::ReachFar))-float(fingers.pressed(A::ReachNear));
+    if (lifting) reach=std::clamp(reach+scroll*.57f+dt*6*(int(pad.held(B::Right))-int(pad.held(B::Left))),1.05f,17.f);
+    else if (cycle || std::abs(scroll)>.1f) {
+        const int change=cycle ? cycle : scroll>0 ? -1 : 1;
+        equip(Tool((int(tool)+change+int(Tool::Count))%int(Tool::Count)));
+        if (cycle) { blockClick=true; return; }
+    }
+    const bool alternate=mouse.alternate || fingers.pressed(A::Secondary) || pad.pressed(B::LeftTrigger);
     const bool repeat=tool==Tool::Extinguisher || tool==Tool::Stapler;
-    const bool fire=mouse.pressed || fingers.pressed(A::Primary) ||
-                    (repeat && (mouse.left || fingers.held(A::Primary)));
-    const bool drop=mouse.released || fingers.released(A::Primary);
+    const bool fire=mouse.pressed || fingers.pressed(A::Primary) || pad.pressed(B::RightTrigger) || (repeat && primaryHeld);
+    const bool drop=mouse.released || fingers.released(A::Primary) || pad.released(B::RightTrigger);
     if (!blockClick && alternate && !hasSights(tool)) secondary();
     else if (!blockClick && fire) {
         // The release frame can include a turn or movement since the last HUD sample.
@@ -377,11 +395,12 @@ void Game::simulate(float dt) {
     if (deskMoving) moveDesk(dt);
     Motion motion{};
     if (captured && menu.page()==Page::Closed && !arriving) {
-        motion.forward=float(down(KEY_W))-float(down(KEY_S))+fingers.move.y;
-        motion.right=float(down(KEY_D))-float(down(KEY_A))+fingers.move.x;
-        motion.crouch=down(KEY_LEFT_CONTROL) || down(KEY_RIGHT_CONTROL) || fingers.held(A::Crouch);
-        motion.jump=down(KEY_SPACE) || fingers.held(A::Jump);
-        motion.run=down(KEY_LEFT_SHIFT) || down(KEY_RIGHT_SHIFT) || fingers.sprint;
+        motion.forward=float(down(KEY_W))-float(down(KEY_S))+fingers.move.y-pad.left.y;
+        motion.right=float(down(KEY_D))-float(down(KEY_A))+fingers.move.x+pad.left.x;
+        motion.crouch=down(KEY_LEFT_CONTROL) || down(KEY_RIGHT_CONTROL) || fingers.held(A::Crouch) ||
+                      (!wheel.open() && pad.held(B::East) && !blockClick);
+        motion.jump=down(KEY_SPACE) || fingers.held(A::Jump) || (!wheel.open() && pad.held(B::South));
+        motion.run=down(KEY_LEFT_SHIFT) || down(KEY_RIGHT_SHIFT) || fingers.sprint || pad.held(B::LeftStick);
         motion.walk=aligning || alt();
         motion.caffeinated=coffee>0;
     } else {
@@ -440,12 +459,13 @@ void Game::simulate(float dt) {
     tickObjects(dt);
     if (menu.page()==Page::Closed) {
         look();
-        if (captured && !arriving) touchAction();
+        if (captured && !arriving && !wheel.open()) touchAction();
     }
 }
 
 void Game::prepareFrame(float dt) {
-    const bool checking=captured && menu.page()==Page::Closed && (down(KEY_C) || fingers.held(A::Watch)) &&
+    const bool checking=captured && menu.page()==Page::Closed && !wheel.open() &&
+                        (down(KEY_C) || fingers.held(A::Watch) || (pad.held(B::Up) && !onThrone())) &&
                         !floor->physics.holding() && floor->pushing<0 && repairTarget<0;
     wrist=std::clamp(wrist+dt*(checking ? 3.65f : -4.7f),0.f,1.f);
     zoom=smooth(zoom,aligning ? 1.f : 0.f,18,dt);

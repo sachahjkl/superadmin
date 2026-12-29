@@ -71,9 +71,9 @@ bool parseOptions(App &app,const SaText *args,int64_t count) {
         }
         if (option=="--version") {
 #ifdef SA_BUILD
-            std::printf("Superadmin 0.1.0 (build %d)\n",SA_BUILD);
+            std::printf("Superadmin " SA_VERSION " (build %d)\n",SA_BUILD);
 #else
-            std::puts("Superadmin 0.1.0");
+            std::puts("Superadmin " SA_VERSION);
 #endif
             return false;
         }

@@ -66,6 +66,12 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"00-welcome",office,63,Tool::Hands,false,false,Page::Closed,{},Moment::Welcome},
         {"01-office",office,63,Tool::Grab,true,true},
         {"02-atrium",atrium,73,Tool::Hands,true,true},
+        {"wheel-tools",atrium,73,Tool::Grab,true,false,Page::Closed,{},Moment::WheelTools},
+        {"wheel-warning",office,63,Tool::Hands,true,false,Page::Closed,{},Moment::WheelWarning},
+        {"wheel-props",atrium,73,Tool::Grab,true,false,Page::Closed,{},Moment::WheelProps},
+        {"wheel-more",atrium,73,Tool::Grab,true,false,Page::Closed,{},Moment::WheelMore},
+        {"wheel-shortcuts",atrium,73,Tool::Grab,true,false,Page::Closed,{},Moment::WheelShortcuts},
+        {"wheel-mouse",office,63,Tool::Coffee,true,false,Page::Closed,{},Moment::WheelMouse},
         {"03-desk",close,61,Tool::Pistol,false},
         {"04-lcd",computer,54,Tool::Hands,false},
         {"04-lcd-off",computer,54,Tool::Hands,false,false,Page::Closed,{},Moment::LcdOff},
@@ -77,6 +83,7 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"desk-pour",gaze(employee->seat,{.72f,1.39f,-.19f},{.265f,.93f,-.63f}),53,Tool::Grab,false,false,Page::Closed,employee->id,Moment::Pour},
         {"05-employee",person,54,Tool::Coffee,true},
         {"target-label",person,64,Tool::Hands,true,true},
+        {"gamepad-target",person,64,Tool::Hands,true,true,Page::Closed,{},Moment::PadHud},
         {"target-touch",person,64,Tool::Hands,true,true,Page::Closed,{},Moment::Touch},
         {"06-entrance",gaze(room,{1.54f,1.68f,5.25f},{-.82f,1.56f,-1.38f}),67,Tool::Door},
         {"07-directory",lookAt({-2.85f,1.59f,7.01f},{-3.63f,1.31f,5.58f}),62,Tool::Hands,false},
@@ -130,6 +137,7 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"46-command",wall,82,Tool::Hands,false},
         {"46-arms",lookAt({2.58f,1.97f,33.15f},{.34f,1.56f,35.15f}),49,Tool::Hands,false},
         {"46-adjust",lookAt({0,2.21f,37},{0,1.76f,35.11f}),86,Tool::Hands,false},
+        {"gamepad-desk",lookAt({0,2.21f,37},{0,1.76f,35.11f}),86,Tool::Hands,false,false,Page::Closed,{},Moment::PadDesk},
         {"46-read",lookAt({0,2.21f,37},{0,1.76f,35.11f}),25,Tool::Hands,false},
         {"47-page",wall,82,Tool::Hands,false,true,Page::Closed,{},Moment::CommandPage},
         {"48-controls",lookAt({0,1.39f,37},{0,.85f,35.63f}),60,Tool::Hands,false},
@@ -225,6 +233,7 @@ vector<Shot> tour(const Level &level,bool panorama) {
     floorShot("portal-guide",atriumPrint,69,Moment::PortalGuide,Tool::Door,true,true);
     floorShot("portal-first",atriumPrint,69,Moment::PortalFirst,Tool::Door,true,true);
     floorShot("portal-link",labPrint,62,Moment::PortalLink,Tool::Door,true,true);
+    floorShot("gamepad-portals",labPrint,62,Moment::PadPortal,Tool::Door,true,true);
     floorShot("portal-touch",labPrint,65,Moment::PortalTouch,Tool::Door,true,true);
     floorShot("portal-atrium",lookAt({2.14f,1.56f,8.71f},{2.91f,1.34f,11.88f}),66);
     floorShot("portal-lab",lookAt({-3.59f,1.57f,81.79f},{-4.1f,1.35f,84.76f}),59);
@@ -297,7 +306,8 @@ void Game::capture() {
         return;
     }
     const auto &s=shots[shotIndex];
-    const bool adjusting=s.name=="46-adjust" || s.name=="46-read";
+    padHints=s.moment==Moment::PadHud || s.moment==Moment::PadDesk || s.moment==Moment::PadPortal;
+    const bool adjusting=s.name=="46-adjust" || s.name=="46-read" || s.moment==Moment::PadDesk;
     arranging=adjusting;
     selectedMount=adjusting ? 2 : -1;
     readingMonitor=s.name=="46-read";
@@ -425,7 +435,7 @@ void Game::capture() {
     tool=s.tool;
     if (s.moment==Moment::Chair) spawn("Office chair",Pose{{.44f,.535f,8.33f},ry(-.42f)});
     look();
-    portalMode=s.moment>=Moment::PortalGuide && s.moment<=Moment::PortalTouch;
+    portalMode=(s.moment>=Moment::PortalGuide && s.moment<=Moment::PortalTouch) || s.moment==Moment::PadPortal;
     if (s.moment==Moment::PortalFirst || s.moment==Moment::PortalLink) {
         const int side=s.moment==Moment::PortalLink;
         placePortal(side);
@@ -621,6 +631,17 @@ void Game::capture() {
         touch.draw(renderer->type());
         prefs.layout=original;
         touch.cancel();
+    } else if (s.moment>=Moment::WheelTools && s.moment<=Moment::WheelMouse) {
+        wheel.begin(s.moment!=Moment::WheelMouse);
+        if (s.moment==Moment::WheelProps) wheel.page(1);
+        if (s.moment==Moment::WheelMore) { wheel.page(1); wheel.page(1); }
+        if (s.moment==Moment::WheelShortcuts) wheel.page(-1);
+        if (s.moment==Moment::WheelMouse) wheel.move({-320,90},std::min(GetScreenWidth(),GetScreenHeight()));
+        else if (s.moment==Moment::WheelWarning) wheel.point({.46f,-.89f});
+        else if (s.moment==Moment::WheelShortcuts) wheel.point({.71f,.71f});
+        else wheel.point({1,0});
+        wheel.draw(renderer->type(),tool,atExecutiveOffice());
+        wheel.cancel();
     } else if (adjusting) {
         deskHud();
         arrange(false);
@@ -829,6 +850,105 @@ void Game::testLaboratory() {
     physics.moveObject(duck,physics.object(trolley).at({0,cart::deck+bench.size.y*.5f+.01f,0}));
     for (int n=0;n<160;++n) run();
     scenarioID=level.objects[duck].key;
+}
+
+void Game::testController() {
+    using B=PadButton;
+    constexpr auto lb=padBit(B::LeftBumper), rb=padBit(B::RightBumper);
+    constexpr auto east=padBit(B::East), left=padBit(B::Left);
+    const auto require=[](bool pass,const char *reason) {
+        if (!pass) throw std::runtime_error(string("Training controller: ")+reason);
+    };
+    const auto *person=target();
+    require(state->training && person && person->running,"need a running training session");
+    const auto original=player.eye();
+    const auto before=floor->level.objects.size();
+    PadSamples samples{{{.id=2},{.id=3}}};
+    auto sample=[&](unsigned buttons=0,Vector2 stick={},float aimPressure=0,float firePressure=0) {
+        samples[0]={.id=2,.right=stick,.lt=aimPressure,.rt=firePressure,.buttons=buttons};
+        readController(samples,true);
+        input(1.f/60);
+    };
+
+    cooldown=0;
+    sample(0,{},1,1);
+    require(aim.id.empty() && !attack,"held triggers fired on connection");
+    sample();
+    sample(0,{},1);
+    require(padHints && aim.matches(*state,*person) && aligning,"LT failed to acquire the execution");
+    samples[1].rt=1;
+    sample(0,{},1);
+    require(!attack && !aim.interrupted,"another controller fired through a locked sight");
+    samples[1].rt=0;
+    fingers.buttons[int(TouchAction::Primary)].pressed=true;
+    sample(0,{},1);
+    require(!attack && !aligning && aim.id.empty(),"touch fired through a controller sight");
+    fingers={};
+    sample(0,{},1,1);
+    require(!attack && aim.id.empty(),"mixed input kept the triggers armed");
+    sample();
+    sample(0,{},1);
+    require(aim.matches(*state,*person),"neutral did not restore aiming");
+    sample(lb,{1,0},1,1);
+    require(wheel.open() && !aligning && aim.id.empty() && !attack,"wheel failed to cancel a pending shot");
+    sample(lb|rb,{1,0},1,1);
+    sample(lb,{1,0},1,1);
+    sample(0,{1,0},1,1);
+    sample(0,{1,0},1,1);
+    require(tool==Tool::Pistol && !wheel.open() && !attack && aim.id.empty() &&
+            floor->level.objects.size()==before,"a held selection crossed a page or fired");
+    sample();
+    sample(lb,{1,0});
+    sample(lb|east,{1,0});
+    sample();
+    require(!wheel.open() && tool==Tool::Pistol,"B committed the wheel");
+    sample(lb,{1,0});
+    readController({},true);
+    require(pad.cancelled && !wheel.open() && tool==Tool::Pistol,"disconnect committed the wheel");
+    sample();
+    sample(lb,{1,0});
+    readController(samples,false);
+    sample(lb,{1,0},1,1);
+    sample();
+    require(!wheel.open() && tool==Tool::Pistol && !attack,"focus change leaked a held input");
+    sample(lb,{1,0});
+    sample(0,{0,-1});
+    require(tool==Tool::Door,"release changed the visible choice");
+    sample(0,{0,-1});
+    require(std::abs(Vector4DotProduct(original.rot,player.eye().rot))>.99999f,"wheel moved the camera");
+    sample();
+    sample(rb);
+    require(portalMode,"RB did not select portals");
+    sample();
+    sample(rb);
+    require(!portalMode,"RB did not restore doors");
+    sample();
+    sample(lb|left);
+    sample(lb,{1,-1});
+    sample();
+    sample();
+    require(thirdPerson,"the camera shortcut did not apply exactly once");
+    choose({WheelAction::Camera});
+    sample(padBit(B::View));
+    require(menu.page()==Page::Dispatch,"View did not open Dispatch");
+    menu.close();
+    resetInput();
+    sample();
+    sample(padBit(B::Start));
+    require(menu.page()==Page::Settings,"Start did not open Settings");
+    menu.close();
+    resetInput();
+    sample();
+    sample(lb,{.46f,-.89f});
+    sample();
+    require(tool==Tool::Pistol && !aim.interrupted && !attack,"equipping the pistol fired it");
+    sample();
+    cooldown=0;
+    sample(0,{},1);
+    require(target()==person && aim.matches(*state,*person) && aligning,"fresh LT acquired the wrong execution");
+    prepareFrame(0);
+    sample(0,{},1,1);
+    require(aim.interrupted,"RT did not interrupt the aimed training execution");
 }
 
 void Game::scenario() {
@@ -1080,10 +1200,7 @@ void Game::scenario() {
             expect(leader!=level.stations.end() && aimAt(int(leader-level.stations.begin())),"cannot select recovered employee");
             auto p=target();
             expect(p && p->running,"wrong execution selected");
-            aligning=true;
-            aim={p->id,state->epoch,p->run};
-            prepareFrame(0);
-            shoot();
+            testController();
             confirmHit(hit.index);
             expect(aim.interrupted,"aimed pistol contact did not request an interruption");
             advance();
@@ -1822,7 +1939,7 @@ void Game::scenario() {
         }
         case 27:
             if (!builder.flushed()) return;
-            std::puts("Training workday passed: Grumbo, prop, grab, throw, note, cosmetic impact, repair, chair, "
+            std::puts("Training workday passed: gamepad, wheel, Grumbo, prop, grab, throw, note, cosmetic impact, repair, chair, "
                       "interrupt, lift, return, glass, washroom, both screens, stamps, pin, saved layout, express door, "
                       "return view, safe arrivals, throne, monitor arms, sip and spill, passenger lift round trip, "
                       "balance, cart delivery, visiting employee, R&D, fork room, office games and Caster Cup.");

@@ -3,6 +3,8 @@
 #include "player.hpp"
 #include "audio.hpp"
 #include "benchmark.hpp"
+#include "gamepad.hpp"
+#include "wheel.hpp"
 #include "touch.hpp"
 #include "menus/core.hpp"
 #include "chase.hpp"
@@ -18,6 +20,7 @@
 #include <deque>
 
 namespace office {
+namespace device { struct Mouse; }
 
 struct ReturnPoint {
     string session, key;
@@ -75,7 +78,8 @@ enum class Moment {
     Peripherals, Typing, Pour, BodyHit, HeadHit, Brace, Plant, Stand,
     PushCart, PushTouch, PushChase, Delivery, Loaded, Cargo, Ready, Guard, Catch,
     Laboratory, Print, Printed, PortalGuide, PortalFirst, PortalLink, PortalTouch, PortalArrival,
-    Race, RaceTouch, Launch, TouchMenu, Compare
+    Race, RaceTouch, Launch, TouchMenu, Compare, PadHud, PadDesk, PadPortal,
+    WheelTools, WheelWarning, WheelProps, WheelMore, WheelShortcuts, WheelMouse
 };
 struct Shot {
     string name;
@@ -116,9 +120,14 @@ private:
     Effects effects;
     Menu menu;
     Settings prefs;
+    Gamepad gamepads;
+    PadFrame pad;
+    Wheel wheel;
+    bool padHints=false, centreLook=false;
     TouchControls touch;
     menus::Touch trainingTap;
     menus::Touch deskTap;
+    DeskPad deskPad;
     int selectedMount=-1, selectedAssignment=-1;
     bool arranging=false, deskMoving=false, readingMonitor=false;
     double seatRepeat=0;
@@ -214,6 +223,11 @@ private:
     void practiceOffice();
     void reset();
     void cursor(bool enabled);
+    void resetInput(bool resetPad=true);
+    void readController(const PadSamples &samples,bool enabled);
+    bool wheelInput(const device::Mouse &mouse);
+    void choose(const WheelChoice &choice);
+    bool atExecutiveOffice() const;
     void open(Page page,string id={});
     void decide(const Decision &decision);
     void input(float dt);
@@ -270,8 +284,13 @@ private:
     void adjustSeat(int delta);
     void moveDesk(float dt,bool snap=false);
     void arrange(bool active);
-    void deskInput();
+    void deskInput(float dt);
+    void deskController(float dt);
     void deskAction();
+    void deskControl(DeskControl control);
+    bool deskPainted(int slot) const;
+    void deskSelect(int slot);
+    void clearDeskSelection();
     void deskHud() const;
     void disturbance(int i);
     bool targetingGrumbo() const;
@@ -286,6 +305,7 @@ private:
     bool prepareComparison(const string &id);
     void capture();
     void scenario();
+    void testController();
     void testLaboratory();
     void measure();
 };

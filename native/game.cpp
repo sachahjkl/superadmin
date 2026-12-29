@@ -87,6 +87,7 @@ void Game::requestFloor(string id,bool force,Arrival mode) {
     if (!state->online) return;
     if (floor && changed) save();
     if (force) {
+        resetInput();
         cancelLift();
         arrival=mode;
         destination=std::move(id);
@@ -126,14 +127,11 @@ void Game::observe() {
         touch.cancel();
     }
     if (connectionChanged) {
+        resetInput();
         menu.clearForks();
         cancelLift();
         arrange(false);
-        touch.cancel();
-        blockClick=true;
-        aligning=false;
         repairTarget=-1;
-        aim={};
         loadedNote.clear();
         inspected.clear();
         if (lastOnline && !latest->online) {
@@ -253,6 +251,7 @@ void Game::save() {
     nextSave=clock+2;
 }
 void Game::discard() {
+    resetInput();
     cancelLift();
     car={};
     closePassage();
@@ -270,6 +269,7 @@ void Game::discard() {
 }
 
 void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
+    resetInput();
     const bool same=floor && floor->level.key==next->level.key;
     if (arriving) passage.request.clear();
     closePassage();
@@ -317,7 +317,6 @@ void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
     repairTarget=-1;
     chase={};
     cup.reset();
-    touch.cancel();
     hit={};
     slotHeld=-1;
     inspected.clear();
@@ -392,6 +391,7 @@ void Game::remember() {
 }
 
 void Game::jump(Pose pose,bool flying,Arrival mode) {
+    resetInput();
     cancelLift();
     closePassage();
     pressureWave={};
@@ -401,8 +401,6 @@ void Game::jump(Pose pose,bool flying,Arrival mode) {
     repairTarget=-1;
     chase={};
     cup.stop();
-    touch.cancel();
-    fingers={};
     lap.cancel();
     seated=false;
     seatIndex=-1;
@@ -410,9 +408,8 @@ void Game::jump(Pose pose,bool flying,Arrival mode) {
     if (!flying) pose=player.arrival(floor->physics,pose,floor->level.spawn);
     player.warp(pose);
     player.fly(flying);
-    hit={}; aim={};
+    hit={};
     lastTravel=clock;
-    blockClick=true;
     const bool teleport=frames && mode==Arrival::Teleport;
     teleportStart=teleport ? clock : -1;
     if (teleport) audio.sound(Sound::Portal,.7f);
@@ -594,14 +591,10 @@ void Game::cursor(bool enabled) {
         SetMousePosition(GetScreenWidth()/2,GetScreenHeight()/2);
     }
 #endif
-    touch.cancel();
-    fingers={};
+    // On the web the first button after neutral also resumes play without mouse capture.
+    resetInput(!enabled || layout!=usingTouch);
     usingTouch=layout;
     captured=enabled;
-    blockClick=true;
-    aligning=false;
-    aim={};
-    mouseX=mouseY=0;
 }
 
 void Game::open(Page page,string id) {
@@ -662,9 +655,12 @@ bool Game::runFrame(bool controls) {
     if (!automated && IsKeyPressed(KEY_F11)) prefs.fullscreen=!prefs.fullscreen;
 #endif
     const bool ready=renderer && floor && menu.page()==Page::Closed && !arriving && !automated;
-    const bool play=ready && controls && IsWindowFocused();
+    const bool focused=renderer && !automated && IsWindowFocused();
+    const bool play=ready && controls && focused;
+    const bool selecting=wheel.open();
     if (!play) arrange(false);
     cursor(play && !arranging);
+    readController(renderer && !automated ? readGamepads() : PadSamples{},focused);
     const TouchContext context{tool, floor && floor->physics.holding(), player.flying(), wrist>0,
                                !loadedNote.empty(), !doorTarget.empty(), !state->attention.empty(), thirdPerson, approved,
                                onThrone(),floor && floor->pushing>=0,portalMode,portals.gates.labelled()};
@@ -672,25 +668,26 @@ bool Game::runFrame(bool controls) {
     device::desktopMouse(captured && !usingTouch);
 #endif
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
-    fingers=usingTouch ? touch.update({float(GetScreenWidth()),float(GetScreenHeight())},context,
-                                      device::touches(),captured && !device::cancelled()) : TouchFrame{};
+    fingers=usingTouch && !padHints && !wheel.open() ? touch.update({float(GetScreenWidth()),float(GetScreenHeight())},context,
+                                       device::touches(),captured && !device::cancelled()) : TouchFrame{};
     if (device::cancelled()) fingers.cancelled=true;
 #else
-    fingers=usingTouch ? touch.poll(context,captured) : TouchFrame{};
+    fingers=usingTouch && !padHints && !wheel.open() ? touch.poll(context,captured) : TouchFrame{};
 #endif
     if (fingers.cancelled) {
+        wheel.cancel();
         aim={};
         aligning=false;
         blockClick=true;
         release(false);
     }
-    if (play && arranging) deskInput();
+    if (play && arranging) deskInput(dt);
     else if (play) input(dt);
-    else if (ready && (backPressed || IsKeyPressed(KEY_ESCAPE))) open(Page::Settings);
+    else if (ready && !selecting && (backPressed || IsKeyPressed(KEY_ESCAPE))) open(Page::Settings);
     else if (!automated && !floor && menu.page()==Page::Closed) {
-        if (IsKeyPressed(KEY_ESCAPE) || backPressed) quit=true;
+        if (IsKeyPressed(KEY_ESCAPE) || backPressed || pad.pressed(PadButton::East)) quit=true;
         if (trainingShortcut()) practiceOffice();
-        if (renderer && IsKeyPressed(KEY_F1)) open(Page::Help);
+        if (renderer && (IsKeyPressed(KEY_F1) || pad.pressed(PadButton::Start))) open(Page::Help);
     }
     if (floor && options.capture.empty()) {
         simulate(dt);
@@ -708,9 +705,10 @@ bool Game::runFrame(bool controls) {
             renderer->draw(frame,prefs,*floor,*state,effects);
             if (menu.page()==Page::Closed) {
                 if (arranging) deskHud();
+                else if (wheel.open()) wheel.draw(renderer->type(),tool,atExecutiveOffice());
                 else {
                     hud();
-                    if (usingTouch) touch.draw(renderer->type());
+                    if (usingTouch && !padHints) touch.draw(renderer->type());
                 }
             }
         } else welcome();
@@ -721,8 +719,9 @@ bool Game::runFrame(bool controls) {
         if (renderer && menu.page()!=Page::Closed && !opened) {
             const Page previous=menu.page();
             Decision decision=menu.draw(renderer->type(),*service,state,floor ? &floor->level : nullptr,focus,prefs,
-                                        menuNotice(notifications,clock));
+                                        menuNotice(notifications,clock),pad);
             decide(decision);
+            if (previous!=menu.page()) gamepads.reset();
             if (!automated && previous==Page::Settings && menu.page()!=previous) builder.save(prefs);
             audio.volume(volumes(prefs));
         }

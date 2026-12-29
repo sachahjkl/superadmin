@@ -71,6 +71,15 @@ bool sameConnection(const Snapshot &left, const Snapshot &right) {
     return left.epoch == right.epoch && left.serverKey == right.serverKey;
 }
 
+string padPerson(const Person *person) {
+    if (!person) return {};
+    return person->id + '\0' + person->directory + '\0' + std::to_string(person->run);
+}
+
+string padRequest(const Request &request) {
+    return request.id + '\0' + std::to_string(request.formVersion);
+}
+
 bool accepted(const Projection &result, const Query &wanted) {
     const auto &actual = result.query;
     if (!wanted.state || !actual.state || !sameConnection(*actual.state, *wanted.state)) return false;
@@ -93,7 +102,7 @@ struct Menu::Impl {
     string target, selection, selectedServer;
     Binding binding;
     bool captured = false, inspected = false, child = false;
-    bool follow = true, landmarks = false, reset = false, spawnProps = false, setPins = false;
+    bool follow = true, landmarks = false, reset = false, spawnProps = false, setPins = false, padHelp = false;
     int settingsTab = 0;
     enum class Panel { Main, Lcd, Audio };
     Panel panel = Panel::Main;
@@ -104,6 +113,8 @@ struct Menu::Impl {
     Focus focus;
     Touch touch;
     PressGate presses;
+    MenuPad pad;
+    string padContext;
     Settings::Layout appliedLayout = Settings::Layout::Auto;
     Worker worker;
     Query submitted;
@@ -122,6 +133,7 @@ struct Menu::Impl {
 
     void clearInput() {
         touch.cancel();
+        pad.cancel();
         inspector.editorTitle.reset();
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
         device::cancelEdit();
@@ -154,6 +166,7 @@ struct Menu::Impl {
         captured = inspected = false;
         child = !id.empty();
         reset = spawnProps = setPins = false;
+        padHelp = false;
         settingsTab = 0;
         panel = Panel::Main;
         follow = true;
@@ -203,6 +216,7 @@ struct Menu::Impl {
     }
 
     void goBack() {
+        pad.forget();
         if (current==Page::Forks && comparison.details) {
             comparison.details=false;
             focus.reset();
@@ -217,6 +231,10 @@ struct Menu::Impl {
         if (current == Page::Settings && panel != Panel::Main) {
             focus.id = panel == Panel::Audio ? "audio.open" : "lcd.open";
             panel = Panel::Main;
+            return;
+        }
+        if (current == Page::Settings && reset) {
+            reset = false;
             return;
         }
         if (current == Page::Inspect && pane == Pane::Requests && inspector.form.review != Document::None) {
@@ -480,18 +498,20 @@ void Menu::clearForks() {
 
 void Menu::showLcdSettings(Settings::Layout layout) {
     impl->applyLayout(layout);
+    impl->pad.cancel();
     impl->settingsTab = 0;
     impl->panel = Impl::Panel::Lcd;
 }
 
 void Menu::showAudioSettings(Settings::Layout layout) {
     impl->applyLayout(layout);
+    impl->pad.cancel();
     impl->settingsTab = 1;
     impl->panel = Impl::Panel::Audio;
 }
 
 Decision Menu::draw(const Type &type, Runtime &runtime, const std::shared_ptr<const Snapshot> &snapshot,
-                    const Level *level, const string &worldFocus, Settings &settings, const Toast *notice) {
+                     const Level *level, const string &worldFocus, Settings &settings, const Toast *notice, const PadFrame &pad) {
     auto &menu = *impl;
     const auto page = menu.current;
     if (page == Page::Closed || !snapshot) {
@@ -501,6 +521,7 @@ Decision Menu::draw(const Type &type, Runtime &runtime, const std::shared_ptr<co
     menu.decision = {};
     menu.applyLayout(settings.layout);
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+    if (device::cancelled()) menu.pad.cancel();
     if (device::backPressed()) {
         menu.goBack();
         return {};
@@ -516,12 +537,23 @@ Decision Menu::draw(const Type &type, Runtime &runtime, const std::shared_ptr<co
         menu.goBack();
         return {};
     }
-    UI ui(type, menu.focus, menu.touch, menu.presses, settings.touchLayout());
+    const auto *person = menu.capture(*snapshot, worldFocus);
+    const string context = snapshot->serverKey + '\0' + std::to_string(snapshot->epoch) +
+        char(snapshot->online) + padPerson(person);
+    if (context != menu.padContext) {
+        menu.padContext = context;
+        menu.pad.forget();
+    }
+    switch (menu.pad.begin(pad, GetFrameTime())) {
+        case MenuPad::Exit::Close: menu.close(); return {};
+        case MenuPad::Exit::Back: menu.goBack(); return {};
+        case MenuPad::Exit::None: break;
+    }
+    UI ui(type, menu.focus, menu.touch, menu.presses, settings.touchLayout(), menu.pad);
 #if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
     menu.focus.dictation.visible = false;
 #endif
     menu.focus.start(page != Page::Dispatch && IsKeyPressed(KEY_TAB), ui.shift);
-    const auto *person = menu.capture(*snapshot, worldFocus);
     if (!menu.binding.connection(*snapshot)) {
         if (page == Page::Spawn && menu.spawnProps) {
             menu.draft = menu.title = menu.folder = {};
@@ -550,6 +582,7 @@ Decision Menu::draw(const Type &type, Runtime &runtime, const std::shared_ptr<co
     if (menu.current == page) {
         if (page != Page::Inspect) menu.message(ui, {24, 596, 840, 60}, notice);
         menu.focus.end();
+        ui.finishPad();
     }
     return menu.decision;
 }
@@ -653,7 +686,8 @@ void Menu::Impl::dispatch(UI &ui, Runtime &runtime, const std::shared_ptr<const 
             selectedShown = true;
         }
 
-        ui.scroll(board, boardTop, visible, listed->ids.size(), door ? "directory" : "", false, rowHeight);
+        ui.scroll(board, boardTop, visible, listed->ids.size(), door ? "directory" : "", false, rowHeight,
+                  "dispatch.rows", false);
         if (navigation && (UI::pressed(KEY_DOWN) || UI::pressed(KEY_UP) ||
                            UI::pressed(KEY_PAGE_DOWN) || UI::pressed(KEY_PAGE_UP) ||
                            (!typing && (IsKeyPressed(KEY_HOME) || IsKeyPressed(KEY_END))))) {
@@ -676,7 +710,7 @@ void Menu::Impl::dispatch(UI &ui, Runtime &runtime, const std::shared_ptr<const 
             const auto *person = snapshot->find(listed->ids[i]);
             if (!person) continue;
             const Rect row{25, board.y + (i - boardTop) * rowHeight, board.width - 2, rowHeight};
-            if (ui.target(row, "", true, false, person->id)) {
+            if (ui.target(row, "", true, false, person->id, "session." + person->id, padPerson(person))) {
                 setSelection(person->id, *snapshot);
                 selectedShown = true;
                 boardPosition = i;
@@ -741,7 +775,7 @@ void Menu::Impl::boardSide(UI &ui, Runtime &runtime, const Snapshot &snapshot, c
         ui.one(ui.type.bold, level->project, {805, 200, 349, 29}, 18);
         constexpr Rect places{803, 234, 358, 151};
         constexpr size_t visible = 4;
-        ui.scroll(places, inboxTop, visible, level->landmarks.size());
+        ui.scroll(places, inboxTop, visible, level->landmarks.size(), {}, true, 0, "dispatch.places", false);
         for (size_t i = inboxTop; i < level->landmarks.size() && i < inboxTop + visible; ++i) {
             const auto &place = level->landmarks[i];
             if (ui.button({805, places.y + (i - inboxTop) * 37, 344, 34}, place.title, "place." + place.title)) {
@@ -790,8 +824,9 @@ void Menu::Impl::boardSide(UI &ui, Runtime &runtime, const Snapshot &snapshot, c
                 static constexpr float top[] = {354,298,242,242,298,354};
                 const Rect room{left[i],top[i],134,51};
                 const bool selected = i == size_t(root->slot % suitesPerFloor);
-                const string roomID = keys ? "room." + std::to_string(i) : "";
-                if (ui.target(room, roomID, occupant != nullptr, true, occupant ? occupant->id : "") ||
+                const string roomID = "room." + std::to_string(i);
+                if (ui.target(room, keys ? roomID : "", occupant != nullptr, true, occupant ? occupant->id : "",
+                              roomID, padPerson(occupant)) ||
                     (occupant && focus.id != "search" && IsKeyPressed(KEY_F5 + int(i)))) {
                     search.set({});
                     filter = occupant->archived ? Filter::History : Filter::All;
@@ -810,15 +845,17 @@ void Menu::Impl::boardSide(UI &ui, Runtime &runtime, const Snapshot &snapshot, c
         }
     }
     ui.one(ui.type.bold, "Pins", {805, 411, 140, 39}, 15, muted);
-    const bool usePinButton = UI::deviceInput || ui.touchLayout;
+    const bool usePinButton = UI::deviceInput || ui.touchLayout || ui.pad.active() || setPins;
     if (usePinButton && !door && ui.button({976, 410, 183, 41}, setPins ? "Cancel" : "Set a pin", "pins.edit"))
         setPins = !setPins;
     for (size_t i = 0; i < 9; ++i) {
         const auto *pinned = snapshot.find(snapshot.pins[i]);
         const float x = 805 + (ui.touchLayout ? 72.f * (i % 5) : 40.f * i);
         const Rect pin{x, ui.touchLayout ? 456.f + 45.f * (i / 5) : 450.f, ui.touchLayout ? 66.f : 34.f, ui.touchLayout ? 42.f : 30.f};
-        const string pinID = keys ? "pin." + std::to_string(i) : "";
-        if (ui.target(pin, pinID, true, true, "pin." + std::to_string(i))) {
+        const string pinID = "pin." + std::to_string(i);
+        const string_view padID = setPins || pinned ? string_view(pinID) : string_view{};
+        if (ui.target(pin, keys ? pinID : "", true, true, pinID, padID,
+                      setPins ? padPerson(person) : padPerson(pinned))) {
             if (!usePinButton || setPins || pinned || ui.shift) numberPin(runtime, snapshot, i, setPins || ui.shift);
             setPins = false;
         }
@@ -834,16 +871,20 @@ void Menu::Impl::boardSide(UI &ui, Runtime &runtime, const Snapshot &snapshot, c
                                  snapshot.pins[i].empty() ? "Empty pin" : "Pinned session unavailable",
                                  {805, 482, 347, 24}, 14, muted);
     }
+    const string identity = padPerson(person);
     if (door) {
         if (ui.button({790, 548, 386, ui.touchLayout ? 48.f : 34.f},
-                      current==Page::ChooseSource ? "Use as source" : "Set destination", "set-door", person != nullptr, true))
+                      current==Page::ChooseSource ? "Use as source" : "Set destination", "set-door", person != nullptr, true,
+                      false, Icon::Count, {}, identity))
             activate(runtime, snapshot, false);
     } else {
-        if (ui.button({790, 548, 188, ui.touchLayout ? 48.f : 34.f}, "Visit", "", person != nullptr, true, false, Icon::DoorTarget)) {
+        if (ui.button({790, 548, 188, ui.touchLayout ? 48.f : 34.f}, "Visit", "", person != nullptr, true, false,
+                      Icon::DoorTarget, {}, identity)) {
             activate(runtime, snapshot, false);
             return;
         }
-        if (ui.button({989, 548, 187, ui.touchLayout ? 48.f : 34.f}, "Inspect", "", person != nullptr, false, false, Icon::Inspect)) activate(runtime, snapshot, true);
+        if (ui.button({989, 548, 187, ui.touchLayout ? 48.f : 34.f}, "Inspect", "", person != nullptr, false, false,
+                      Icon::Inspect, {}, identity)) activate(runtime, snapshot, true);
     }
 }
 
@@ -1018,7 +1059,7 @@ void Menu::Impl::inspect(UI &ui, Runtime &runtime, const std::shared_ptr<const S
         const float step = ui.touchLayout ? 62 : 47;
         const size_t visible = size_t(std::max(1.f, std::floor(inbox.height / step)));
         if (person->inbox.empty()) ui.one(ui.type.regular, "No queued messages.", {inbox.x + 6, inbox.y, inbox.width - 16, step}, 17, muted);
-        ui.scroll(inbox, inboxTop, visible, person->inbox.size(), "inbox", true, step);
+        ui.scroll(inbox, inboxTop, visible, person->inbox.size(), "inbox", true, step, {}, false);
         for (size_t i = inboxTop; i < person->inbox.size() && i < inboxTop + visible; ++i) {
             const auto &item = person->inbox[i];
             const float y = inbox.y + (i - inboxTop) * step;
@@ -1256,13 +1297,16 @@ void Menu::Impl::requests(UI &ui, Runtime &runtime, const Snapshot &snapshot, co
         const string position = present ? std::to_string(index + 1) + " of " + std::to_string(person.requests.size()) :
             "Request closed";
         ui.one(ui.type.regular, position, {area.x + 8, y, area.width - 340, buttonHeight}, 15, muted);
-        if (present && ui.button({end - 308, y, 147, buttonHeight}, "Previous", "request.prev", index > 0)) {
+        if (present && ui.button({end - 308, y, 147, buttonHeight}, "Previous", "request.prev", index > 0,
+                                 false, false, Icon::Count, {}, index > 0 ? padRequest(person.requests[index - 1]) : "")) {
             select(index - 1);
             return;
         }
+        const size_t next = present ? index + 1 : 0;
         if (ui.button({end - 153, y, 153, buttonHeight}, present ? "Next" : "Show open", "request.next",
-                      !present || index + 1 < person.requests.size())) {
-            select(present ? index + 1 : 0);
+                      next < person.requests.size(), false, false, Icon::Count, {},
+                      next < person.requests.size() ? padRequest(person.requests[next]) : "")) {
+            select(next);
             return;
         }
         y += buttonHeight + 6;
@@ -1290,12 +1334,15 @@ void Menu::Impl::requests(UI &ui, Runtime &runtime, const Snapshot &snapshot, co
     const bool allow = decision && reviewed && !blank(request.detail);
     y = bottom - buttonHeight;
     const string key = "permission." + std::to_string(request.formVersion) + ".";
-    if (ui.button({area.x, y, 174, buttonHeight}, "Allow once", key + "once", allow, true)) {
+    const string identity = padRequest(request) + '\0' + std::to_string(reviewSerial);
+    if (ui.button({area.x, y, 174, buttonHeight}, "Allow once", key + "once", allow, true, false,
+                  Icon::Count, {}, identity)) {
         if (projection->requestTitle != request.title || projection->requestDetail != request.detail)
             customError = "This request changed. Read the updated details before allowing it.";
         else send(runtime, "permission", "once", request.id, {}, {}, &request);
     }
-    if (ui.button({area.x + 182, y, 137, buttonHeight}, "Reject", key + "reject", decision)) {
+    if (ui.button({area.x + 182, y, 137, buttonHeight}, "Reject", key + "reject", decision, false, false,
+                  Icon::Count, {}, identity)) {
         send(runtime, "permission", "reject", request.id, {}, {}, &request);
     }
     const string status = person.archived ? "Restore this session to answer requests." :
@@ -1349,7 +1396,7 @@ void Menu::Impl::formView(UI &ui, Runtime &runtime, const Snapshot &snapshot, co
         if (textInput(field)) total += multiline(field) ? 2 : 1;
     }
     ui.panel(sheet);
-    ui.scroll(sheet, form.top, visible, total, "form.scroll", true, lineStep);
+    ui.scroll(sheet, form.top, visible, total, "form.scroll", true, lineStep, {}, false);
     if (focus.id.starts_with("field.")) {
         const size_t limit = total > visible ? total - visible : 0;
         if (UI::pressed(KEY_PAGE_DOWN)) form.top = std::min(limit, form.top + visible - 1);
@@ -1487,7 +1534,8 @@ void Menu::Impl::formView(UI &ui, Runtime &runtime, const Snapshot &snapshot, co
     const bool complete = form.reviewedThrough >= total;
     const bool actionable = editable && form.check.problem.empty() && !form.dirty && complete && form.review == Document::None;
     const float y = area.y + area.height - buttonHeight;
-    if (ui.button({area.x, y, 189, buttonHeight}, "Send answer", "form.send", actionable, true)) {
+    if (ui.button({area.x, y, 189, buttonHeight}, "Send answer", "form.send", actionable, true, false,
+                  Icon::Count, {}, padRequest(request))) {
         send(runtime, "answer", form.check.answer.dump(), request.id, {}, {}, &request);
     }
     const string hint = request.formReply == FormReply::Pending ? "Waiting for OpenCode to confirm the answer…" :
@@ -1529,14 +1577,16 @@ void Menu::Impl::formReview(UI &ui, Runtime &runtime, const Snapshot &snapshot, 
         return found != person->requests.end() && !found->permission && found->formVersion == request.formVersion &&
             form.field < found->fields.size() && found->fields[form.field].url == field->url;
     };
-    if (ui.button({left + 179, top, 133, buttonHeight}, "Copy URL", "form.url.copy", allowed)) {
+    const string identity = padRequest(request) + '\0' + std::to_string(form.field);
+    if (ui.button({left + 179, top, 133, buttonHeight}, "Copy URL", "form.url.copy", allowed,
+                  false, false, Icon::Count, {}, identity)) {
         if (current()) {
             UI::copy(field->url);
             form.copied = true;
         } else customError = "The external destination changed. Review it again.";
     }
     if (ui.button({left + 320, top, 184, buttonHeight}, "Acknowledge", "form.url.ack",
-                  allowed && editable && !form.fields[form.field].acknowledged, true)) {
+                  allowed && editable && !form.fields[form.field].acknowledged, true, false, Icon::Count, {}, identity)) {
         if (current()) {
             form.fields[form.field].acknowledged = true;
             form.dirty = true;
@@ -1573,7 +1623,7 @@ bool Menu::Impl::pickerView(UI &ui, Rect area, const string &active, bool enable
     const float step = ui.touchLayout ? 59 : 37;
     const size_t visible = size_t(std::max(1.0f, std::floor(listArea.height / step)));
     const size_t total = projection ? projection->items.size() : 0;
-    ui.scroll(listArea, pickerTop, visible, total, "picker.list", false, step);
+    ui.scroll(listArea, pickerTop, visible, total, "picker.list", false, step, {}, false);
     std::optional<size_t> selectionIndex;
     if (focus.id == "picker.list" || focus.id == "picker.search") {
         if (total && (UI::pressed(KEY_UP) || UI::pressed(KEY_DOWN) || UI::pressed(KEY_PAGE_UP) || UI::pressed(KEY_PAGE_DOWN))) {
@@ -1598,7 +1648,8 @@ bool Menu::Impl::pickerView(UI &ui, Rect area, const string &active, bool enable
         const auto &item = projection->items[i];
         const Rect row{listArea.x, listArea.y + (i - pickerTop) * step, listArea.width - 8, step - 3};
         const bool currentItem = item.id == active;
-        if (ui.target(row, "", enabled, false, item.id)) {
+        if (ui.target(row, "", enabled, false, item.id, "picker.item." + item.id,
+                      std::to_string(int(picker)) + '\0' + catalogFolder)) {
             focus.id = "picker.list";
             picked = item.id;
             selectionIndex = i;
@@ -1620,7 +1671,8 @@ bool Menu::Impl::pickerView(UI &ui, Rect area, const string &active, bool enable
     ui.scrollbar(listArea, pickerTop, visible, total);
     const bool canSet = enabled && selectionIndex.has_value() && !picked.empty();
     return ui.button({area.x + 17, area.y + area.height - commitHeight - 11, area.width - 34, commitHeight},
-                     commit, "picker.commit", canSet, true) ||
+                     commit, "picker.commit", canSet, true, false, Icon::Count, {},
+                     std::to_string(int(picker)) + '\0' + catalogFolder + '\0' + picked) ||
         (canSet && focus.id == "picker.list" && ui.enter);
 }
 
@@ -1766,7 +1818,7 @@ bool Menu::Impl::equipment(UI &ui, bool showProps, const string &worldFocus) {
     if (showProps) {
         const bool prev = ui.button({778, 105, 151, 54}, "Previous", "props.prev", items.first() > 0);
         const bool next = ui.button({1045, 105, 131, 54}, "Next", "props.next", items.first() + capacity < count);
-        int page = int(next || UI::pressed(KEY_PAGE_DOWN)) - int(prev || UI::pressed(KEY_PAGE_UP));
+        int page = int(next || UI::pressed(KEY_PAGE_DOWN)) - int(prev || UI::pressed(KEY_PAGE_UP)) + ui.pad.page();
         if (ui.over(grid)) {
             const float wheel = GetMouseWheelMove();
             page += int(wheel < 0) - int(wheel > 0);
@@ -1798,7 +1850,7 @@ bool Menu::Impl::equipment(UI &ui, bool showProps, const string &worldFocus) {
         const Rect card{grid.x + 10 + (cell % columns) * stride, grid.y + 10 + (cell / columns) * height,
                         stride * span - 8, height - 8};
         const string id = hire ? "tools.hire" : EquipmentGrid{i}.id(showProps);
-        const bool clicked = ui.target(card, id, true, hire);
+        const bool clicked = ui.target(card, id, true, hire, {}, id);
         const bool focused = focus.id == id;
         if (hire && clicked) {
             open(Page::Spawn, worldFocus, Page::Tools);
@@ -1866,8 +1918,10 @@ void Menu::Impl::compose(UI &ui, Runtime &runtime, const Snapshot &snapshot, con
         (!UI::deviceInput && !ui.dictating && valid && !blank(draft.text) && focus.id == "compose" && ui.ctrl && ui.enter)) {
         if (note) {
             const auto live = runtime.view();
-            if (auto text = binding.takeNote(*live, draft)) result(Action::Note, std::move(*text));
-            else close();
+            if (live) {
+                if (auto text = binding.takeNote(*live, draft)) result(Action::Note, std::move(*text));
+                else close();
+            } else close();
         } else if (send(runtime, steer ? "steer" : "queue", draft.text)) close();
         return;
     }
@@ -1987,7 +2041,7 @@ void Menu::Impl::forkPicker(UI &ui,Runtime &runtime,const Snapshot &s) {
     const float step=ui.touchLayout ? 80 : 67;
     const size_t visible=size_t(list.height/step);
     ui.panel(list);
-    ui.scroll(list,pickerTop,visible,ids.size(),"fork.choices",true,step);
+    ui.scroll(list,pickerTop,visible,ids.size(),"fork.choices",true,step,{},false);
     for (size_t i=pickerTop;i<ids.size() && i<pickerTop+visible;++i) {
         const auto &id=ids[i];
         const auto *person=s.find(id);
@@ -1995,7 +2049,7 @@ void Menu::Impl::forkPicker(UI &ui,Runtime &runtime,const Snapshot &s) {
         const int chosen=c.view.ids[0]==id ? 0 : c.view.ids[1]==id ? 1 : -1;
         const Rect row{list.x+4,list.y+4+(i-pickerTop)*step,list.width-19,step-5};
         const string control="fork.pick."+label+"."+id;
-        if (ui.target(row,control,chosen<0)) {
+        if (ui.target(row,control,chosen<0,true,{},control,padPerson(person))) {
             const auto live=runtime.view();
             if (!live || !c.pick(*live,id)) customError="That fork changed. Choose another office.";
             else customError.clear();
@@ -2324,8 +2378,38 @@ void Menu::Impl::help(UI &ui) {
         Row{"Chair race", "Cross the start line and follow the gates in order."},
         Row{"Office games", "Find the stapler, rubber bands, plane and extinguisher in Equipment."}
     };
-    const std::span<const Row> rows = ui.touchLayout ? std::span<const Row>(mobile) : std::span<const Row>(desktop);
-    constexpr Rect panel{24, 108, 1152, 478};
+    constexpr std::array controller{
+        Row{"Menus", ""},
+        Row{"D-pad or left stick", "Move focus. Press A to select."},
+        Row{"B / Start", "Press B to go back. Press Start to close the menu."},
+        Row{"Right stick", "Scroll a list or document."},
+        Row{"LB / RB", "Adjust a focused slider or turn a page."},
+        Row{"Equipment wheel", ""},
+        Row{"Hold LB or Z", "Aim with the right stick or mouse."},
+        Row{"RB / D-pad ← →", "Turn the page. You can also use the mouse wheel."},
+        Row{"Release LB or Z", "Accept the highlighted choice."},
+        Row{"B or Escape", "Cancel the wheel."},
+        Row{"In the office", ""},
+        Row{"Left / right stick", "Move and look. Click the sticks to sprint or inspect."},
+        Row{"A / B", "Jump. Crouch or brake."},
+        Row{"X / Y", "Interact or rotate a load. Lift or drop."},
+        Row{"LT / RT", "Aim or use the alternate action. Use the primary action."},
+        Row{"Start / View", "Open Settings or Dispatch."},
+        Row{"D-pad ← →", "Cycle tools or adjust reach."},
+        Row{"D-pad ↑ / ↓", "Show the watch. Clear portals or remove a placed prop."},
+        Row{"RB", "Use the action shown in view or open Equipment."},
+    };
+    const auto tab = [&](Rect bounds, const char *label, const char *id, bool showPad) {
+        if (ui.button(bounds, label, id, true, false, padHelp == showPad) && padHelp != showPad) {
+            padHelp = showPad;
+            inboxTop = 0;
+        }
+    };
+    tab({24, 104, 221, 47}, ui.touchLayout ? "Touch" : "Keyboard and mouse", "help.standard", false);
+    tab({253, 104, 281, 47}, "Gamepad and wheel", "help.gamepad", true);
+    const std::span<const Row> rows = padHelp ? std::span<const Row>(controller) :
+        ui.touchLayout ? std::span<const Row>(mobile) : std::span<const Row>(desktop);
+    constexpr Rect panel{24, 160, 1152, 426};
     const float step = ui.touchLayout ? 55 : 38;
     const size_t visible = size_t((panel.height - 20) / step);
     ui.panel(panel);
@@ -2409,6 +2493,9 @@ void Menu::Impl::settings(UI &ui, const Snapshot &snapshot, Settings &settings) 
             const float fraction = std::clamp((ui.mouse.x - track.x) / track.width, 0.f, 1.f);
             value = std::clamp(low + step * std::round((high - low) * fraction / step), low, high);
         }
+        ui.padTarget(target, id, {}, PadControl::Slider, false);
+        const int adjust = ui.pad.adjustment(id);
+        if (adjust) value = std::clamp(value + step * adjust, low, high);
         if (focused) {
             if (UI::pressed(KEY_LEFT)) value = std::clamp(value - step, low, high);
             if (UI::pressed(KEY_RIGHT)) value = std::clamp(value + step, low, high);

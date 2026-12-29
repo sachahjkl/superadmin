@@ -20,6 +20,10 @@
 #include <unistd.h>
 #include <utility>
 
+extern "C" int32_t sa_verify_linux_manifest(const char *body, int64_t bodySize,
+                                            const char *signature, int64_t signatureSize,
+                                            const char *comment, int64_t commentSize);
+
 namespace office {
 namespace {
 
@@ -176,9 +180,22 @@ struct Release {
 
 size_t positive(const nlohmann::json &value, size_t limit) {
     require(value.is_number_unsigned());
-    size_t n = value.get<size_t>();
+    auto n = value.get<uint64_t>();
     require(n > 0 && n <= limit);
     return n;
+}
+
+bool canonicalVersion(std::string_view version) {
+    for (int part = 0; part < 3; ++part) {
+        const auto dot = version.find('.');
+        const auto digits = version.substr(0, dot);
+        if (digits.empty() || (digits.size() > 1 && digits.front() == '0') ||
+            digits.find_first_not_of("0123456789") != std::string_view::npos)
+            return false;
+        if (dot == std::string_view::npos) return part == 2;
+        version.remove_prefix(dot + 1);
+    }
+    return false;
 }
 
 Release latest(std::string_view key) {
@@ -193,10 +210,18 @@ Release latest(std::string_view key) {
             crypto_sign_verify_detached(bytes(signature), bytes(body), body.size(), publicKey) == 0);
     require(body.find('\0') == std::string::npos);
     auto manifest = nlohmann::json::parse(body);
+    const auto &version = manifest.at("version").get_ref<const std::string &>();
+    require(canonicalVersion(version));
+    auto build = positive(manifest.at("build"), INT_MAX);
     const auto &target = manifest.at("linux");
     auto digest = target.at("sha256").get<std::string>();
     require(digest.size() == 64 && digest.find_first_not_of("0123456789abcdef") == std::string::npos);
-    return {positive(manifest.at("build"), INT_MAX), positive(target.at("size"), binaryLimit), digest};
+    auto size = positive(target.at("size"), binaryLimit);
+    auto comment = "file:latest.json\tversion:" + version + "\tbuild:" + std::to_string(build) + "\tplatform:all";
+    auto minisig = fetch("latest.json.minisig2", manifestLimit);
+    require(sa_verify_linux_manifest(body.data(), body.size(), minisig.data(), minisig.size(),
+                                     comment.data(), comment.size()) == 1);
+    return {build, size, std::move(digest)};
 }
 
 void downloadBinary(int fd, const Release &release, TransferProgress &progress) {

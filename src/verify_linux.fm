@@ -1,0 +1,36 @@
+#+build linux
+#module superadmin
+
+#import "std:crypto/minisign2"
+
+@(private)
+verify_manifest :: proc "contextless" (body: []u8, signature, expected_comment, public_key: string) -> bool {
+	pub, key_error := minisign2.parse_pubkey(public_key)
+	if key_error != .None do return false
+
+	comment: string
+	return minisign2.verify_bytes(body, signature, pub, &comment) == .None && comment == expected_comment
+}
+
+// Formula's main initializes the standard library tables before the C++ worker starts.
+@(export)
+sa_verify_linux_manifest :: proc "contextless" (
+	body: [^]u8, body_size: i64,
+	signature: [^]u8, signature_size: i64,
+	comment: [^]u8, comment_size: i64,
+) -> i32 {
+	if body == nil || body_size <= 0 ||
+		signature == nil || signature_size <= 0 ||
+		comment == nil || comment_size <= 0 {
+		return 0
+	}
+
+	public_key :: string(#load("../minisign2.pub"))
+	ok := verify_manifest(
+		body[:body_size],
+		transmute(string) signature[:signature_size],
+		transmute(string) comment[:comment_size],
+		public_key,
+	)
+	return i32(ok)
+}

@@ -1,0 +1,13 @@
+#module admintool
+
+#import "std:testing"
+
+@(test)
+release_order :: proc(t: ^testing.T) {
+	testing.expect(t, newer_version("1.0.0", "0.91.18"))
+	testing.expect(t, newer_version("0.10.0", "0.9.9"))
+	testing.expect(t, newer_version("0.2.10", "0.2.9"))
+	for invalid in ([]string {"0.2.9", "0.2.8", "0.1.11", "00.3.0", "0.3.0-rc", "0.3", "0.3.0\n"}) {
+		testing.expect(t, !newer_version(invalid, "0.2.9"))
+	}
+}

@@ -1,5 +1,6 @@
 #include "device.hpp"
 #include "game.hpp"
+#include "gamepad.hpp"
 #include <emscripten.h>
 #include <emscripten/atomic.h>
 #include <atomic>
@@ -101,6 +102,31 @@ void report(const char *reason) {
 
 } // namespace
 
+PadSamples readGamepads() {
+    PadSamples samples{};
+    static_assert(sizeof(PadSample) == 32 && offsetof(PadSample, id) == 0 &&
+                  offsetof(PadSample, left) == 4 && offsetof(PadSample, right) == 12 &&
+                  offsetof(PadSample, lt) == 20 && offsetof(PadSample, rt) == 24 &&
+                  offsetof(PadSample, buttons) == 28);
+    EM_ASM({
+        const samples = Module['office']['gamepads']();
+        for (let i = 0; i < samples.length; ++i) {
+            const pad = samples[i];
+            if (!pad) continue;
+            const at = ($0 >>> 2) + 8*i;
+            HEAP32[at] = pad.id;
+            HEAPF32[at+1] = pad.axes[0];
+            HEAPF32[at+2] = pad.axes[1];
+            HEAPF32[at+3] = pad.axes[2];
+            HEAPF32[at+4] = pad.axes[3];
+            HEAPF32[at+5] = pad.lt;
+            HEAPF32[at+6] = pad.rt;
+            HEAPU32[at+7] = pad.buttons;
+        }
+    }, samples.data());
+    return samples;
+}
+
 namespace web {
 bool coarsePointer() { return coarse; }
 }
@@ -150,6 +176,9 @@ void copy(const string &text) {
 } // namespace device
 
 int Game::browserFrame(bool controls) {
+    // A controller can enter play directly from the lobby without locking the pointer.
+    if (controls && !captured && screen==Desktop)
+        padHints=EM_ASM_INT({ return +!document.pointerLockElement; });
     if (!quit && !runFrame(controls || arranging)) {
         cursor(false);
         menu.close();
@@ -201,7 +230,7 @@ EMSCRIPTEN_KEEPALIVE void sa_web_disconnected() {
                    {},{},{},INT64_MAX});
 }
 
-int sa_web_frame(double now,int controls) {
+int sa_web_frame(double now) {
     if (!game) return Ended;
     try {
         commands();
@@ -211,7 +240,8 @@ int sa_web_frame(double now,int controls) {
             const double interval=1000./limit;
             nextFrame=std::max(nextFrame+interval,now+.25*interval);
         } else nextFrame=now;
-        screen=game->browserFrame(controls!=0);
+        const bool controls=EM_ASM_INT({ return +Module['office']['beginInput'](); });
+        screen=game->browserFrame(controls);
         if (editing && draftCurrent && !draftCurrent()) device::cancelEdit();
         return screen;
     } catch (const std::exception &error) {

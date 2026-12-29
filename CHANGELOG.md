@@ -3,6 +3,23 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-29 13:12
+
+### Added
+- **Choose equipment while moving.** Hold LB or Z to open the wheel.
+Choose from 13 tools, 23 props and eight shortcuts. Release to apply the highlighted choice, or return to the centre to cancel.
+- **Play with a gamepad on desktop and in the browser.** Move and aim with the sticks.
+Use the D-pad and face buttons to navigate menus, arrange screens and interact with the office.
+In the browser, you can play without capturing the mouse.
+
+### Changed
+- **The launch screen shows the installed version.** On Android and the web, the buttons now sit directly over the office panorama.
+The connection editor keeps its own background.
+
+### Security
+- **Verify releases with Minisign 2.** Check each download, changelog and update manifest with `admintool verify`.
+The portable Linux updater now requires two signatures on the manifest before it downloads a new build.
+
 ## [0.1.0] - 2026-12-29 12:25
 
 ### Added
@@ -82,4 +99,5 @@ Check the destination and its live status. Walk through the open door to visit t
 - **Robot damage persists.** Shooting an employee again leaves earlier holes visible, even on the same body part. The holes close when the employee gets up or you restart the robot.
 - **Pistol and collision effects.** The flash follows the barrel in both views. A shot stops at the first obstacle. Dents stay on moving objects. Hard collisions throw brief sparks or dust.
 
+[0.2.0]: https://github.com/sachahjkl/superadmin/releases/tag/v0.2.0
 [0.1.0]: https://github.com/sachahjkl/superadmin/releases/tag/v0.1.0

@@ -1,0 +1,7 @@
+set(version_file "${CMAKE_CURRENT_LIST_DIR}/../VERSION")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${version_file}")
+file(READ "${version_file}" release_version)
+if(NOT release_version MATCHES "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)\n$")
+    message(FATAL_ERROR "VERSION must contain one line with a version in the form X.Y.Z")
+endif()
+string(STRIP "${release_version}" SA_VERSION)

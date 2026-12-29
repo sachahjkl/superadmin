@@ -1,5 +1,7 @@
 #module admintool
 
+#import "std:crypto"
+#import "std:crypto/minisign2"
 #import "std:encoding/base"
 #import "std:encoding/json"
 fmt :: #import "std:format"
@@ -32,7 +34,7 @@ publish_size :: proc(path: string) -> i64 {
 	return info.size
 }
 
-publish_android :: proc(unsigned, signed, store, build: string) -> bool {
+publish_android :: proc(unsigned, signed, store: string, release: Release_Identity) -> bool {
 	_ = publish_command({"zipalign", "-c", "-P", "16", "4", unsigned}) or_return
 	_ = publish_command({
 		"apksigner", "sign", "--ks", store, "--ks-key-alias", "superadmin-local-debug",
@@ -50,7 +52,8 @@ publish_android :: proc(unsigned, signed, store, build: string) -> bool {
 	}
 	if !found do return false
 	badging := publish_command({"aapt2", "dump", "badging", signed}) or_return
-	return strings.has_prefix(badging, fmt.temp("package: name='software.froment.superadmin' versionCode='{}' ", build))
+	return strings.has_prefix(badging, fmt.temp("package: name='software.froment.superadmin' versionCode='{}' versionName='{}' ",
+		release.build, release.version))
 }
 
 publish_desktop :: proc(executable, archive: string) -> bool {
@@ -82,7 +85,10 @@ publish_sign :: proc(key, source, signature: string) -> bool {
 	return publish_size(signature) == 64
 }
 
-publish_metadata :: proc(stage, downloads, build, key: string, digests: [3]string) -> bool {
+PUBLISH_PAYLOADS :: [4]string {UPDATE_ANDROID, UPDATE_LINUX, UPDATE_MACOS, UPDATE_CHANGELOG}
+PUBLISH_MINISIGN :: [5]string {UPDATE_ANDROID, UPDATE_LINUX, UPDATE_MACOS, UPDATE_CHANGELOG, UPDATE_MANIFEST}
+
+publish_metadata :: proc(stage, downloads, key: string, release: Release_Identity, digests: [4]string) -> bool {
 	// Reject an unrelated signing key before it can replace the clients' channel.
 	public_key := publish_command({"openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"}) or_return
 	if len(public_key) != 44 || !strings.has_prefix(public_key, "\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00") do return false
@@ -97,20 +103,75 @@ publish_metadata :: proc(stage, downloads, build, key: string, digests: [3]strin
 	appcast := fmt.temp(`<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
 <channel><title>Superadmin</title>
-<item><title>Superadmin 0.1.0 ({})</title>
+<item><title>Superadmin {} ({})</title>
 <sparkle:version>{}</sparkle:version>
-<sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+<sparkle:shortVersionString>{}</sparkle:shortVersionString>
 <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
 <enclosure url="{}{}/{}" length="{}" type="application/octet-stream" sparkle:edSignature="{}"/>
 </item></channel></rss>
-`, build, build, UPDATE_CHANNEL, build, UPDATE_MACOS, publish_size(archive), encoded)
+`, release.version, release.build, release.build, release.version, UPDATE_CHANNEL, release.build, UPDATE_MACOS, publish_size(archive), encoded)
 	if os.write_entire_file(fmt.temp("{}/appcast.xml", stage), transmute([]u8) appcast) != .None do return false
-	manifest := fmt.temp(`{{"build":{},"android":{{"size":{},"sha256":"{}"}},"linux":{{"size":{},"sha256":"{}"}},"macos":{{"size":{},"sha256":"{}"}}}}`,
-		build, publish_size(fmt.temp("{}/{}", downloads, UPDATE_ANDROID)), digests[0],
-		publish_size(fmt.temp("{}/{}", downloads, UPDATE_LINUX)), digests[1], publish_size(archive), digests[2])
-	path := fmt.temp("{}/latest.json", stage)
+	manifest := fmt.temp(`{{"build":{},"version":"{}","android":{{"size":{},"sha256":"{}"}},"linux":{{"size":{},"sha256":"{}"}},"macos":{{"size":{},"sha256":"{}"}},"changelog":{{"size":{},"sha256":"{}"}}}}`,
+		release.build, release.version, publish_size(fmt.temp("{}/{}", downloads, UPDATE_ANDROID)), digests[0],
+		publish_size(fmt.temp("{}/{}", downloads, UPDATE_LINUX)), digests[1], publish_size(archive), digests[2],
+		publish_size(fmt.temp("{}/{}", downloads, UPDATE_CHANGELOG)), digests[3])
+	path := fmt.temp("{}/{}", downloads, UPDATE_MANIFEST)
 	if os.write_entire_file(path, transmute([]u8) manifest) != .None do return false
 	return publish_sign(key, path, fmt.temp("{}.sig", path))
+}
+
+publish_release :: proc(source, downloads, build: string) -> (release: Release_Identity, ok: bool) {
+	buffer: [UPDATE_MAX_VERSION + 1]u8
+	raw_version := minisign_read(fmt.temp("{}/VERSION", source), buffer[:]) or_return
+	if raw_version[len(raw_version) - 1] != '\n' do return {}, false
+	version := transmute(string) raw_version[:len(raw_version) - 1]
+	if !release_version(version) do return {}, false
+	source_changelog := fmt.temp("{}/{}", source, UPDATE_CHANGELOG)
+	size := publish_size(source_changelog)
+	if size <= 0 || size > UPDATE_MAX_CHANGELOG do return {}, false
+	changelog := fmt.temp("{}/{}", downloads, UPDATE_CHANGELOG)
+	if os.copy_file(source_changelog, changelog) != .None do return {}, false
+	data := minisign_map(changelog, UPDATE_CHANGELOG) or_return
+	defer _ = linux.memory_unmap_raw(rawptr(raw_data(data)), uint(len(data)))
+	if !release_changelog_matches(transmute(string) data, version) do return {}, false
+	owned, err := strings.clone(version, context.temp_allocator)
+	return {owned, build}, err == .None
+}
+
+publish_minisign :: proc(downloads, key_path: string, release: Release_Identity, public_key: minisign2.Pubkey) -> bool {
+	key: minisign2.Seckey
+	defer crypto.wipe_value(&key)
+	if !minisign_load_key(key_path, &key) || key.key_id != public_key.key_id || key.pk != public_key.pk do return false
+	for name in PUBLISH_MINISIGN {
+		if !minisign_sign_file(fmt.temp("{}/{}", downloads, name), name, release, &key) do return false
+	}
+	return true
+}
+
+publish_check_signatures :: proc(downloads: string, release: Release_Identity, public_key: minisign2.Pubkey) -> bool {
+	for name in PUBLISH_MINISIGN {
+		_, valid := minisign_verify_file(fmt.temp("{}/{}", downloads, name), name, public_key, release)
+		if !valid do return false
+	}
+	return true
+}
+
+publish_compare :: proc(target, downloads: string, names: []string) -> bool {
+	for name in names {
+		old := fmt.temp("{}/{}", target, name)
+		new := fmt.temp("{}/{}", downloads, name)
+		if publish_size(old) != publish_size(new) do return false
+		before := publish_digest(old) or_return
+		after := publish_digest(new) or_return
+		if before != after do return false
+	}
+	return true
+}
+
+publish_install_downloads :: proc(downloads, target: string) -> bool {
+	from := strings.clone_to_cstring(downloads, context.temp_allocator) or { return false }
+	to := strings.clone_to_cstring(target, context.temp_allocator) or { return false }
+	return linux.renameat2(linux.AT_FDCWD, from, linux.AT_FDCWD, to, {.NOREPLACE}) == .NONE
 }
 
 publish_allowed :: proc(root: string, number: int) -> bool {
@@ -121,7 +182,7 @@ publish_allowed :: proc(root: string, number: int) -> bool {
 		value, numeric := strconv.parse_int(entry.name, 10)
 		if numeric && value > number do return false
 		if entry.name == "latest.json" {
-			if entry.type != .Regular do return false
+			if entry.type != .Regular || entry.size <= 0 || entry.size > UPDATE_MAX_MANIFEST do return false
 			data, read_error := os.read_entire_file(entry.fullpath, context.temp_allocator)
 			if read_error != .None do return false
 			channel, parse_error := json.parse(data, allocator = context.temp_allocator)
@@ -140,8 +201,8 @@ run_publish :: proc(args: []string) -> cli.Exit {
 		return .Usage
 	}
 	build := args[1]
-	number, valid := strconv.parse_int(build, 10)
-	if !valid || number < 5 || number > 2_100_000_000 || fmt.temp("{}", number) != build {
+	number, valid := release_build(build)
+	if !valid {
 		return toolbox.done("publish: expected a decimal build from 5 to 2100000000")
 	}
 	source := os.absolute_path(args[0], context.temp_allocator) or_else ""
@@ -152,9 +213,15 @@ run_publish :: proc(args: []string) -> cli.Exit {
 	archive := fmt.temp("{}/{}", source, UPDATE_MACOS)
 	store := fmt.temp("{}/android.p12", keys)
 	key := fmt.temp("{}/signing.pem", keys)
-	for path in ([]string {unsigned, executable, archive, store, key}) {
-		if publish_size(path) <= 0 do return toolbox.done("publish: expected three regular artifacts and two signing files")
+	for path in ([]string {unsigned, executable, archive}) {
+		size := publish_size(path)
+		if size <= 0 || size > UPDATE_MAX_ARTIFACT do return toolbox.done("publish: invalid artifact size or type")
 	}
+	for path in ([]string {store, key}) {
+		if publish_size(path) <= 0 do return toolbox.done("publish: missing Android or Ed25519 signing file")
+	}
+	public_key, public_error := minisign2.parse_pubkey(MINISIGN_PUBLIC)
+	if public_error != .None do return toolbox.done("publish: invalid embedded public key")
 	if !make_directory(args[3]) do return .Failed
 	root := os.absolute_path(args[3], context.temp_allocator) or_else ""
 	lock, err := os.open(root)
@@ -167,30 +234,51 @@ run_publish :: proc(args: []string) -> cli.Exit {
 	defer _ = os.remove_all(stage)
 	downloads := fmt.temp("{}/downloads", stage)
 	if !make_directory(downloads) do return .Failed
+	release := publish_release(source, downloads, build) or { return toolbox.done("publish: invalid VERSION or CHANGELOG.md") }
 	binary := fmt.temp("{}/{}", downloads, UPDATE_LINUX)
 	zip := fmt.temp("{}/{}", downloads, UPDATE_MACOS)
 	if os.copy_file(executable, binary) != .None || os.copy_file(archive, zip) != .None ||
 		!publish_desktop(binary, zip) do return toolbox.done("publish: invalid desktop downloads")
-	if !publish_android(unsigned, fmt.temp("{}/{}", downloads, UPDATE_ANDROID), store, build) {
+	if !publish_android(unsigned, fmt.temp("{}/{}", downloads, UPDATE_ANDROID), store, release) {
 		return toolbox.done("publish: check APK alignment, signer, package and version")
 	}
 	target := fmt.temp("{}/{}", root, build)
 	info, status := os.lstat(target, context.temp_allocator)
 	fresh := status == .Not_Found
 	if !fresh && (status != .None || info.type != .Directory) do return toolbox.done("publish: invalid build directory")
-	digests: [3]string
-	for name, index in ([]string {UPDATE_ANDROID, UPDATE_LINUX, UPDATE_MACOS}) {
-		digest := publish_digest(fmt.temp("{}/{}", downloads, name)) or_else ""
+	digests: [4]string
+	for name, index in PUBLISH_PAYLOADS {
+		staged := fmt.temp("{}/{}", downloads, name)
+		digest := publish_digest(staged) or_else ""
 		if digest == "" do return toolbox.done("publish: cannot hash download")
 		if !fresh {
-			previous := publish_digest(fmt.temp("{}/{}", target, name)) or_else ""
+			path := fmt.temp("{}/{}", target, name)
+			if publish_size(path) != publish_size(staged) do return toolbox.done("publish: immutable build has different downloads")
+			previous := publish_digest(path) or_else ""
 			if previous != digest do return toolbox.done("publish: immutable build has different downloads")
 		}
 		digests[index] = digest
 	}
-	if !publish_metadata(stage, downloads, build, key, digests) do return toolbox.done("publish: cannot sign channel")
-	if fresh && os.rename(downloads, target) != .None do return toolbox.done("publish: cannot install downloads")
-	for name in ([]string {"appcast.xml", "latest.json.sig", "latest.json"}) {
+	if !publish_metadata(stage, downloads, key, release, digests) do return toolbox.done("publish: cannot sign channel")
+	if os.write_entire_file(fmt.temp("{}/{}", downloads, MINISIGN_PUBLIC_FILE), transmute([]u8) MINISIGN_PUBLIC) != .None {
+		return toolbox.done("publish: cannot stage public key")
+	}
+	if fresh {
+		if !publish_minisign(downloads, fmt.temp("{}/{}", keys, MINISIGN_SECRET_FILE), release, public_key) ||
+			!publish_check_signatures(downloads, release, public_key) do return toolbox.done("publish: cannot sign and verify release")
+	} else if !publish_compare(target, downloads, {UPDATE_MANIFEST, "latest.json.sig", MINISIGN_PUBLIC_FILE}) ||
+		!publish_check_signatures(target, release, public_key) {
+		return toolbox.done("publish: immutable build has different or invalid metadata")
+	}
+	numbered := target
+	if fresh do numbered = downloads
+	for name in ([]string {"latest.json.minisig2", MINISIGN_PUBLIC_FILE, "latest.json.sig", UPDATE_MANIFEST}) {
+		if os.copy_file(fmt.temp("{}/{}", numbered, name), fmt.temp("{}/{}", stage, name)) != .None {
+			return toolbox.done("publish: cannot stage channel files")
+		}
+	}
+	if fresh && !publish_install_downloads(downloads, target) do return toolbox.done("publish: cannot install downloads")
+	for name in ([]string {"latest.json.minisig2", MINISIGN_PUBLIC_FILE, "appcast.xml", "latest.json.sig", UPDATE_MANIFEST}) {
 		if os.rename(fmt.temp("{}/{}", stage, name), fmt.temp("{}/{}", root, name)) != .None {
 			return toolbox.done(fmt.temp("publish: cannot install {}; retry this build", name))
 		}

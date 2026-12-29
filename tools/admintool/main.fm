@@ -3,12 +3,38 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
+#import "std:strings"
 #import "std:text/strconv"
 changelog :: #import "trame:changelog"
 cli :: #import "trame:cli"
+fsx :: #import "trame:fsx"
 toolbox :: #import "trame:toolbox"
 
 PROJECT :: toolbox.Project {name = "superadmin", repository = "https://github.com/sachahjkl/superadmin"}
+
+source_version :: proc(root: string, _: rawptr) -> string {
+	data, err := os.read_entire_file(fmt.temp("{}/VERSION", root), context.temp_allocator)
+	if err != .None || len(data) < 2 || data[len(data)-1] != '\n' do return ""
+	version := transmute(string) data[:len(data)-1]
+	return release_version(version) ? version : ""
+}
+
+write_version :: proc(root, version: string, _: rawptr) -> bool {
+	return fsx.write_atomic(fmt.temp("{}/VERSION", root), transmute([]u8) fmt.temp("{}\n", version))
+}
+
+newer_version :: proc(candidate, current: string) -> bool {
+	if !release_version(candidate) || !release_version(current) do return false
+	left, right := candidate, current
+	for len(left) > 0 {
+		a, next_a, _ := strings.cut_byte(left, '.')
+		b, next_b, _ := strings.cut_byte(right, '.')
+		if len(a) != len(b) do return len(a) > len(b)
+		if a != b do return a > b
+		left, right = next_a, next_b
+	}
+	return false
+}
 
 build_number :: proc() -> (version: string, ok: bool) {
 	version = os.get_env("SUPERADMIN_BUILD", context.temp_allocator)
@@ -32,6 +58,7 @@ main :: proc() {
 		{name = "portable", usage = "[release]: build and test the single-file Linux game", run = run_portable},
 		{name = "publish", usage = "<directory> <build> <keys> <output>: sign and publish a verified CI build", run = run_publish},
 		{name = "collect", usage = "<keys> <output>: publish a successful master build", run = run_collect},
+		{name = "verify", usage = "<file>: verify a download with its Minisign 2 signature", run = run_verify},
 		{name = "quick", usage = "[mesh | props | staff | grumbo_model | skinning | tools | syntax]: check native changes with FTLC", run = run_quick},
 		{name = "test", usage = "Run the fast tests", run = run_test},
 		{name = "plugin", usage = "[http]: check room allocation and optionally test a private server", run = run_plugin},
@@ -39,10 +66,10 @@ main :: proc() {
 		{name = "wayland", usage = "Test pointer lock in the training office under headless Sway", run = run_wayland},
 		{name = "capture", usage = "[dir]: capture the training office in build/capture or dir", run = run_capture},
 		{name = "panorama", usage = "[output.jpg]: capture the office panorama", run = run_panorama},
-		{name = "changelog", usage = "check | preview | new <type> <text> | assemble <version>", run = run_changelog},
+		{name = "changelog", usage = "check | preview | new <type> <text> | assemble <version> | notes <version>", run = run_changelog},
 	}
 	marker := "build.sh"
-	if len(os.args) > 1 && (os.args[1] == "collect" || os.args[1] == "publish") do marker = ""
+	if len(os.args) > 1 && (os.args[1] == "collect" || os.args[1] == "publish" || os.args[1] == "verify") do marker = ""
 	toolbox.tool_main("admintool", commands, marker)
 }
 
@@ -51,13 +78,26 @@ run_changelog :: proc(args: []string) -> cli.Exit {
 		return toolbox.done("CHANGELOG.md, changelog.d/README.md and ROADMAP.md are required")
 	}
 	command := changelog.command(PROJECT)
-	if len(args) == 0 || args[0] != "assemble" do return command.run_with(args, command.user)
-	if len(args) != 2 {
-		_ = os.write_standard_error("Usage: admintool changelog assemble <version>\n")
-		return .Usage
-	}
-	if result := command.run_with({"check"}, command.user); result != .Done do return result
 	options := changelog.project_options((^toolbox.Project)(command.user))
+	options.version = source_version
+	options.set_version = write_version
+	if len(args) == 2 && args[0] == "notes" {
+		notes := changelog.section(options.root, args[1]) or { return toolbox.done("changelog: unknown version") }
+		_ = os.write_standard_output(notes)
+		return .Done
+	}
+	assemble := len(args) == 2 && args[0] == "assemble"
+	if !assemble && (len(args) != 1 || args[0] != "check") do return command.run_with(args, command.user)
+	problems, pending := changelog.check(options)
+	for problem in collections.to_slice(&problems) {
+		_ = os.write_standard_error(fmt.temp("changelog: {}\n", problem))
+	}
+	if problems.count != 0 do return .Failed
+	if !assemble {
+		_ = os.write_standard_output(fmt.temp("changelog: version {}, {} fragments, well formed\n", source_version(options.root, nil), pending))
+		return .Done
+	}
+	if !newer_version(args[1], source_version(options.root, nil)) do return toolbox.done("changelog: enter a newer version in the form X.Y.Z")
 	count, errors := changelog.assemble(options, args[1])
 	for problem in collections.to_slice(&errors) {
 		_ = os.write_standard_error(fmt.temp("changelog: {}\n", problem))

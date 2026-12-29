@@ -12,7 +12,7 @@ GAME :: "build/superadmin"
 JOBS :: 4
 
 Build :: struct {
-	dir, trame, jolt, fonts, assets: string,
+	dir, trame, jolt, fonts, assets, version: string,
 	release: bool,
 	objects: []string,
 }
@@ -26,8 +26,13 @@ new_build :: proc(release := false) -> (build: Build, ok: bool) {
 		_ = toolbox.done("Enter nix develop to set TRAME, JOLT, OFFICE_FONTS and OFFICE_ASSETS")
 		return {}, false
 	}
+	version := source_version(".", nil)
+	if version == "" {
+		_ = toolbox.done("Expected a version in VERSION")
+		return {}, false
+	}
 	dir := work_directory() or_return
-	return {dir = dir, trame = trame, jolt = jolt, fonts = fonts, assets = assets, release = release}, true
+	return {dir = dir, trame = trame, jolt = jolt, fonts = fonts, assets = assets, version = version, release = release}, true
 }
 
 work_directory :: proc() -> (dir: string, ok: bool) {
@@ -101,9 +106,10 @@ run_command :: proc(command: []string, env: []string = nil) -> bool {
 }
 
 compile_flags :: proc(build: Build) -> []string {
-	flags := collections.array_make(string, 10, context.temp_allocator)
+	flags := collections.array_make(string, 11, context.temp_allocator)
 	_ = collections.append_slice(&flags, []string {
 		"c++", "-std=c++20", "-pthread", "-Inative",
+		fmt.temp(`-DSA_VERSION="{}"`, build.version),
 		fmt.temp("-I{}/include", build.jolt),
 		fmt.temp(`-DSA_FONT_DIRECTORY="{}"`, build.fonts),
 		fmt.temp(`-DSA_ASSET_DIRECTORY="{}"`, build.assets),

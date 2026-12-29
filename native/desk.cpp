@@ -6,22 +6,28 @@
 
 namespace office {
 namespace {
-enum Control { Lower, Raise, Previous, Next, Reset, Done, Left, Right, Down, Up, Far, Near, Home, Read, Controls };
+using enum DeskControl;
+using B=PadButton;
 constexpr std::array names{"Lower","Raise","Prev","Next","Reset all","Done",
                            "Left","Right","Down","Up","Farther","Nearer","Return","Read"};
+static_assert(names.size()==unsigned(None));
 
 Rectangle button(int i) {
     const float w=GetScreenWidth(), h=GetScreenHeight();
     const float s=std::min(w/640,h/360);
-    if (i<Left) {
+    if (i<int(Left)) {
         const float x=i<2 ? 8+i*76 : i<4 ? 220+(i-2)*172 : 476+(i-4)*80;
         return {w*.5f+(x-320)*s,6*s,72*s,38*s};
     }
-    return {w*.5f+(-312+78*(i-Left))*s,h-46*s,74*s,40*s};
+    return {w*.5f+(-312+78*(i-int(Left)))*s,h-46*s,74*s,40*s};
 }
 
 Camera camera(const Frame &frame) {
     return View(frame.eye,frame.fov,float(GetScreenWidth())/GetScreenHeight()).camera;
+}
+
+int axis(float value) {
+    return int(value>=.6f)-int(value<=-.6f);
 }
 }
 
@@ -81,60 +87,185 @@ void Game::moveDesk(float dt,bool snap) {
 
 void Game::arrange(bool active) {
     arranging=active;
-    readingMonitor=false;
-    selectedMount=-1;
+    deskPad={};
     deskTap.cancel();
+    clearDeskSelection();
     if (active) cursor(false);
 }
 
-void Game::deskInput() {
+void Game::clearDeskSelection() {
+    // A completed tap can clear the selection without blocking the next contact.
+    readingMonitor=false;
+    selectedMount=selectedAssignment=-1;
+    deskPad.block();
+}
+
+void Game::deskInput(float dt) {
     if (!onThrone() || backPressed || IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_M)) {
         arrange(false);
         return;
     }
-    if (IsKeyPressed(KEY_PAGE_UP) || IsKeyPressed(KEY_PAGE_DOWN)) {
-        turnPage(IsKeyPressed(KEY_PAGE_DOWN) ? 1 : -1);
-        arrange(true);
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+    if (device::cancelled()) {
+        deskTap.cancel();
+        clearDeskSelection();
         return;
     }
-    adjustSeat(int(IsKeyDown(KEY_UP))-int(IsKeyDown(KEY_DOWN)));
-    if (selectedMount>=0 && frame.wall[selectedMount].assignment!=selectedAssignment) arrange(true);
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
-    if (device::cancelled()) deskTap.cancel();
     const auto points=device::touches();
+    const int count=int(points.size());
     const auto point=points.size()==1 ? points.front() : TouchPoint{-1,{}};
-    deskTap.update(int(points.size()),point.id,point.position.x,point.position.y);
 #else
-    const auto mouse=GetMousePosition();
-    deskTap.update(int(IsMouseButtonDown(MOUSE_BUTTON_LEFT)),0,mouse.x,mouse.y);
-    if (deskTap.tapped) { deskTap.x=mouse.x; deskTap.y=mouse.y; }
+    const int count=int(IsMouseButtonDown(MOUSE_BUTTON_LEFT));
+    const TouchPoint point{0,GetMousePosition()};
+#endif
+    const auto cancelContact=[&] {
+        deskTap.cancel();
+        // This frame can supply the neutral sample, even when it cannot supply an action.
+        if (count==0) deskTap.update(0,point.id,point.position.x,point.position.y);
+    };
+    const bool changedOwner=deskPad.changedOwner(pad);
+    if (IsKeyPressed(KEY_PAGE_UP) || IsKeyPressed(KEY_PAGE_DOWN)) {
+        deskControl(IsKeyPressed(KEY_PAGE_DOWN) ? Next : Previous);
+        cancelContact();
+        return;
+    }
+    if (changedOwner ||
+        (selectedMount>=0 && (!deskPainted(selectedMount) || frame.wall[selectedMount].assignment!=selectedAssignment))) {
+        clearDeskSelection();
+        cancelContact();
+        return;
+    }
+
+    const bool ready=deskPad.ready(pad);
+    const int seat=int(IsKeyDown(KEY_UP))-int(IsKeyDown(KEY_DOWN));
+    adjustSeat(seat);
+    if (padHints) {
+        cancelContact();
+        if (ready && !seat) deskController(dt);
+        else deskPad.resetRepeat();
+        return;
+    }
+
+    deskPad.resetRepeat();
+    deskTap.update(count,point.id,point.position.x,point.position.y);
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+    if (deskTap.tapped) { deskTap.x=point.position.x; deskTap.y=point.position.y; }
 #endif
     deskAction();
+}
+
+void Game::deskController(float dt) {
+    if (pad.pressed(B::Start)) { deskControl(Done); return; }
+    if (pad.pressed(B::East)) { deskControl(Back); return; }
+    if (readingMonitor) return;
+    if (pad.pressed(B::LeftBumper) != pad.pressed(B::RightBumper)) {
+        deskControl(pad.pressed(B::LeftBumper) ? Previous : Next);
+        return;
+    }
+
+    // A press of South cannot select the target in the same frame as navigation.
+    if (deskPad.navigate(pad,dt)) return;
+    if (pad.pressed(B::South)) {
+        deskPad.resetRepeat();
+        deskSelect(deskPad.focus);
+        return;
+    }
+    if (pad.pressed(B::View)) { deskControl(Reset); return; }
+    if (selectedMount>=0) {
+        if (pad.pressed(B::West)) { deskControl(Read); return; }
+        if (pad.pressed(B::North)) { deskControl(Home); return; }
+    }
+
+    const auto [left,down]=pad.right;
+    const int sideways=axis(left), vertical=axis(down);
+    const int reach=int(pad.held(B::RightTrigger))-int(pad.held(B::LeftTrigger));
+    const int seat=axis(pad.left.y);
+    DeskControl control=None;
+    if (seat && std::abs(pad.left.y)>std::abs(pad.left.x)) control=seat>0 ? Lower : Raise;
+    else if (selectedMount>=0) {
+        if (reach) control=reach>0 ? Near : Far;
+        else if (sideways && std::abs(left)>std::abs(down)) control=sideways>0 ? Right : Left;
+        else if (vertical) control=vertical>0 ? Down : Up;
+    }
+    const auto action=deskPad.repeat(control,dt);
+    if (action!=None) deskControl(action);
+}
+
+void Game::deskControl(DeskControl control) {
+    if (control==Done) { arrange(false); return; }
+    if (control==Back) {
+        if (readingMonitor) {
+            readingMonitor=false;
+            deskPad.block();
+        } else if (selectedMount>=0) {
+            deskPad.focus=selectedMount;
+            clearDeskSelection();
+        } else arrange(false);
+        return;
+    }
+    if (control==Previous || control==Next) {
+        turnPage(control==Previous ? -1 : 1);
+        clearDeskSelection();
+        return;
+    }
+    if (control==Lower || control==Raise) { adjustSeat(control==Raise ? 1 : -1); return; }
+    if (control==Read) {
+        readingMonitor=true;
+        deskPad.focus=selectedMount;
+        deskPad.block();
+        return;
+    }
+    auto &desk=prefs.desk;
+    const Desk before=desk;
+    if (control==Reset) {
+        desk={};
+        clearDeskSelection();
+    } else if (control==Home) {
+        auto &mount=desk.mounts[selectedMount];
+        mount={mount.feed};
+        deskPad.block();
+    } else {
+        desk.adjust(selectedMount,(control==Right)-(control==Left),(control==Up)-(control==Down),
+                    (control==Near)-(control==Far));
+    }
+    if (desk==before) return;
+    frame.wall.update(*state,0,desk);
+    deskMoving=true;
+    builder.save(prefs);
+}
+
+bool Game::deskPainted(int slot) const {
+    return slot>=0 && slot<Desk::count && renderer->painted(*floor,slot)==frame.wall[slot].assignment;
+}
+
+void Game::deskSelect(int slot) {
+    if (!deskPainted(slot)) return;
+    deskPad.focus=slot;
+    if (selectedMount<0) {
+        selectedMount=slot;
+        selectedAssignment=frame.wall[slot].assignment;
+        deskPad.block();
+        return;
+    }
+    if (selectedMount!=slot) {
+        auto &desk=prefs.desk;
+        std::swap(desk.mounts[selectedMount].feed,desk.mounts[slot].feed);
+        frame.wall.update(*state,0,desk);
+        builder.save(prefs);
+    }
+    clearDeskSelection();
 }
 
 void Game::deskAction() {
     if (!deskTap.started && !deskTap.tapped) return;
     const Vector2 at{deskTap.x,deskTap.y};
-    auto &desk=prefs.desk;
-    for (int i=0;i<(selectedMount<0 || readingMonitor ? Left : Controls);++i) {
+    for (int i=0;i<int(selectedMount<0 || readingMonitor ? Left : None);++i) {
         if (!CheckCollisionPointRec(at,button(i))) continue;
-        if (!deskTap.target(names[i])) return;
-        if (i==Done) { arrange(false); return; }
-        if (i==Previous || i==Next) { turnPage(i==Previous ? -1 : 1); arrange(true); return; }
-        if (i==Lower || i==Raise) { adjustSeat(i==Raise ? 1 : -1); return; }
-        if (i==Read) { readingMonitor=true; return; }
-        if (i==Reset) { desk={}; arrange(true); }
-        else if (i==Home) {
-            auto &mount=desk.mounts[selectedMount];
-            mount={mount.feed};
-        } else desk.adjust(selectedMount,(i==Right)-(i==Left),(i==Up)-(i==Down),(i==Near)-(i==Far));
-        frame.wall.update(*state,0,desk);
-        deskMoving=true;
-        builder.save(prefs);
+        if (deskTap.target(names[i])) deskControl(DeskControl(i));
         return;
     }
     if (readingMonitor) {
-        if (deskTap.target("overview")) readingMonitor=false;
+        if (deskTap.target("overview")) deskControl(Back);
         return;
     }
     const auto pick=floor->physics.pick(GetScreenToWorldRay(at,camera(frame)),5);
@@ -142,20 +273,8 @@ void Game::deskAction() {
     const auto &screen=floor->level.objects[pick.index];
     if (screen.use!=Use::Command) return;
     const int slot=screen.value;
-    const int assignment=frame.wall[slot].assignment;
-    if (renderer->painted(*floor,slot)!=assignment ||
-        !deskTap.target(std::to_string(slot)+"/"+std::to_string(assignment))) return;
-    if (selectedMount<0) {
-        selectedMount=slot;
-        selectedAssignment=assignment;
-    } else {
-        if (selectedMount!=slot) {
-            std::swap(desk.mounts[selectedMount].feed,desk.mounts[slot].feed);
-            frame.wall.update(*state,0,desk);
-            builder.save(prefs);
-        }
-        selectedMount=-1;
-    }
+    if (deskPainted(slot) && deskTap.target(std::to_string(slot)+"/"+std::to_string(frame.wall[slot].assignment)))
+        deskSelect(slot);
 }
 
 void Game::deskHud() const {
@@ -165,18 +284,60 @@ void Game::deskHud() const {
     auto label=[&](string text,float x,float y,float size,Color color) {
         write(font,text,x-width(font,text,size)*.5f,y-size*.5f,size,color);
     };
+    auto outline=[&](int slot,bool focused) {
+        const auto &panel=floor->level.screens[floor->level.firstMonitor+slot];
+        const auto view=camera(frame);
+        const float dx=monitorSize.x*.5f+bezel, dy=monitorSize.y*.5f+bezel;
+        Vector2 corner[4];
+        for (int i=0;i<4;++i)
+            corner[i]=GetWorldToScreen(panel.pose.point({(i==0 || i==3 ? -1 : 1)*dx,(i<2 ? 1 : -1)*dy,0}),view);
+        for (int i=0;i<4;++i) {
+            const auto start=corner[i], end=corner[(i+1)%4];
+            if (focused) {
+                DrawLineEx(start,Vector2Lerp(start,end,.24f),3*s,WHITE);
+                DrawLineEx(end,Vector2Lerp(end,start,.24f),3*s,WHITE);
+            } else DrawLineEx(start,end,2*s,gold);
+        }
+    };
+    if (!readingMonitor) {
+        if (selectedMount>=0) outline(selectedMount,false);
+        if (padHints) outline(deskPad.focus,true);
+    }
     DrawRectangleRec({0,0,w,50*s},ink);
     DrawRectangleRec({0,h-52*s,w,52*s},ink);
-    for (int i=0;i<(selectedMount<0 || readingMonitor ? Left : Controls);++i) {
+    const auto height=std::to_string(std::lround(prefs.desk.height*8.2f))+" cm";
+    const auto page=frame.wall.pageLabel();
+    if (padHints) {
+        auto line=[&](const string &text,float y,Color color) {
+            const float size=14*s*std::min(1.f,(w-20*s)/std::max(1.f,width(font,text,14*s)));
+            label(text,w*.5f,y,size,color);
+        };
+        if (readingMonitor) {
+            line(page,25*s,gold);
+            line("B  Back to overview   |   Start  Done",h-26*s,WHITE);
+            return;
+        }
+        line(page+"   |   Seat "+height,14*s,gold);
+        line("LB/RB  Page   |   Left stick  Seat   |   View  Reset all",35*s,WHITE);
+        if (selectedMount<0) {
+            line("D-pad  Focus   |   A  Select",h-36*s,gold);
+            line("B  Exit   |   Start  Done",h-15*s,WHITE);
+        } else {
+            line("D-pad  Focus   |   A  Swap/clear   |   B  Clear   |   Start  Done",h-36*s,gold);
+            line("Right stick  Move   |   LT/RT  Depth   |   X  Read   |   Y  Return mount",h-15*s,WHITE);
+        }
+        return;
+    }
+    for (int i=0;i<int(selectedMount<0 || readingMonitor ? Left : None);++i) {
         auto r=button(i);
         const bool active=deskTap.finger>=0 && deskTap.control==names[i];
-        DrawRectangleRounded(r,.18f,4,active || i==Done ? gold : rgb(0x2a3948));
-        label(names[i],r.x+r.width*.5f,r.y+r.height*.5f,13*s,active || i==Done ? ink : WHITE);
+        const bool highlighted=active || i==int(Done);
+        DrawRectangleRounded(r,.18f,4,highlighted ? gold : rgb(0x2a3948));
+        label(names[i],r.x+r.width*.5f,r.y+r.height*.5f,13*s,highlighted ? ink : WHITE);
     }
-    label(std::to_string(std::lround(prefs.desk.height*8.2f))+" cm",w*.5f-133*s,25*s,12*s,gold);
-    const auto previous=button(Previous), next=button(Next);
+    label(height,w*.5f-133*s,25*s,12*s,gold);
+    const auto previous=button(int(Previous)), next=button(int(Next));
     const float left=previous.x+previous.width, room=next.x-left-8*s;
-    const auto page=frame.wall.pageLabel();
     const float size=12*s*std::min(1.f,room/std::max(1.f,width(font,page,12*s)));
     label(page,(left+next.x)*.5f,25*s,size,gold);
     if (readingMonitor) {
@@ -185,14 +346,7 @@ void Game::deskHud() const {
     }
     if (selectedMount<0) {
         label("Select a screen to adjust it or swap feeds",w*.5f,h-26*s,15*s,gold);
-        return;
     }
-    const auto &panel=floor->level.screens[floor->level.firstMonitor+selectedMount];
-    Vector2 corner[4];
-    for (int i=0;i<4;++i)
-        corner[i]=GetWorldToScreen(panel.pose.point({(i==0 || i==3 ? -1 : 1)*.306f,
-                                                    (i<2 ? 1 : -1)*.176f,0}),camera(frame));
-    for (int i=0;i<4;++i) DrawLineEx(corner[i],corner[(i+1)%4],2*s,gold);
 }
 
 } // namespace office

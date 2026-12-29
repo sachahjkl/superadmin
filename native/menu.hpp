@@ -2,6 +2,7 @@
 #include "text.hpp"
 #include "desk.hpp"
 #include "forks.hpp"
+#include "gamepad.hpp"
 #include <array>
 #include <deque>
 
@@ -136,7 +137,8 @@ public:
     void showAudioSettings(Settings::Layout layout);
     void close();
     Decision draw(const Type &type, Runtime &runtime, const std::shared_ptr<const Snapshot> &snapshot,
-                  const Level *level, const string &focus, Settings &settings, const Toast *notice = nullptr);
+                  const Level *level, const string &focus, Settings &settings, const Toast *notice = nullptr,
+                  const PadFrame &pad = {});
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;

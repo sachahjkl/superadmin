@@ -1,0 +1,31 @@
+#+build linux
+#module superadmin
+
+#import "std:crypto/minisign2"
+#import "std:testing"
+
+@(test)
+manifest_minisign2 :: proc(t: ^testing.T) {
+	// Both test identities have the same key ID so a wrong key reaches signature verification.
+	test_key :: "untrusted comment: deterministic test key\nU0wBAgMEBQYHCAAAAAAAAAAAAAAAAAAAAADel27C6510ZWVkqlTfymny\n"
+	wrong_key :: "U0wBAgMEBQYHCAAAAAAAAAAAAAAAAAAAAABYPrHmznvMKyYfygyFHdLN"
+	body := transmute([]u8) string("{\"version\":\"1.2.3\",\"build\":11}\n")
+	comment :: "file:latest.json\tversion:1.2.3\tbuild:11\tplatform:all"
+	_, signer := minisign2.keygen_from_seed({1, 2, 3, 4, 5, 6, 7, 8}, {1})
+	buffer: [minisign2.SIG_B64_SIZE + 256]u8
+	signature, err := minisign2.sign_bytes(body, signer, {}, "test", comment, buffer[:])
+	testing.expect_value(t, err, .None)
+	if err != .None do return
+
+	testing.expect(t, verify_manifest(body, signature, comment, test_key))
+	testing.expect(t, !verify_manifest(body, signature, comment, wrong_key))
+	testing.expect(t, !verify_manifest(body[:len(body) - 1], signature, comment, test_key))
+	testing.expect(t, !verify_manifest(body, "", comment, test_key))
+	testing.expect(t, !verify_manifest(body, "invalid", comment, test_key))
+
+	extra_comment :: comment + "\textra:field"
+	signature, err = minisign2.sign_bytes(body, signer, {}, "test", extra_comment, buffer[:])
+	testing.expect_value(t, err, .None)
+	testing.expect(t, verify_manifest(body, signature, extra_comment, test_key))
+	testing.expect(t, !verify_manifest(body, signature, comment, test_key))
+}
