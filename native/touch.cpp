@@ -89,13 +89,34 @@ Icon icon(A action, const TouchContext &context, const TouchTarget &target) {
     }
 }
 
+void drawLabelButton(const Type &type, const TouchButton &button, const char *label, Color ink,
+                     float size, bool down) {
+    const auto [x,y]=button.centre;
+    const float r=button.radius*(down ? .92f : 1.f);
+    const float face=y+(down ? .06f : 0)*button.radius;
+    DrawCircleV({x,face},r,rgb(0x101419,down ? 245 : 210));
+    DrawRing({x,face},.93f*r,r,0,360,48,ink);
+    const float measured=width(type.bold,label,size);
+    const float limit=1.65f*r;
+    if (measured>limit) size*=limit/measured;
+    write(type.bold,label,x-std::min(measured,limit)*.5f,face-size*.5f,size,ink);
+}
+
 void drawButton(const Type &type, const TouchButton &button, A action,
                 const TouchContext &context, const TouchTarget &target, const TouchFrame &frame) {
     const bool down=frame.held(action) || frame.pressed(action);
+    const float r=button.radius;
+    if (action==A::LabelMode)
+        return drawLabelButton(type,button,context.portalMode ? "Doors" : "Portals",WHITE,.55f*r,down);
+    if (action==A::ClearPortals)
+        return drawLabelButton(type,button,"Clear",WHITE,.55f*r,down);
+    if (context.tool==Tool::Door && context.portalMode && (action==A::Primary || action==A::Secondary)) {
+        const bool first=action==A::Primary;
+        return drawLabelButton(type,button,first ? "A" : "B",rgb(first ? 0x70d7f0 : 0xffbf55),1.05f*r,down);
+    }
     const bool active=(action==A::Noclip && context.flying) || (action==A::Camera && context.thirdPerson) ||
         (action==A::Attention && context.attention) || (action==A::DoorTarget && context.doorTarget) ||
         (action==A::Secondary && context.tool==Tool::Hands && context.notePrepared);
-    const float r=button.radius;
     const auto [x,y]=button.centre;
     const auto shape=icon(action,context,target);
     const bool stamp=action==A::Primary && context.tool==Tool::Baton;
@@ -168,8 +189,16 @@ TouchLayout touchLayout(Vector2 screen, const TouchContext &context, const Touch
     place(A::Camera,-167,76,22);
     place(A::Back,-121,76,22);
     place(A::Noclip,-75,76,22);
+    const bool portalMode=context.tool==Tool::Door && context.portalMode;
+    if (context.tool==Tool::Door) place(A::LabelMode,-144,119,23);
+    if (portalMode) {
+        place(A::Primary,-49,-48,38);
+        place(A::Secondary,-126,-48,34);
+        if (context.hasPortals) place(A::ClearPortals,-98,117,21);
+    }
     if (context.pushing) {
-        place(A::Use,-49,-48,38);
+        if (portalMode) place(A::Use,-103,-125,30);
+        else place(A::Use,-49,-48,38);
         return layout;
     }
     if (!context.lifting) place(A::Watch,-29,76,22);
@@ -188,14 +217,14 @@ TouchLayout touchLayout(Vector2 screen, const TouchContext &context, const Touch
         if (target.use) place(A::Use,-103,-125,30);
         if (!target.command) place(A::Inspect,-164,-125,27);
     }
-    if (context.tool!=Tool::Clipboard) {
+    if (!portalMode && context.tool!=Tool::Clipboard) {
         place(A::Primary,-49,-48,38);
         if (hasSights(context.tool)) place(A::Secondary,77,-184,30);
         else if (context.tool==Tool::Door) {
             if (target.recall) place(A::Secondary,-164,-192,27);
         } else place(A::Secondary,-126,-48,31);
     }
-    if (context.tool==Tool::Door) place(A::DoorTarget,-126,-48,31);
+    if (context.tool==Tool::Door && !portalMode) place(A::DoorTarget,-126,-48,31);
     if (context.tool==Tool::Baton && target.recall) place(A::Recall,-164,-192,27);
     return layout;
 }
@@ -337,12 +366,21 @@ TouchFrame TouchControls::update(Vector2 size, const TouchContext &state, std::s
     const auto nextLayout=touchLayout(size,state,target);
     // Pickup equips the winch with a load already attached. Cancelling here drops it.
     const bool pickup=state.tool==Tool::Grab && state.lifting && !context.lifting;
-    const bool changed=visible && (screen.x!=size.x || screen.y!=size.y || (context.tool!=state.tool && !pickup));
+    const bool modeChanged=state.tool==Tool::Door && state.portalMode!=context.portalMode;
+    const bool changed=visible && (screen.x!=size.x || screen.y!=size.y ||
+                                  (context.tool!=state.tool && !pickup) || modeChanged);
     const bool invalid=points.size()>fingers.size() || std::ranges::any_of(points,[](const TouchPoint &point) {
         return point.id<0 || !std::isfinite(point.position.x) || !std::isfinite(point.position.y);
     });
     const bool enabled=active && nextLayout.scale>0;
     if (!enabled || changed || invalid) cancel();
+    if (layout.button(A::ClearPortals).radius>0 && nextLayout.button(A::ClearPortals).radius==0) {
+        for (auto &finger:fingers) {
+            if (finger.action!=A::ClearPortals) continue;
+            finger.action=A::Count;
+            finger.role=Role::Ignore;
+        }
+    }
     if (state.watching || context.lifting!=state.lifting || context.approved!=state.approved ||
         context.thirdPerson!=state.thirdPerson || context.notePrepared!=state.notePrepared) {
         for (auto &finger:fingers) if (finger.role==Role::Prompt) finger.role=Role::Ignore;

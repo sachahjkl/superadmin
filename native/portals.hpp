@@ -1,5 +1,6 @@
 #pragma once
 #include "player.hpp"
+#include "portal.hpp"
 #include <span>
 
 namespace office::research {
@@ -11,12 +12,13 @@ struct Crossing {
 
 class Portals {
 public:
+    PortalSet gates;
     void reset();
-    void step(Physics &physics, Player &player, int heldObject, int drivenObject, bool canWalk, float dt);
+    void step(Physics &physics,const Player &player,int heldObject,int drivenObject,float dt);
     std::span<const Crossing> crossings() const { return events; }
 
 private:
-    std::array<size_t,2> cursor{};
+    std::array<size_t,PortalSet::count> cursor{};
     vector<Crossing> events;
     vector<Physics::Occupant> candidates, neighbours;
 };

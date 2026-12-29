@@ -54,6 +54,10 @@ Keep action errors, including unknown outcomes, visible across a reconnect to th
 Use the free space beside the footer buttons or the inspector's error area. Give panel errors priority,
 then show the newest active error before routine notices. Keep notices clear of the layout selector.
 
+The target label must leave the character or object visible in motion. Fit its translucent background to
+the text. Outline the letters so a bright desk and a dark jacket both keep enough contrast. Leave the
+touch areas in place when the label changes size.
+
 ## Touch controls
 
 Show the rendered objects directly over the office. A pale inner outline separates each icon from

@@ -47,19 +47,23 @@ void checkCart() {
                 if (v.z>=0 || pixel.x<0 || pixel.x>=screen.x || pixel.y<0 || pixel.y>=screen.y) {
                     check(photo.photo==Photo::None,"Off-screen grip left a photo");
                 } else {
-                    check(photo.photo==(s<0 ? Photo::LeftGrip : Photo::RightGrip),"Missing cart grip");
+                    check(photo.photo==(s<0 ? Photo::CartLeft : Photo::CartRight),"Missing cart grip");
                     check(Vector2Distance(photo.point(photo.pivot),pixel)<.01f,"Photo moved off the bar");
                     check(photo.scale>0 && std::isfinite(photo.angle),"Invalid grip transform");
+                    for (float x:{80.f,740.f})
+                        check(photo.point({x,776}).y>screen.y,"A sleeve ends in the frame");
+                    check(std::abs(Vector2Distance(photo.point({410,269}),pixel)-100*photo.scale)<.01f,
+                          "Extending a sleeve stretched the fist");
                 }
             }
         }
     }
     m.eye.rot=compose(trolley.rot,rx(-.65f));
     const auto narrow=cartHands({420,900},m.eye,60,trolley);
-    check(narrow.left.photo==Photo::LeftGrip && narrow.right.photo==Photo::RightGrip,"Portrait grips");
+    check(narrow.left.photo==Photo::CartLeft && narrow.right.photo==Photo::CartRight,"Portrait grips");
     m.eye.rot=compose(trolley.rot,compose(ry(.32f),rx(-.65f)));
     const auto edge=cartHands({420,900},m.eye,60,trolley);
-    check(edge.left.photo==Photo::LeftGrip && edge.right.photo==Photo::None,"Clip each grip independently");
+    check(edge.left.photo==Photo::CartLeft && edge.right.photo==Photo::None,"Clip each grip independently");
     m.eye.rot=trolley.rot;
     const auto ahead=cartHands(screen,m.eye,65,trolley);
     check(ahead.left.photo==Photo::None && ahead.right.photo==Photo::None,"Grips below the view");

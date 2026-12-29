@@ -3,8 +3,11 @@
 #include <nlohmann/json.hpp>
 #include <sodium.h>
 
+#include <atomic>
 #include <cerrno>
+#include <cinttypes>
 #include <climits>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <spawn.h>
@@ -24,10 +27,62 @@ constexpr char channel[] = "https://workhorse.panthera-python.ts.net/superadmin-
 constexpr size_t manifestLimit = 64 * 1024;
 constexpr size_t binaryLimit = 512 * 1024 * 1024;
 
+// Pack the stage and both byte counts into one lock-free snapshot.
+constexpr unsigned countBits = 30;
+constexpr uint64_t countMask = (uint64_t{1} << countBits) - 1;
+static_assert(binaryLimit <= countMask);
+static_assert(static_cast<uint64_t>(UpdateStage::Failed) < (uint64_t{1} << (64 - 2 * countBits)));
+static_assert(std::atomic<uint64_t>::is_always_lock_free);
+std::atomic<uint64_t> progressSnapshot{0};
+std::atomic_flag updating;
+
 struct Failure {};
 void require(bool ok) {
     if (!ok) throw Failure{};
 }
+
+struct UpdateLock {
+    UpdateLock() { require(!updating.test_and_set(std::memory_order_acquire)); }
+    ~UpdateLock() { updating.clear(std::memory_order_release); }
+};
+
+struct TransferProgress {
+    uint64_t total;
+    bool reportCli;
+    uint64_t received = 0;
+    unsigned nextReport = 0;
+
+    void publish(UpdateStage stage) {
+        const auto snapshot = (static_cast<uint64_t>(stage) << (2 * countBits)) | (total << countBits) | received;
+        progressSnapshot.store(snapshot, std::memory_order_relaxed);
+        if (!reportCli) return;
+        switch (stage) {
+        case UpdateStage::Idle:
+            return;
+        case UpdateStage::Downloading: {
+            unsigned percent = received * 100 / total;
+            if (percent < nextReport) return;
+            nextReport = (percent / 5 + 1) * 5;
+            std::fprintf(stderr, "Superadmin: Downloading update: %" PRIu64 " of %" PRIu64 " bytes (%u%%).\n",
+                         received, total, percent);
+            break;
+        }
+        case UpdateStage::Verifying:
+            std::fputs("Superadmin: Verifying update.\n", stderr);
+            break;
+        case UpdateStage::Installing:
+            std::fputs("Superadmin: Installing update.\n", stderr);
+            break;
+        case UpdateStage::Ready:
+            std::fputs("Superadmin: Update ready. Restart to use it.\n", stderr);
+            break;
+        case UpdateStage::Failed:
+            std::fputs("Superadmin: Update failed.\n", stderr);
+            break;
+        }
+        std::fflush(stderr);
+    }
+};
 
 struct File {
     int fd;
@@ -144,14 +199,15 @@ Release latest(std::string_view key) {
     return {positive(manifest.at("build"), INT_MAX), positive(target.at("size"), binaryLimit), digest};
 }
 
-void downloadBinary(int fd, const Release &release) {
+void downloadBinary(int fd, const Release &release, TransferProgress &progress) {
+    progress.publish(UpdateStage::Downloading);
     crypto_hash_sha256_state hash;
     crypto_hash_sha256_init(&hash);
-    size_t size = 0;
     download(std::to_string(release.build) + "/superadmin-linux-x86_64", release.size,
              [&](std::string_view chunk) {
+        progress.received += chunk.size();
+        progress.publish(UpdateStage::Downloading);
         crypto_hash_sha256_update(&hash, bytes(chunk), chunk.size());
-        size += chunk.size();
         while (!chunk.empty()) {
             ssize_t n = write(fd, chunk.data(), chunk.size());
             if (n < 0 && errno == EINTR) continue;
@@ -159,10 +215,12 @@ void downloadBinary(int fd, const Release &release) {
             chunk.remove_prefix(n);
         }
     });
+    require(progress.received == release.size);
+    progress.publish(UpdateStage::Verifying);
     unsigned char digest[crypto_hash_sha256_BYTES];
     char hex[2 * sizeof digest + 1];
     crypto_hash_sha256_final(&hash, digest);
-    require(size == release.size && release.digest == sodium_bin2hex(hex, sizeof hex, digest, sizeof digest));
+    require(release.digest == sodium_bin2hex(hex, sizeof hex, digest, sizeof digest));
 }
 
 mode_t checkTarget(int directory, const char *name, const struct stat &running) {
@@ -175,7 +233,29 @@ mode_t checkTarget(int directory, const char *name, const struct stat &running) 
     return target.st_mode & 0755;
 }
 
-void update(int executable, const std::string &path, std::string_view key) {
+void install(int directory, const char *name, const struct stat &running, mode_t mode,
+             const Release &release, TransferProgress &progress) {
+    // An exit during the download must leave no partial file in the installation directory.
+    File file(openat(directory, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600));
+    downloadBinary(file.fd, release, progress);
+    progress.publish(UpdateStage::Installing);
+    require(fchmod(file.fd, mode) == 0 && fsync(file.fd) == 0);
+    auto source = "/proc/self/fd/" + std::to_string(file.fd);
+    auto temporary = ".superadmin-" + std::to_string(randombytes_random()) + "-" + std::to_string(randombytes_random());
+    require(linkat(AT_FDCWD, source.c_str(), directory, temporary.c_str(), AT_SYMLINK_FOLLOW) == 0);
+    try {
+        file.finish();
+        require(checkTarget(directory, name, running) == mode);
+        require(renameat(directory, temporary.c_str(), directory, name) == 0);
+    } catch (...) {
+        unlinkat(directory, temporary.c_str(), 0);
+        throw;
+    }
+    fsync(directory);
+}
+
+void update(int executable, const std::string &path, std::string_view key, bool reportCli) {
+    UpdateLock lock;
     require(path.starts_with('/') && !path.starts_with("/nix/store/") &&
             getuid() == geteuid() && getgid() == getegid());
     const auto slash = path.rfind('/');
@@ -189,34 +269,32 @@ void update(int executable, const std::string &path, std::string_view key) {
     auto release = latest(key);
     if (release.build <= SA_BUILD) return;
 
-    // An exit during the download must leave no partial file in the installation directory.
-    File file(openat(directory.fd, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600));
-    downloadBinary(file.fd, release);
-    require(fchmod(file.fd, mode) == 0 && fsync(file.fd) == 0);
-    auto source = "/proc/self/fd/" + std::to_string(file.fd);
-    auto temporary = ".superadmin-" + std::to_string(randombytes_random()) + "-" + std::to_string(randombytes_random());
-    require(linkat(AT_FDCWD, source.c_str(), directory.fd, temporary.c_str(), AT_SYMLINK_FOLLOW) == 0);
+    TransferProgress progress{release.size, reportCli};
     try {
-        file.finish();
-        require(checkTarget(directory.fd, name, running) == mode);
-        require(renameat(directory.fd, temporary.c_str(), directory.fd, name) == 0);
+        install(directory.fd, name, running, mode, release, progress);
+        progress.publish(UpdateStage::Ready);
     } catch (...) {
-        unlinkat(directory.fd, temporary.c_str(), 0);
+        progress.publish(UpdateStage::Failed);
         throw;
     }
-    fsync(directory.fd);
 }
 
 } // namespace
 
-int checkLinuxUpdate() {
+UpdateProgress linuxUpdateProgress() {
+    const auto snapshot = progressSnapshot.load(std::memory_order_relaxed);
+    return {static_cast<UpdateStage>(snapshot >> (2 * countBits)), snapshot & countMask,
+            (snapshot >> countBits) & countMask};
+}
+
+int checkLinuxUpdate(bool reportCli) {
     try {
         require(sodium_init() >= 0);
         char path[PATH_MAX];
         ssize_t length = readlink("/proc/self/exe", path, sizeof path);
         require(length > 0 && length < PATH_MAX);
         File executable(open("/proc/self/exe", O_RDONLY | O_CLOEXEC));
-        update(executable.fd, std::string(path, length), SA_UPDATE_PUBLIC_KEY);
+        update(executable.fd, std::string(path, length), SA_UPDATE_PUBLIC_KEY, reportCli);
         return 0;
     } catch (...) {
         return 1;
@@ -225,7 +303,7 @@ int checkLinuxUpdate() {
 
 void startLinuxUpdate() {
     try {
-        std::thread(checkLinuxUpdate).detach();
+        std::thread(checkLinuxUpdate, false).detach();
     } catch (...) {
         // A launch must still succeed if the system cannot start another worker.
     }

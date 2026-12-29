@@ -12,6 +12,9 @@
 #include "freight.hpp"
 #include "race.hpp"
 #include "portals.hpp"
+#ifdef SA_PORTABLE_LINUX
+#include "update_view_linux.hpp"
+#endif
 #include <deque>
 
 namespace office {
@@ -71,7 +74,8 @@ enum class Moment {
     Lean, PushOff, Present, Pump, Charging, Wave, Mixer, MixerTouch,
     Peripherals, Typing, Pour, BodyHit, HeadHit, Brace, Plant, Stand,
     PushCart, PushTouch, PushChase, Delivery, Loaded, Cargo, Ready, Guard, Catch,
-    Laboratory, Print, Printed, Race, RaceTouch, Launch, TouchMenu, Compare
+    Laboratory, Print, Printed, PortalGuide, PortalFirst, PortalLink, PortalTouch, PortalArrival,
+    Race, RaceTouch, Launch, TouchMenu, Compare
 };
 struct Shot {
     string name;
@@ -106,6 +110,9 @@ private:
     std::shared_ptr<const Snapshot> state;
     Builder builder;
     Audio audio;
+#ifdef SA_PORTABLE_LINUX
+    UpdateNotice updateNotice;
+#endif
     Effects effects;
     Menu menu;
     Settings prefs;
@@ -130,6 +137,7 @@ private:
     lift::Freight freight;
     race::Lap lap;
     research::Portals portals;
+    bool portalMode=false;
     const vector<string> printModels=printNames();
     std::unique_ptr<Floor> landing;
     string liftSession;
@@ -236,6 +244,8 @@ private:
     void sandboxImpact(const Hit &contact,V direction,bool pressure);
     void strike();
     void placeDoor();
+    void placePortal(int side);
+    void clearPortals();
     void remove(int i);
     void breakGlass(int i,V point,V normal);
     void spawn(const string &name,std::optional<Pose> at={});

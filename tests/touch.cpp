@@ -23,11 +23,10 @@ struct TestControls {
     }
 };
 
-void checkBounds(const TestControls &test,Vector2 jump) {
+void checkBounds(const TestControls &test) {
     const auto screen=test.screen;
     const auto layout=test.layout();
     assert(layout.scale>0);
-    assert(Vector2Distance(jump,test.button(A::Jump))==0);
     for (unsigned i=0;i<layout.buttons.size();++i) {
         const auto &button=layout.buttons[i];
         if (button.radius<=0) continue;
@@ -38,6 +37,9 @@ void checkBounds(const TestControls &test,Vector2 jump) {
         assert(!CheckCollisionCircleRec(button.centre,button.radius,layout.movement));
         assert(!CheckCollisionCircleRec(button.centre,button.radius,
             {0,0,screen.x-196*layout.scale,144*layout.scale}));
+        assert(!CheckCollisionCircleRec(button.centre,button.radius,layout.identity));
+        for (unsigned j=0;j<test.target.count;++j)
+            assert(!CheckCollisionCircleRec(button.centre,button.radius,layout.prompts[j]));
         for (unsigned j=i+1;j<layout.buttons.size();++j) {
             const auto &other=layout.buttons[j];
             assert(other.radius<=0 || Vector2Distance(button.centre,other.centre)>button.radius+other.radius);
@@ -54,14 +56,15 @@ void layout(Vector2 screen) {
     assert(test.layout().button(A::ReachNear).radius>0);
     assert(test.layout().button(A::ReachFar).radius>0);
     const auto jump=test.button(A::Jump);
-    checkBounds(test,jump);
+    checkBounds(test);
     test.context.lifting=false;
     test.target={.object=2,.use=true,.pickup=true,.recall=true,.sit=true};
     for (int i=0;i<int(Tool::Count);++i) {
         test.context.tool=Tool(i);
         for (bool lifting:{false,true}) {
             test.context.lifting=lifting;
-            checkBounds(test,jump);
+            checkBounds(test);
+            assert(Vector2Distance(jump,test.button(A::Jump))==0);
             const auto camera=test.layout().button(A::Camera);
             assert(camera.radius==22*test.layout().scale);
             assert(camera.centre.y==test.button(A::Back).y && camera.centre.x<test.button(A::Back).x);
@@ -417,6 +420,102 @@ void delivery(Vector2 screen) {
 
 using P=PromptAction;
 
+void portalLayout(Vector2 screen) {
+    TestControls test{screen};
+    test.context.tool=Tool::Door;
+    test.target={.object=3,.use=true,.pickup=true,.recall=true};
+    test.target.add(P::Use,"Open door");
+    test.target.add(P::Pickup,"Pick up");
+    test.target.add(P::Inspect,"Inspect");
+    test.target.add(P::RemoveDoor,"Remove door");
+    for (bool pushing:{false,true}) {
+        test.context.pushing=pushing;
+        for (bool throne:{false,true}) {
+            test.context.throne=throne;
+            for (bool portalMode:{false,true}) {
+                test.context.portalMode=portalMode;
+                for (bool hasPortals:{false,true}) {
+                    test.context.hasPortals=hasPortals;
+                    checkBounds(test);
+                    const auto layout=test.layout();
+                    const auto shown=[&](A action) { return layout.button(action).radius>0; };
+                    assert(shown(A::LabelMode) && shown(A::Use) && shown(A::Camera));
+                    assert(shown(A::Primary)==(portalMode || !pushing));
+                    assert(shown(A::Secondary)==(portalMode || !pushing));
+                    assert(shown(A::DoorTarget)==(!portalMode && !pushing));
+                    assert(shown(A::ClearPortals)==(portalMode && hasPortals));
+                    assert(shown(A::Jump)==(!pushing && !throne));
+                    assert(shown(A::Crouch)==(!pushing && !throne));
+                    assert(shown(A::Arrange)==(!pushing && throne));
+                    assert(shown(A::Pickup)==!pushing);
+                }
+            }
+        }
+    }
+}
+
+void portalTaps(Vector2 screen) {
+    TestControls test{screen};
+    test.context.tool=Tool::Door;
+    const auto tap=[&](A action) {
+        const auto press=test.sample({{1,test.button(action)}});
+        assert(press.held(action) && !press.pressed(action));
+        const auto release=test.sample({});
+        assert(release.pressed(action) && release.released(action) && !release.held(action));
+        return release;
+    };
+    tap(A::LabelMode);
+    test.context.portalMode=true;
+    assert(test.sample({}).cancelled);
+    assert(test.layout().button(A::ClearPortals).radius==0);
+    for (const auto action:{A::Primary,A::Secondary}) {
+        tap(action); // A shot stays available before there is an aim target.
+        test.target.wall={1,2,3};
+        assert(tap(action).actionTarget==test.target);
+        test.sample({{1,test.button(action)}});
+        ++test.target.wall[0];
+        const auto release=test.sample({});
+        assert(!release.pressed(action) && !release.released(action));
+        assert(release.actionTarget==TouchTarget{});
+        test.target={};
+    }
+    test.context.hasPortals=true;
+    tap(A::ClearPortals);
+    tap(A::LabelMode);
+    test.context.portalMode=false;
+    assert(test.sample({}).cancelled);
+    assert(test.layout().button(A::ClearPortals).radius==0);
+}
+
+void portalCancellation(Vector2 screen) {
+    TestControls test{screen};
+    test.context={.tool=Tool::Door,.portalMode=true,.hasPortals=true};
+    const auto clear=test.button(A::ClearPortals);
+    assert(test.sample({{1,clear}}).held(A::ClearPortals));
+    test.context.hasPortals=false;
+    auto frame=test.sample({{1,clear}});
+    assert(!frame.cancelled && !frame.held(A::ClearPortals));
+    test.context.hasPortals=true;
+    frame=test.sample({});
+    assert(!frame.pressed(A::ClearPortals) && !frame.released(A::ClearPortals));
+
+    assert(test.sample({{1,clear}}).held(A::ClearPortals));
+    test.context.hasPortals=false;
+    frame=test.sample({});
+    assert(!frame.pressed(A::ClearPortals) && !frame.released(A::ClearPortals));
+
+    for (bool portalMode:{false,true}) {
+        const auto fire=test.button(A::Primary);
+        const auto mode=test.button(A::LabelMode);
+        assert(test.sample({{1,fire},{2,mode}}).held(A::Primary));
+        test.context.portalMode=portalMode;
+        frame=test.sample({{1,fire}});
+        assert(frame.cancelled && !frame.held(A::Primary) && !frame.pressed(A::LabelMode));
+        frame=test.sample({});
+        assert(!frame.pressed(A::Primary) && !frame.released(A::Primary));
+    }
+}
+
 void objectLabels() {
     const Person employee{.id="alice",.title="Desk",.name="Alice"};
     auto choices=[&](Use use,bool available,bool loose,bool switched=false) {
@@ -612,8 +711,10 @@ int main() {
     objectLabels();
     prompts({360,640});
     promptBinding({360,640});
+    portalLayout({360,640});
     prompts({568,320});
     promptBinding({568,320});
+    portalLayout({568,320});
     executionLock();
     travel();
     for (Vector2 screen: {Vector2{640,360},Vector2{720,720},Vector2{1280,720},Vector2{1520,720},
@@ -628,6 +729,9 @@ int main() {
         targetBinding(screen);
         cameraAndStamp(screen);
         commandScreen(screen);
+        portalLayout(screen);
+        portalTaps(screen);
+        portalCancellation(screen);
         pickup(screen);
         actions(screen);
         delivery(screen);

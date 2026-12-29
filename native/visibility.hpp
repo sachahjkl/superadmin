@@ -1,13 +1,17 @@
 #pragma once
 #include "scene.hpp"
+#include <optional>
 
 namespace office {
 
 constexpr float farPlane=160, shadowRange=26, objectRange=40, staffRange=33;
+constexpr float viewNearPlane=.045f;
 inline float panelRadius(Vector2 size) { return std::max(size.x,size.y)*.71f; }
 inline float objectRadius(const Entity &e) { return Vector3Length(e.bounds.size)*.68f; }
 
 struct View {
+    struct ExitPlane { V point, normal; };
+
     Pose eye;
     V right,upAxis,forward;
     float tanH,tanV,invCosH,invCosV;
@@ -23,10 +27,33 @@ struct View {
     bool sees(V p,float radius,float limit=farPlane) const {
         V v=p-eye.pos;
         float z=Vector3DotProduct(v,forward);
+        if (clip) {
+            constexpr float tolerance=.0001f;
+            const float reach=radius+tolerance;
+            if (z< -reach || z>limit+reach ||
+                Vector3DotProduct(p-clip->exit.point,clip->exit.normal)< -reach) return false;
+            for (V normal:clip->sides)
+                if (Vector3DotProduct(v,normal)< -reach) return false;
+            return true;
+        }
         return z>-radius && z<limit+radius &&
                std::abs(Vector3DotProduct(v,right))<tanH*z+radius*invCosH &&
                std::abs(Vector3DotProduct(v,upAxis))<tanV*z+radius*invCosV;
     }
+    bool throughPortal() const { return clip.has_value(); }
+    const ExitPlane *exitPlane() const { return clip ? &clip->exit : nullptr; }
+    std::array<V,4> sidePlanes() const {
+        return clip ? clip->sides : sidePlanes({-1,-1,2,2});
+    }
+    std::array<V,4> sidePlanes(Rectangle ndc) const {
+        return {
+            Vector3Normalize(right-forward*(ndc.x*tanH)),
+            Vector3Normalize(forward*((ndc.x+ndc.width)*tanH)-right),
+            Vector3Normalize(upAxis-forward*(ndc.y*tanV)),
+            Vector3Normalize(forward*((ndc.y+ndc.height)*tanV)-upAxis)
+        };
+    }
+    void clipToPortal(Rectangle ndc,ExitPlane exit) { clip=PortalClip{exit,sidePlanes(ndc)}; }
     bool reads(Pose p,Vector2 size,float limit) const {
         return sees(p.pos,panelRadius(size),limit) &&
                Vector3DotProduct(eye.pos-p.pos,rotate(p.rot,{0,0,1}))>.002f;
@@ -47,6 +74,9 @@ struct View {
         return {axis(right.x,upAxis.x,forward.x),axis(right.y,upAxis.y,forward.y),
                 axis(right.z,upAxis.z,forward.z)};
     }
+private:
+    struct PortalClip { ExitPlane exit; std::array<V,4> sides; };
+    std::optional<PortalClip> clip;
 };
 
 // Preorder storage lets a rejected branch skip all descendants in one step.
@@ -100,8 +130,17 @@ public:
 };
 
 struct Visibility {
-    VisibilityIndex fixed,objects,staff,signs,clocks,screens;
+    VisibilityIndex fixed,objects,staff,signs,clocks,screens,walls;
     float movingRadius=0;
+
+    void indexWalls(const Level &level) {
+        walls={};
+        for (int i:level.opaqueWalls) {
+            const auto &wall=level.solids[i];
+            walls.add(wall.pose.pos,Vector3Length(wall.size)*.5f,i);
+        }
+        walls.build();
+    }
 };
 
 // Slot numbers also select the resolution. Never resize a distant slot to desk resolution.

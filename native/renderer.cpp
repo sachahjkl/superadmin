@@ -8,6 +8,7 @@
 #include "monitors.hpp"
 #include "toy_view.hpp"
 #include "experiment_view.hpp"
+#include "portal_draw.hpp"
 #include "staff_props.hpp"
 #include "rise.hpp"
 #include <rlgl.h>
@@ -55,54 +56,8 @@ void drawPressure(const Frame &frame) {
     rlEnableDepthMask();
 }
 
-constexpr float nearPlane=.045f;
 constexpr int maxLights=16;
 const V sunlight=Vector3Normalize({-.48f,.94f,.31f});
-
-Shader compile(const char *vert,const char *frag) {
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
-    auto mobile=[](const char *source) {
-        if (!source) return string{};
-        string_view body(source);
-        body.remove_prefix(body.find('\n')+1);
-        return string("#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n")+string(body);
-    };
-    const string vertex=mobile(vert), fragment=mobile(frag);
-    return LoadShaderFromMemory(vert ? vertex.c_str() : nullptr,frag ? fragment.c_str() : nullptr);
-#else
-    return LoadShaderFromMemory(vert,frag);
-#endif
-}
-
-struct Program {
-    Shader shader;
-    std::unordered_map<string_view,int> uniforms;
-    Program(const char *vert, const char *frag, const char *name) : shader(compile(vert,frag)) {
-        if (!shader.id || shader.id==rlGetShaderIdDefault())
-            throw std::runtime_error(string("Cannot compile the ")+name+" shader. Check the graphics driver.");
-    }
-    Program(const Program &)=delete;
-    ~Program() { UnloadShader(shader); }
-    int location(const char *name) {
-        auto [it,inserted]=uniforms.try_emplace(name,-1);
-        if (inserted) it->second=GetShaderLocation(shader,name);
-        return it->second;
-    }
-    void start() { rlEnableShader(shader.id); }
-    void begin() { BeginShaderMode(shader); start(); }
-    void set(const char *name,int v) { rlSetUniform(location(name),&v,SHADER_UNIFORM_INT,1); }
-    void set(const char *name,float v) { rlSetUniform(location(name),&v,SHADER_UNIFORM_FLOAT,1); }
-    void set(const char *name,Vector2 v) { rlSetUniform(location(name),&v,SHADER_UNIFORM_VEC2,1); }
-    void set(const char *name,V v) { rlSetUniform(location(name),&v,SHADER_UNIFORM_VEC3,1); }
-    void set(const char *name,Matrix m) { rlSetUniformMatrix(location(name),m); }
-    void bind(const char *name,Texture texture,int slot) {
-        rlActiveTextureSlot(slot);
-        rlEnableTexture(texture.id);
-        set(name,slot);
-        rlActiveTextureSlot(0);
-    }
-    void sample(const char *name,Texture texture) { SetShaderValueTexture(shader,location(name),texture); }
-};
 
 struct Target {
     RenderTexture rt{};
@@ -461,6 +416,17 @@ struct Renderer::Impl {
     std::array<Texture,2> surfaces{};
     Texture froment{}, neon{};
     Target scene,sun,local,bloom,blur,ambient;
+    research::PortalDrawing portals;
+    struct Pass {
+        View view;
+        Target *target;
+        research::PortalWindow window;
+        int level=0;
+        std::array<research::PortalImage,research::PortalSet::count> images{};
+    };
+    static constexpr int portalDepth=2;
+    std::array<Target,portalDepth*research::PortalSet::count> destinations;
+    vector<Pass> passes;
     Matrix sunView{},localView{};
     std::array<Model,int(Tool::Count)> tools;
     std::array<Model,avatar::Count> body;
@@ -521,23 +487,32 @@ struct Renderer::Impl {
         arm.load(equipment.arm);
         column.load(equipment.column);
         for (int side:{0,1}) stands[side].load(equipment.stands[side]);
-        rlSetClipPlanes(nearPlane,farPlane);
+        passes.reserve(1+destinations.size());
+        rlSetClipPlanes(viewNearPlane,farPlane);
     }
     ~Impl() {
         for (auto texture:surfaces) UnloadTexture(texture);
     }
 
-    void displays(const Frame &frame,const Floor &floor,const Snapshot &state,const View &view) {
+    void displays(const Frame &frame,const Floor &floor,const Snapshot &state) {
         if (screenFloor!=&floor) {
             slots.panels.fill(-1);
             screenFloor=&floor;
         }
         const auto &screens=floor.level.screens;
-        floor.visibility.screens.query([&](V p,float radius) { return view.sees(p,radius,26); },[&](int i) {
+        // A monitor visible from both rooms keeps one assignment and one refresh budget.
+        floor.visibility.screens.query([&](V p,float radius) {
+            for (const auto &pass:passes) if (pass.view.sees(p,radius,26)) return true;
+            return false;
+        },[&](int i) {
             const auto &panel=screens[i];
             const bool desk=panel.content==Display::Desk || panel.content==Display::Work;
-            if (view.reads(panel.pose,panel.size,desk ? 14.f : 26.f))
-                slots.consider(i,Vector3DistanceSqr(panel.pose.pos,view.eye.pos));
+            float nearest=farPlane*farPlane;
+            for (const auto &pass:passes) {
+                if (pass.view.reads(panel.pose,panel.size,desk ? 14.f : 26.f))
+                    nearest=std::min(nearest,Vector3DistanceSqr(panel.pose.pos,pass.view.eye.pos));
+            }
+            if (nearest<farPlane*farPlane) slots.consider(i,nearest);
         });
         slots.select([&](int i) { monitors[i].valid=false; });
 
@@ -623,7 +598,7 @@ struct Renderer::Impl {
             if (!model) return;
             const Pose pose=floor.physics.object(i);
             if (e.use==Use::Coffee && e.mass>0 && o.fill>=-.028f && view.sees(pose.pos,.09f,10.f) &&
-                pose.local(frame.eye.pos).y>.05f) {
+                pose.local(view.eye.pos).y>.05f) {
                 const V surface=Coffee::deskSurface(pose,o.fill);
                 if (surface.z>=-.028f)
                     mugs.push_back({pose.at(ceramic::desk.point(0,0,0)),surface});
@@ -643,7 +618,7 @@ struct Renderer::Impl {
             const float size=Vector3Length(e.bounds.size);
             float glow=(o.switched && (e.use==Use::Lamp || e.use==Use::Lights)) ? 0.f : 1.f;
             queue(*model,pose,pose.pos,e.use==Use::Throne ? 2.f : size*.68f,std::clamp(size*42.f,10.f,objectRange),glow,
-                  frame.highlight==i ? 1.f : 0.f);
+                  frame.highlight==i && !view.throughPortal() ? 1.f : 0.f);
             if (e.use==Use::Shortcut) {
                 const float f=std::clamp((o.time-.14f)/.86f,0.f,1.f);
                 const float angle=1.44f*f*f*(3-2*f);
@@ -699,8 +674,8 @@ struct Renderer::Impl {
         playerGlass=glass.size();
         playerShadows=shadows.size();
         scan={};
-        if (frame.avatar) {
-            const auto &actor=*frame.avatar;
+        if (const auto &bodyPose=frame.actor(view)) {
+            const auto &actor=*bodyPose;
             if (frame.teleport.active()) {
                 const float hip=actor.poses[avatar::Torso].pos.y;
                 scan={frame.teleport.height(hip),frame.teleport.strength()};
@@ -827,15 +802,18 @@ struct Renderer::Impl {
         }
     }
 
-    void atmosphere(const Frame &frame,const View &view) {
+    void atmosphere(const Frame &frame,const Pass &pass) {
+        const auto &view=pass.view;
+        const auto &r=pass.window;
+        const V right=view.right*view.tanH,top=view.upAxis*view.tanV;
         sky.begin();
-        sky.set("forward",view.forward);
-        sky.set("rightAxis",view.right*view.tanH);
-        sky.set("topAxis",view.upAxis*view.tanV);
+        sky.set("forward",view.forward+right*((2.f*r.x+r.width)/r.columns-1)+top*((2.f*r.y+r.height)/r.rows-1));
+        sky.set("rightAxis",right*(float(r.width)/r.columns));
+        sky.set("topAxis",top*(float(r.height)/r.rows));
         sky.set("sunDirection",sunlight);
         sky.set("clockTime",float(frame.time));
-        sky.set("size",Vector2{float(width),float(height)});
-        DrawRectangle(0,0,width,height,WHITE);
+        sky.set("size",Vector2{float(r.width),float(r.height)});
+        DrawRectangle(0,0,r.width,r.height,WHITE);
         EndShaderMode();
     }
 
@@ -848,7 +826,8 @@ struct Renderer::Impl {
         material.set("clockTime",float(frame.time));
         material.set("storey",float(floor.level.floor));
         material.set("sunDirection",sunlight);
-        material.set("shadow",int(settings.shadows));
+        const bool shadow=settings.shadows && !view.throughPortal();
+        material.set("shadow",int(shadow));
         material.set("quality",settings.quality);
         material.bind("lightField",g.field,9);
         rlSetUniform(material.location("fieldCoordinates"),&g.lighting.coordinates,SHADER_UNIFORM_VEC4,1);
@@ -858,7 +837,7 @@ struct Renderer::Impl {
         material.set("flash",frame.muzzle*.42f);
         material.bind("diffuseAtlas",surfaces[0],7);
         material.bind("bumpAtlas",surfaces[1],8);
-        if (settings.shadows) {
+        if (shadow) {
             material.set("sunMatrix",sunView);
             material.set("localMatrix",localView);
             material.bind("sunMap",sun.rt.depth,5);
@@ -922,7 +901,7 @@ struct Renderer::Impl {
         return arcs;
     }
 
-    void imprint(const Imprint &mark,Pose pose,const Person *subject=nullptr) {
+    void imprint(const Imprint &mark,Pose pose,const Person *subject=nullptr,const research::PortalSet *labels=nullptr) {
         if (mark.radius>0) return ceramicPrint(pose,mark,froment);
         if (mark.face!=Imprint::Face::Text) {
             const float x=mark.size.x*.5f,y=mark.size.y*.5f;
@@ -952,7 +931,10 @@ struct Renderer::Impl {
         char buffer[48];
         string_view label=mark.text;
         if (label=="$ROOM") {
-            label=subject && !subject->archived ? string_view(subject->address) : "—";
+            if (labels) {
+                label=labels->linked(0) ? "A  LINK  B" : labels->ends[0].placed() ? "A  SET" :
+                      labels->ends[1].placed() ? "B  SET" : "PORTALS";
+            } else label=subject && !subject->archived ? string_view(subject->address) : "—";
         } else if (label.starts_with('$')) {
             if (!subject) label=label=="$NAME" ? "Select an employee" : "";
             else if (label=="$NAME") label=subject->name;
@@ -974,13 +956,13 @@ struct Renderer::Impl {
         return frame.tool==Tool::Baton && frame.approved ? approved : tools[int(frame.tool)];
     }
 
-    void coffee(const Frame &frame,const Settings &settings,Pose pose,Matrix vp,
+    void coffee(const Frame &frame,const Settings &settings,const View &view,Pose pose,Matrix vp,
                 V surface,float wave,float inset=0) {
         if (surface.z<-.028f) return;
         fluid.start();
         fluid.set("world",transform(pose));
         fluid.set("viewProjection",vp);
-        fluid.set("eye",frame.eye.pos);
+        fluid.set("eye",view.eye.pos);
         fluid.set("clockTime",float(frame.time));
         fluid.set("surface",surface);
         fluid.set("wave",wave);
@@ -998,7 +980,7 @@ struct Renderer::Impl {
         material.set("accent",0.f);
         auto world=transform(frame.eye*pose);
         material.set("world",world);
-        auto proj=MatrixPerspective(equipment::field*DEG2RAD,double(GetScreenWidth())/GetScreenHeight(),nearPlane,farPlane);
+        auto proj=MatrixPerspective(equipment::field*DEG2RAD,double(GetScreenWidth())/GetScreenHeight(),viewNearPlane,farPlane);
         material.set("viewProjection",MatrixMultiply(rlGetMatrixModelview(),proj));
         tool.solid.draw();
         rlDisableDepthMask();
@@ -1008,7 +990,8 @@ struct Renderer::Impl {
         if (!tool.marks.empty()) {
             print.begin();
             print.set("viewProjection",proj);
-            for (const auto &mark:tool.marks) imprint(mark,pose*mark.pose,subject);
+            for (const auto &mark:tool.marks)
+                imprint(mark,pose*mark.pose,subject,frame.portalMode ? &frame.gates : nullptr);
             rlSetTexture(0);
             EndShaderMode();
         }
@@ -1060,8 +1043,8 @@ struct Renderer::Impl {
                 if (sandboxWeapon(frame.tool))
                     carried(frame,slides[int(frame.tool)-int(Tool::Shotgun)],frame.slidePose(pose),nullptr);
                 if (frame.tool==Tool::Coffee) {
-                    const auto proj=MatrixPerspective(equipment::field*DEG2RAD,screen.x/screen.y,nearPlane,farPlane);
-                    coffee(frame,settings,frame.eye*pose*equipment::viewFrame(Tool::Coffee),
+                    const auto proj=MatrixPerspective(equipment::field*DEG2RAD,screen.x/screen.y,viewNearPlane,farPlane);
+                    coffee(frame,settings,view,frame.eye*pose*equipment::viewFrame(Tool::Coffee),
                            MatrixMultiply(rlGetMatrixModelview(),proj),frame.surface,frame.wave);
                 }
                 EndMode3D();
@@ -1214,12 +1197,13 @@ struct Renderer::Impl {
         lcd.set("vibration",Vector2{amplitude*float(.31*std::cos(34*t)+.13*std::sin(53*t)),
                                     amplitude*float(.18*std::cos(43*t))});
         lcd.set("lost",state.online ? 0.f : 1.f);
-        painted.fill(-1);
+        if (!view.throughPortal()) painted.fill(-1);
         for (int n=0;n<slots.visible;++n) {
             const int i=slots.order[n];
             if (!monitors[i].valid) continue;
             const auto &panel=level.screens[slots.panels[i]];
-            if (panel.content==Display::Command) painted[panel.slot]=monitors[i].assignment;
+            if (passes.size()>1 && !view.reads(panel.pose,panel.size,26)) continue;
+            if (panel.content==Display::Command && !view.throughPortal()) painted[panel.slot]=monitors[i].assignment;
             auto tex=monitors[i].target.rt.texture;
             rlSetTexture(tex.id);
             rlBegin(RL_QUADS);
@@ -1231,10 +1215,10 @@ struct Renderer::Impl {
         rlEnableColorBlend();
     }
 
-    void scanRings(const Frame &frame) const {
-        V centre=frame.avatar->poses[avatar::Torso].pos;
+    void scanRings(const Frame &frame,const View &view) const {
+        V centre=frame.actor(view)->poses[avatar::Torso].pos;
         centre.y=scan.x;
-        const V side=rotate(frame.eye.rot,{1,0,0});
+        const V side=view.right;
         const auto vertex=[&](V p,Color c) {
             rlColor4ub(c.r,c.g,c.b,static_cast<unsigned char>(c.a*scan.y));
             rlVertex3f(p.x,p.y,p.z);
@@ -1271,7 +1255,7 @@ struct Renderer::Impl {
     }
 
     void finish(const Frame &frame,const Settings &settings,const View &view) {
-        constexpr Vector2 clip{1.f/nearPlane,1.f/farPlane};
+        constexpr Vector2 clip{1.f/viewNearPlane,1.f/farPlane};
         if (settings.occlusion) {
             const int w=(width+1)/2,h=(height+1)/2;
             ambient.make(w,h);
@@ -1314,44 +1298,98 @@ struct Renderer::Impl {
         EndShaderMode();
     }
 
-    void render(const Frame &frame,const Settings &settings,const Floor &floor,const Snapshot &state,const Effects &effects) {
-        width=std::max(1,(GetScreenWidth()*settings.resolution+50)/100);
-        height=std::max(1,(GetScreenHeight()*settings.resolution+50)/100);
-        scene.make(width,height,true);
-        View view{frame.eye,frame.fov,float(width)/height};
-        auto &gallery=*worlds.at(&floor);
-        displays(frame,floor,state,view);
-        gather(frame,floor,view,gallery,settings.shadows);
-        if (settings.shadows) lighting(frame,settings,floor,view);
-        else sunFloor=nullptr;
+    void planViews(const Frame &frame,const Floor &floor,const Settings &settings) {
+        passes.clear();
+        passes.push_back({{frame.eye,frame.fov,float(width)/height},&scene,{width,height}});
+        if (!frame.gates.active()) return;
+        // Breadth first: each visible entrance gets a view before any recursive views.
+        for (size_t i=0;i<passes.size();++i) {
+            auto &parent=passes[i];
+            if (parent.level==portalDepth) break;
+            const int limit=parent.level ? 960 : settings.quality==2 ? 2560 : settings.quality==1 ? 1920 : 1280;
+            const float scale=std::min(1.f,float(limit)/std::max(width,height));
+            const int w=std::max(1,int(width*scale)),h=std::max(1,int(height*scale));
+            for (int side=0;side<research::PortalSet::count;++side) {
+                if (!frame.gates.linked(side)) continue;
+                if (passes.size()>destinations.size()) return;
+                const auto link=frame.gates.link(side);
+                const auto opening=research::aperture(parent.view,link.entry,floor.level,floor.visibility);
+                if (!opening) continue;
+                auto &target=destinations[passes.size()-1];
+                const research::PortalWindow crop{opening->ndc,w,h,target.rt.texture};
+                target.make(crop.width,crop.height,true);
+                parent.images[side]={target.rt.texture,crop};
+                passes.push_back({opening->destination(parent.view,link),&target,crop,parent.level+1});
+            }
+        }
+    }
 
-        scene.begin();
+    void openings(const Frame &frame,const Pass &pass) {
+        const auto &view=pass.view;
+        const auto &gates=frame.gates;
+        for (int side=0;side<research::PortalSet::count;++side) {
+            const auto &gate=gates.ends[side];
+            if (!gate.placed()) continue;
+            const auto &image=pass.images[side];
+            const Color ink=research::portalColour(side);
+            portals.draw(pass.window,view,gate,ink,float(frame.time),image.texture.id ? &image : nullptr);
+            if (side>=2) continue;
+            const Pose plate=gate.pose.at({.17f-gate.halfWidth,gate.halfHeight+.066f,.007f});
+            if (!view.reads(plate,{.28f,.22f},32)) continue;
+            rlSetTexture(rlGetTextureIdDefault());
+            rlBegin(RL_QUADS);
+            quad(plate,-.14f,.14f,-.11f,.11f,0,0,1,1,rgb(0x161b1f));
+            quad(plate.at({0,0,.002f}),-.12f,.12f,-.09f,.09f,0,0,1,1,ink);
+            rlEnd();
+            lettering(fonts.bold,plate.at({0,0,.006f}),{.19f,.15f},side ? "B" : "A",rgb(0x101419));
+            rlSetTexture(0);
+        }
+        const auto &aim=frame.preview;
+        if (!frame.portalMode || view.throughPortal() || !aim.opening.placed()) return;
+        const Color ink=aim.allowed==3 ? rgb(0x8cfcbd) : aim.allowed ? research::portalColour(aim.fits(0) ? 0 : 1)
+                                                                  : rgb(0xff8167);
+        portals.draw(pass.window,view,aim.opening,ink,float(frame.time),nullptr,true);
+    }
+
+    void world(const Frame &frame,const Settings &settings,const Floor &floor,const Snapshot &state,
+               const Effects &effects,const Pass &pass) {
+        const auto &view=pass.view;
+        const auto &actor=frame.actor(view);
+        auto &gallery=*worlds.at(&floor);
+        const bool shadows=settings.shadows && !view.throughPortal();
+        gather(frame,floor,view,gallery,shadows);
+        if (shadows) lighting(frame,settings,floor,view);
+        else if (!settings.shadows) sunFloor=nullptr;
+
+        pass.target->begin();
+        if (view.throughPortal()) pass.window.restrictDrawing();
         ClearBackground(rgb(0xb8cdda));
-        atmosphere(frame,view);
+        atmosphere(frame,pass);
         BeginMode3D(view.camera);
+        if (view.throughPortal()) rlSetMatrixProjection(pass.window.projection(view));
         setup(frame,settings,floor,state,view,gallery);
         const auto arcs=paint(opaque,false);
         for (const auto &mug:mugs)
-            coffee(frame,settings,mug.pose,projection(),mug.surface,0,(ceramic::held.radius-ceramic::desk.radius)*.001f);
-        if (frame.avatar && frame.tool==Tool::Coffee &&
-            (scan.y==0 || frame.avatar->poses[frame.avatar->right].pos.y+.09f<scan.x))
-            coffee(frame,settings,frame.avatar->tool*equipment::viewFrame(Tool::Coffee),projection(),frame.surface,frame.wave);
+            coffee(frame,settings,view,mug.pose,projection(),mug.surface,0,(ceramic::held.radius-ceramic::desk.radius)*.001f);
+        if (actor && frame.tool==Tool::Coffee && (scan.y==0 || actor->poses[actor->right].pos.y+.09f<scan.x))
+            coffee(frame,settings,view,actor->tool*equipment::viewFrame(Tool::Coffee),projection(),frame.surface,frame.wave);
+        openings(frame,pass);
         signage(frame,settings,floor,state,view);
-        effects.project(view,scene.rt,decals.shader);
+        effects.project(view,pass.target->rt,decals.shader);
         paint(glass,true);
-        if (scan.y>0) scanRings(frame);
+        if (scan.y>0) scanRings(frame,view);
         for (const auto &drop:frame.drops) {
             const V at=drop.centre({frame.eye,frame.fov});
-            const V normal=Vector3Normalize(frame.eye.pos-at);
+            const V normal=Vector3Normalize(view.eye.pos-at);
             const V motion=drop.velocity-normal*Vector3DotProduct(drop.velocity,normal);
             const float speed=Vector3Length(motion);
-            const V along=speed>.001f ? motion/speed : rotate(frame.eye.rot,up);
+            const V along=speed>.001f ? motion/speed : view.upAxis;
             const V across=Vector3CrossProduct(normal,along);
             const float r=drop.radius;
             // At release the tapered tail still touches the lip.
             const V tail=along*(r*std::min(1.6f,speed*.65f));
             const V centre=drop.launch ? at+along*r+tail : at;
-            const V light=rotate(frame.eye.rot,{-.36f,.42f,0});
+            const V light=rotate(view.eye.rot,{-.36f,.42f,0});
             const auto emit=[](V p,Color c) {
                 rlColor4ub(c.r,c.g,c.b,c.a);
                 rlVertex3f(p.x,p.y,p.z);
@@ -1376,23 +1414,35 @@ struct Renderer::Impl {
         for (const Employee *employee:arcs) {
             if (!employee) break;
             for (const auto &hole:employee->damage.openings())
-                effects.discharge(frame.eye,hole,employee->bones[hole.bone]);
+                effects.discharge(view.eye,hole,employee->bones[hole.bone]);
         }
         const auto &bench=frame.bench;
-        research::drawExperiments(frame.eye,float(frame.time),bench.gravity,bench.pull,bench.portals,
+        research::drawExperiments(view.eye,float(frame.time),bench.gravity,bench.pull,
                                   bench.progress,bench.size,settings.effects);
-        drawMissiles(frame.missiles,frame.eye,float(frame.time),settings.effects);
-        effects.draw(frame.eye,float(frame.time),settings.effects);
+        drawMissiles(frame.missiles,view.eye,float(frame.time),settings.effects);
+        effects.draw(view.eye,float(frame.time),settings.effects);
         if (settings.effects && frame.tool!=Tool::Cannon && frame.muzzle>.01f && (frame.avatar || frame.showWeapon)) {
             const V tip=toolTip(frame.tool);
             const V axis=rotate(equipment::viewFrame(frame.tool).rot,front);
             const V barrel=frame.heldPoint(tip);
-            effects.flash(frame.eye,barrel,frame.heldPoint(tip+axis*.1f)-barrel,frame.muzzle);
+            effects.flash(view.eye,barrel,frame.heldPoint(tip+axis*.1f)-barrel,frame.muzzle);
         }
         drawPressure(frame);
         rlDrawRenderBatchActive();
         EndMode3D();
+        if (view.throughPortal()) rlDisableScissorTest();
         EndTextureMode();
+    }
+
+    void render(const Frame &frame,const Settings &settings,const Floor &floor,const Snapshot &state,const Effects &effects) {
+        width=std::max(1,(GetScreenWidth()*settings.resolution+50)/100);
+        height=std::max(1,(GetScreenHeight()*settings.resolution+50)/100);
+        scene.make(width,height,true);
+        planViews(frame,floor,settings);
+        displays(frame,floor,state);
+        // Draw children before parents. No pass can read its own attachment.
+        for (size_t i=passes.size();i>0;--i) world(frame,settings,floor,state,effects,passes[i-1]);
+        const auto &view=passes.front().view;
         finish(frame,settings,view);
         weapon(frame,state,settings,floor,view);
     }

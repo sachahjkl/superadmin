@@ -2271,6 +2271,8 @@ void Menu::Impl::help(UI &ui) {
         Row{"Coffee", "Tilt a desk mug with the winch to pour. Sprint with a full mug to spill."},
         Row{"Rubber stamp", "Right-click to change the ink. Click to stamp. Press X to remove a placed prop."},
         Row{"Label maker", "Right-click to choose a destination. Left-click to fit the door."},
+        Row{"P", "Switch the label maker between express doors and portals."},
+        Row{"Portals", "Aim at clear walls. Left-click for A. Right-click for B. Press X to clear both."},
         Row{"Express door", "Press E to open or close it. Walk through the open door to travel."}
     };
     constexpr std::array mobile{
@@ -2309,6 +2311,8 @@ void Menu::Impl::help(UI &ui) {
         Row{"Rubber stamp", "Tap Mode to change the ink. Tap the stamp to leave an impression."},
         Row{"Remove", "Remove a placed prop with the rubber stamp equipped.", Icon::Remove},
         Row{"Label maker", "Tap Destination to choose a session. Tap Fit to place the door."},
+        Row{"Portals", "Tap Portals. Aim at clear walls. Tap A on one wall and B on another."},
+        Row{"Clear", "Remove both portals. Tap Doors to fit express doors again."},
         Row{"Express door", "Tap the handle action. Walk through once the door is fully open."}
     };
     constexpr std::array research{

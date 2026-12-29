@@ -38,6 +38,18 @@ against the records for that run. Never unpack a workflow archive or execute an 
 signing host as part of publication. A missing, ambiguous or incomplete set leaves the old
 channel active. Publish a retry only if it preserves every byte of the numbered downloads.
 
+## Download progress
+
+Use the payload size in the channel manifest as the total. Show progress from the bytes that arrive.
+A full bar means all bytes arrived. Verification and installation have separate states. On Android,
+keep cancellation available until the installer takes control. Keep the retry action visible after a failure.
+
+Only the transfer worker measures bytes. Publish bounded progress updates to the interface. An old callback
+must not change the state of a later attempt. Keep the office usable during an automatic desktop download.
+In a desktop menu, use the margin above the window for one line of progress. The status of the server
+and the controls that select an execution must stay visible. During play, keep the bar clear of touch controls.
+The command line can report the same stages while the caller waits. Sparkle owns the Mac installation UI.
+
 ## Android
 
 Check the channel off the launcher thread. Offer an update only for a newer build. Keep sign-in and

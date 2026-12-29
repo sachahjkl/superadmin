@@ -15,6 +15,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongConsumer;
+import java.util.function.LongSupplier;
 import javax.net.ssl.HttpsURLConnection;
 
 final class Update {
@@ -85,13 +87,15 @@ final class Update {
         }
     }
 
-    void download(OutputStream output, BooleanSupplier cancelled) throws IOException, NoSuchAlgorithmException {
+    void download(OutputStream output, BooleanSupplier cancelled, LongConsumer received, Runnable verifying)
+            throws IOException, NoSuchAlgorithmException {
         HttpsURLConnection connection = open(url());
         long start = System.nanoTime();
         try (InputStream input = response(connection)) {
             long length = connection.getContentLengthLong();
             if (length != -1 && length != size) throw new IOException("Wrong APK length");
-            copy(input, output, () -> cancelled.getAsBoolean() || System.nanoTime() - start > 900_000_000_000L);
+            copy(input, output, () -> cancelled.getAsBoolean() || System.nanoTime() - start > 900_000_000_000L,
+                    new Progress(received, System::nanoTime), verifying);
         } finally {
             connection.disconnect();
         }
@@ -99,19 +103,52 @@ final class Update {
 
     void copy(InputStream input, OutputStream output, BooleanSupplier cancelled)
             throws IOException, NoSuchAlgorithmException {
+        copy(input, output, cancelled, null, null);
+    }
+
+    static int percent(long received, long total) {
+        return (int)(received * 100 / total);
+    }
+
+    static final class Progress {
+        private final LongConsumer received;
+        private final LongSupplier clock;
+        private long last;
+
+        Progress(LongConsumer received, LongSupplier clock) {
+            this.received = received;
+            this.clock = clock;
+            last = clock.getAsLong();
+        }
+
+        void report(long count, long total) {
+            long now = clock.getAsLong();
+            if (count < total && now - last < 250_000_000L) return;
+            last = now;
+            received.accept(count);
+        }
+    }
+
+    void copy(InputStream input, OutputStream output, BooleanSupplier cancelled, Progress progress, Runnable verifying)
+            throws IOException, NoSuchAlgorithmException {
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         byte[] buffer = new byte[65536];
         long count = 0;
         while (true) {
             if (cancelled.getAsBoolean()) throw new InterruptedIOException();
             int n = input.read(buffer);
+            if (cancelled.getAsBoolean()) throw new InterruptedIOException();
             if (n == -1) break;
+            if (n == 0) continue;
             count += n;
             if (count > size) throw new IOException("Oversized APK");
             sha.update(buffer, 0, n);
             output.write(buffer, 0, n);
+            if (cancelled.getAsBoolean()) throw new InterruptedIOException();
+            if (progress != null) progress.report(count, size);
         }
         if (count != size) throw new IOException("Incomplete APK");
+        if (verifying != null) verifying.run();
         StringBuilder hex = new StringBuilder();
         for (byte b : sha.digest()) hex.append(Integer.toHexString(256 + (b & 255)), 1, 3);
         if (!digest.contentEquals(hex)) throw new IOException("Wrong APK digest");

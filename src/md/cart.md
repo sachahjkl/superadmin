@@ -14,6 +14,13 @@ Neither driver can pull it through a wall or lift it by looking up. The winch ca
 A passenger keeps all eleven joints. Delay recovery while the cart supports the passenger.
 Once clear of the cart, the employee can stand from the last solved pose.
 
+## Driver's hands
+
+Project the two rubber grips from the live cart pose. Anchor each photographed fist separately.
+The person behind the cart looks down on the backs of both hands. The watch stays on the left wrist.
+Keep the bell clear between the hands. Each remaining sleeve must extend past the edge of the screen
+as the driver looks down or turns. Keep the existing tool grips for vertical handles.
+
 ## Crossing floors
 
 A lift ride has one handover at zero speed. A cart fully inside the cabin can travel with its load.

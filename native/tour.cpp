@@ -15,6 +15,9 @@ Pose lookAt(V pos,V target) {
     return {pos,compose(ry(std::atan2(-v.x,-v.z)),rx(std::asin(std::clamp(v.y,-1.f,1.f))))};
 }
 
+const Pose atriumPrint=lookAt({2.87f,1.62f,8.61f},{2.87f,1.35f,12});
+const Pose labPrint=lookAt({-4.05f,1.62f,81.6f},{-4.05f,1.35f,84.88f});
+
 Pose gaze(Pose origin,V position,V target) {
     return origin*lookAt(position,target);
 }
@@ -73,6 +76,8 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"desk-typing",gaze(employee->seat,{-.38f,.877f,-.54f},{0,.81f,-.462f}),47,Tool::Hands,false,false,Page::Closed,employee->id,Moment::Typing},
         {"desk-pour",gaze(employee->seat,{.72f,1.39f,-.19f},{.265f,.93f,-.63f}),53,Tool::Grab,false,false,Page::Closed,employee->id,Moment::Pour},
         {"05-employee",person,54,Tool::Coffee,true},
+        {"target-label",person,64,Tool::Hands,true,true},
+        {"target-touch",person,64,Tool::Hands,true,true,Page::Closed,{},Moment::Touch},
         {"06-entrance",gaze(room,{1.54f,1.68f,5.25f},{-.82f,1.56f,-1.38f}),67,Tool::Door},
         {"07-directory",lookAt({-2.85f,1.59f,7.01f},{-3.63f,1.31f,5.58f}),62,Tool::Hands,false},
         {"08-workshop",lookAt({-8.51f,1.62f,13.43f},{-9.14f,1.27f,19.f}),74,Tool::Pistol},
@@ -201,6 +206,8 @@ vector<Shot> tour(const Level &level,bool panorama) {
     floorShot("cart-bell",gaze(at,{.31f,1.10f,1.29f},cart::bell),59,Moment::Rest,Tool::Hands,true);
     floorShot("cart-handle",drive,74,Moment::PushCart,Tool::Hands,true,true);
     floorShot("cart-touch",drive,74,Moment::PushTouch,Tool::Hands,true,true);
+    floorShot("cart-steer",gaze(at,{0,1.09f,1.14f},{-.42f,.37f,.16f}),79,Moment::PushCart,Tool::Hands,false,true);
+    floorShot("cart-down",gaze(at,{0,1.09f,1.14f},{0,.27f,.77f}),69,Moment::PushCart,Tool::Hands,false,true);
     floorShot("cart-driver",gaze(at,{0,1.09f,1.14f},{0,.4f,-1.92f}),57,Moment::PushChase,Tool::Hands,false,true);
     floorShot("cart-grumbo",gaze(at,{-1.87f,1.02f,-1.47f},{0,.21f,.31f}),48,Moment::Delivery);
     floorShot("cart-load",gaze(at,{1.27f,1.29f,-1.42f},{0,.17f,.33f}),54,Moment::Loaded);
@@ -215,6 +222,15 @@ vector<Shot> tour(const Level &level,bool panorama) {
     floorShot("lab-printer",printer,59,Moment::Print);
     floorShot("lab-duck",lookAt({7.43f,1.16f,67.64f},{6.5f,.98f,66}),43,Moment::Printed);
     floorShot("lab-drum",lookAt({6.28f,.61f,70.26f},{5.5f,.29f,68.65f}),44);
+    floorShot("portal-guide",atriumPrint,69,Moment::PortalGuide,Tool::Door,true,true);
+    floorShot("portal-first",atriumPrint,69,Moment::PortalFirst,Tool::Door,true,true);
+    floorShot("portal-link",labPrint,62,Moment::PortalLink,Tool::Door,true,true);
+    floorShot("portal-touch",labPrint,65,Moment::PortalTouch,Tool::Door,true,true);
+    floorShot("portal-atrium",lookAt({2.14f,1.56f,8.71f},{2.91f,1.34f,11.88f}),66);
+    floorShot("portal-lab",lookAt({-3.59f,1.57f,81.79f},{-4.1f,1.35f,84.76f}),59);
+    floorShot("portal-edge",lookAt({-3.26f,1.6f,84.43f},{-4.06f,1.45f,84.94f}),69);
+    floorShot("portal-threshold",{{-4.05f,1.62f,84.753f},ry(PI)},69);
+    floorShot("portal-arrival",{{2.87f,1.62f,11.851f}},69,Moment::PortalArrival);
     floorShot("race-grid",lookAt({12.22f,1.39f,80},{14.48f,1.08f,75.04f}),63);
     floorShot("race-start",chair,72,Moment::Race,Tool::Hands,true,true);
     floorShot("race-gate",lookAt({17.6f,1.235f,65.1f},{22,1.6f,65.1f}),74,Moment::RaceTouch,Tool::Hands,true,true);
@@ -370,6 +386,7 @@ void Game::capture() {
         bench.cycleGravity();
         bench.cycleMagnet();
         bench.toggle();
+        portals.gates.laboratory(floor->physics,bench.portals);
         spawn(string(cableDrum),Pose{{5.5f,.33f,68.65f}});
         spawn(string(cableDrum),Pose{{.12f,2.4f,71.5f},rz(.61f)});
         spawn("Soda can",Pose{{-.64f,2.79f,71.2f},rz(-.46f)});
@@ -408,6 +425,14 @@ void Game::capture() {
     tool=s.tool;
     if (s.moment==Moment::Chair) spawn("Office chair",Pose{{.44f,.535f,8.33f},ry(-.42f)});
     look();
+    portalMode=s.moment>=Moment::PortalGuide && s.moment<=Moment::PortalTouch;
+    if (s.moment==Moment::PortalFirst || s.moment==Moment::PortalLink) {
+        const int side=s.moment==Moment::PortalLink;
+        placePortal(side);
+        if (!portals.gates.ends[side].placed())
+            throw std::runtime_error("Cannot print a portal for "+s.name);
+    }
+    if (s.moment==Moment::PortalArrival) portals.gates.clear();
     frame={};
     effects.reset();
     hitMarker={};
@@ -541,7 +566,7 @@ void Game::capture() {
         else frame.eye=gaze(head,turn ? V{-.54f,.087f,.35f} : laugh ? V{.48f,.05f,-.33f} : V{.62f,-.025f,0},
                             {0,-.045f,0});
     }
-    if (tool==Tool::Door) frame.subject="ses_training07";
+    if (tool==Tool::Door && !portalMode) frame.subject="ses_training07";
     auto settings=prefs;
     settings.applyPreset(s.preset);
     settings.occlusion=s.occlusion;
@@ -584,13 +609,14 @@ void Game::capture() {
     g.job=previousJob;
     repairTarget=-1;
     g.pushingCart=false;
-    if (s.moment==Moment::PushTouch || s.moment==Moment::RaceTouch ||
+    if (s.moment==Moment::PushTouch || s.moment==Moment::RaceTouch || s.moment==Moment::PortalTouch ||
         s.moment==Moment::Touch || s.moment==Moment::Chair || s.moment==Moment::Damage ||
         s.moment==Moment::CommandPage || s.moment==Moment::Stamp) {
         const auto original=prefs.layout;
         prefs.layout=Settings::Layout::Touch;
         touch.update({float(GetScreenWidth()),float(GetScreenHeight())},
-                     {.tool=tool,.approved=approved,.throne=s.moment==Moment::CommandPage,.pushing=pushing},{});
+                     {.tool=tool,.approved=approved,.throne=s.moment==Moment::CommandPage,.pushing=pushing,
+                      .portalMode=portalMode,.hasPortals=portals.gates.labelled()},{});
         hud();
         touch.draw(renderer->type());
         prefs.layout=original;
@@ -1144,6 +1170,23 @@ void Game::scenario() {
             cooldown=0;
             primary();
             expect(level.objects.size()==before+1 && level.objects.back().use==Use::Shortcut,"door gun failed");
+            press(KEY_P);
+            expect(portalMode,"P did not select portal printing");
+            player.warp(atriumPrint);
+            look();
+            primary();
+            expect(portals.gates.ends[0].placed() && !portals.gates.active(),"the first label needs a partner");
+            player.warp(labPrint);
+            look();
+            secondary();
+            expect(portals.gates.linked(0) && doorTarget==remote->id,"B changed the express door destination");
+            const auto prior=portals.gates.ends[0].pose.pos;
+            primary();
+            expect(Vector3Distance(prior,portals.gates.ends[0].pose.pos)<.001f,"overlap moved A");
+            const auto count=level.objects.size();
+            press(KEY_P);
+            primary();
+            expect(!portalMode && level.objects.size()==count,"an express door covered a portal");
             save();
             requestFloor("ses_training01",true);
             advance();
@@ -1152,6 +1195,26 @@ void Game::scenario() {
         case 7: {
             if (clock==lastTravel || arriving || state->pins[1]!="ses_training30") return;
             expect(teleportStart<0,"the floor rebuild started a teleport");
+            expect(portals.gates.linked(0),"the same visit lost its portal pair");
+            const auto entry=portals.gates.ends[0],exit=portals.gates.ends[1];
+            player.warp(entry.pose.at({0,.4f,1.35f}));
+            equip(Tool::Hands);
+            for (int n=0;n<115 && player.eye().pos.z<30;++n) step({.forward=1},1.f/120);
+            expect(player.eye().pos.z>84 && exit.distance(player.eye().pos)>=0 && player.speed()>1,
+                   "the printed opening did not carry the walker into the lab");
+            equip(Tool::Door);
+            press(KEY_P);
+            press(KEY_X);
+            expect(portals.gates.active(),"the pair closed on a player in the threshold");
+            for (int n=0;n<30 && exit.distance(player.eye().pos)<.41f;++n) step({.forward=1},1.f/120);
+            press(KEY_X);
+            expect(!portals.gates.labelled(),"X did not clear the pair");
+            player.warp(labPrint);
+            look();
+            cooldown=0;
+            primary();
+            expect(portals.gates.labelled(),"the maker could not print a replacement");
+            press(KEY_P);
             auto door=std::ranges::find(level.objects,Use::Shortcut,&Entity::use);
             expect(door!=level.objects.end() && door->person==state->pins[1],"rebuilding the floor lost the express door");
             auto box=std::ranges::find(level.objects,scenarioID,&Entity::key);
@@ -1217,6 +1280,7 @@ void Game::scenario() {
             if (focus!="ses_training30") return;
             expect(level.projectID==state->find(focus)->projectID,"door took the player to the wrong department");
             expect(teleportStart==clock,"the express door did not start a teleport on arrival");
+            expect(!portals.gates.labelled(),"temporary portals survived a change of floor");
             back();
             advance();
             break;

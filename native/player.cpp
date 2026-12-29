@@ -1,4 +1,5 @@
 #include "player.hpp"
+#include "portal.hpp"
 
 #include <algorithm>
 
@@ -123,7 +124,7 @@ bool Player::follow(const Physics &physics,V target,float dt) {
     return Vector3LengthSqr(horizontal(feet-target))<.32f*.32f && std::abs(feet.y-target.y)<.22f;
 }
 
-Step Player::step(const Physics &physics, Motion input, float dt) {
+Step Player::step(const Physics &physics,Motion input,float dt,const research::PortalSet *portals) {
     if (!std::isfinite(dt) || dt <= 0) return {};
     dt = std::min(dt, tick);
 
@@ -143,13 +144,18 @@ Step Player::step(const Physics &physics, Motion input, float dt) {
     }
 
     // Sweep the short capsule up before extending it. SetShape alone hides a blocked resize.
+    Step event;
+    auto move=[&](V delta,bool &supported) {
+        return portals ? portals->move(physics,feet,delta,bodyHeight-duck,radius,supported,event.portal) :
+                         physics.move(feet,delta,bodyHeight-duck,radius,supported);
+    };
     const bool weightless=input.gravity==0;
     const bool crouch=input.crouch && !weightless;
     const float nextDuck = smooth(duck, crouch ? duckDepth : 0, crouch ? 24 : 19, dt);
     if (nextDuck < duck) {
         const float rise = duck - nextDuck;
         bool supported = false;
-        const V raised = physics.move(feet, up * rise, bodyHeight - duck, radius, supported);
+        const V raised=move(up*rise,supported);
         if (raised.y >= feet.y + rise - 0.0001f) duck = nextDuck;
     } else {
         duck = nextDuck;
@@ -157,7 +163,6 @@ Step Player::step(const Physics &physics, Motion input, float dt) {
 
     jumpBuffer = input.jump && !jumpHeld ? 0.085f : std::max(0.0f, jumpBuffer - dt);
     jumpHeld = input.jump;
-    Step event;
     const bool wasGrounded = ground;
     if (weightless) {
         const float thrust=3.1f*float(int(input.jump)-int(input.crouch));
@@ -183,7 +188,7 @@ Step Player::step(const Physics &physics, Motion input, float dt) {
 
     const float verticalSpeed = velocity.y;
     const V oldFeet = feet;
-    feet = physics.move(feet, velocity * dt, bodyHeight - duck, radius, ground);
+    feet=move(velocity*dt,ground);
     const V travel = feet - oldFeet;
     // Keep the motor pushing at a riser so Jolt can detect the stair and clear its edge.
     const float distance = std::min(Vector3Length(horizontal(travel)), Vector3Length(horizontal(velocity)) * dt);
@@ -211,6 +216,13 @@ Step Player::step(const Physics &physics, Motion input, float dt) {
             event.foot = (0.26f + 0.43f * movement + 0.21f * runBlend) * (1 - 0.62f * crouchBlend);
         }
         phase = std::fmod(nextPhase, 2 * PI);
+    }
+    if (event.portal>=0) {
+        // Count only this stride. The distance between openings is not a step or a landing.
+        const auto link=portals->link(event.portal);
+        feet=link.point(feet);
+        velocity=rotate(link.turn,velocity);
+        steer(link.angle());
     }
     return event;
 }

@@ -2,6 +2,7 @@
 #include "physics.hpp"
 
 namespace office {
+namespace research { struct PortalSet; }
 
 struct Motion {
     float forward = 0, right = 0;
@@ -12,6 +13,7 @@ struct Motion {
 struct Step {
     float foot = 0, land = 0;
     bool jumped = false;
+    int portal = -1;
 };
 class Player {
 public:
@@ -22,7 +24,7 @@ public:
     void translate(V offset) { feet+=offset; }
     void turn(Vector2 mouseDelta, float sensitivity = 0.0025f, bool invert = false);
     void kick(float pitch);
-    Step step(const Physics &physics, Motion input, float dt);
+    Step step(const Physics &physics,Motion input,float dt,const research::PortalSet *portals=nullptr);
     void fly(bool enabled);
     bool flying() const;
     bool crouched() const;

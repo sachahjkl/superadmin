@@ -5,11 +5,19 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 
@@ -132,6 +140,74 @@ public final class ServersTest {
             } catch (java.io.IOException expected) {
                 check(output.size() <= 3 && (!cancel || output.size() == 0), "bounded download");
             }
+        }
+        updateProgress(update);
+    }
+
+    private static InputStream chunks(String bytes, AtomicLong clock) {
+        return new FilterInputStream(new ByteArrayInputStream(bytes.getBytes(StandardCharsets.UTF_8))) {
+            @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+                clock.addAndGet(150_000_000L);
+                return super.read(buffer, offset, Math.min(1, length));
+            }
+        };
+    }
+
+    private static void updateProgress(Update update) throws Exception {
+        List<String> events = new ArrayList<>();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        AtomicLong clock = new AtomicLong();
+        Update.Progress progress = new Update.Progress(count -> {
+            check(count == output.size(), "report only written bytes");
+            events.add(count + "/" + update.size + " " + Update.percent(count, update.size) + "%");
+        }, clock::get);
+        update.copy(chunks("abc", clock), output, () -> false, progress, () -> events.add("verify"));
+        check(events.equals(List.of("2/3 66%", "3/3 100%", "verify")),
+                "throttle intermediate events and report the full signed size before verification");
+
+        for (String input : List.of("ab", "abd")) {
+            events.clear();
+            output.reset();
+            progress = new Update.Progress(count -> events.add(Long.toString(count)), clock::get);
+            try {
+                update.copy(chunks(input, clock), output, () -> false, progress, () -> events.add("verify"));
+                throw new AssertionError("invalid APK copied");
+            } catch (IOException expected) {
+                boolean complete = input.length() == update.size;
+                check(expected.getMessage().equals(complete ? "Wrong APK digest" : "Incomplete APK"),
+                        "preserve exact length and digest checks");
+                check(events.equals(complete ? List.of("2", "3", "verify") : List.of("2")),
+                        "verify only after all signed bytes arrive");
+            }
+        }
+
+        events.clear();
+        output.reset();
+        AtomicBoolean cancelled = new AtomicBoolean();
+        progress = new Update.Progress(count -> {
+            events.add(Long.toString(count));
+            cancelled.set(true);
+        }, clock::get);
+        try {
+            update.copy(chunks("abc", clock), output, cancelled::get, progress, () -> events.add("verify"));
+            throw new AssertionError("cancelled APK copied");
+        } catch (InterruptedIOException expected) {
+            check(output.size() == 2 && events.equals(List.of("2")), "cancel before reporting more bytes");
+        }
+
+        output.reset();
+        cancelled.set(false);
+        InputStream blocked = new ByteArrayInputStream(new byte[]{97, 98, 99}) {
+            @Override public int read(byte[] buffer, int offset, int length) {
+                cancelled.set(true);
+                return super.read(buffer, offset, length);
+            }
+        };
+        try {
+            update.copy(blocked, output, cancelled::get, progress, () -> events.add("verify"));
+            throw new AssertionError("cancelled read accepted");
+        } catch (InterruptedIOException expected) {
+            check(output.size() == 0 && events.equals(List.of("2")), "ignore bytes returned after cancellation");
         }
     }
 

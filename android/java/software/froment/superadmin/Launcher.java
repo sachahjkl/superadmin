@@ -13,6 +13,7 @@ import android.graphics.Paint;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
@@ -38,6 +39,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -310,6 +312,56 @@ public final class Launcher extends Activity {
         parent.addView(child, params);
     }
 
+    private Updater buildUpdater(Bundle state, boolean beside) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(beside ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        row.setGravity(Gravity.TOP);
+        Button action = button("Update", null);
+        action.setTextSize(15);
+        TextView status = new TextView(this);
+        status.setTextColor(PAPER);
+        status.setTextSize(14);
+        status.setTypeface(BOLD);
+        status.setMinLines(2);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        TextView amount = new TextView(this);
+        amount.setTextColor(PAPER);
+        amount.setTextSize(12);
+        amount.setMinLines(beside ? 2 : 1);
+
+        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        GradientDrawable track = finish(true, 0xff191a1c, 0xff222326);
+        GradientDrawable fill = finish(false, 0xff91d5b9, 0xff65b899);
+        track.setCornerRadius(dp(3));
+        fill.setCornerRadius(dp(3));
+        LayerDrawable meter = new LayerDrawable(new Drawable[]{track,
+                new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL)});
+        meter.setId(0, android.R.id.background);
+        meter.setId(1, android.R.id.progress);
+        progress.setProgressDrawable(meter);
+        progress.setMax(100);
+        progress.setContentDescription("Update download progress");
+
+        LinearLayout details = new LinearLayout(this);
+        details.setOrientation(LinearLayout.VERTICAL);
+        details.addView(status);
+        add(details, progress, 7, 3);
+        details.addView(amount);
+        if (beside) {
+            row.addView(action, new LinearLayout.LayoutParams(0, dp(48), .43f));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, .57f);
+            params.setMarginStart(dp(8));
+            row.addView(details, params);
+        } else {
+            add(row, action, 48, 0);
+            row.addView(details, -1, -2);
+        }
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(6);
+        choices.addView(row, params);
+        return new Updater(this, row, action, status, progress, amount, state);
+    }
+
     private void buildEditor() {
         editor = new ScrollView(this);
         LinearLayout form = panel();
@@ -487,7 +539,7 @@ public final class Launcher extends Activity {
     }
 
     @Override protected void onDestroy() {
-        updater.cancel();
+        updater.destroy();
         super.onDestroy();
     }
 
@@ -510,6 +562,7 @@ public final class Launcher extends Activity {
         } else if (returned || editor.getVisibility() != View.VISIBLE || !forget.isEnabled()) {
             home();
         }
+        updater.resume();
     }
 
     @Override public void onCreate(Bundle state) {
@@ -543,10 +596,7 @@ public final class Launcher extends Activity {
         Button training = button(narrow ? "Training" : "Training office", v -> launch("", "", false));
         add(choices, connect, compact ? 54 : 62, 0);
         add(choices, training, compact ? 54 : 62, 6);
-        Button update = button("Update", null);
-        update.setTextSize(15);
-        add(choices, update, 48, 6);
-        updater = new Updater(this, update, state);
+        updater = buildUpdater(state, !narrow);
         left.addView(choices);
         menu = new ScrollView(this);
         menu.addView(left);

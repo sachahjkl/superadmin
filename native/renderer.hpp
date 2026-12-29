@@ -9,6 +9,7 @@
 #include "lift.hpp"
 #include "toys.hpp"
 #include "forks.hpp"
+#include "portal.hpp"
 
 namespace office {
 
@@ -56,6 +57,10 @@ struct Frame {
     lift::Car car;
     std::optional<Pose> cart;
     research::Bench bench;
+    research::PortalSet gates;
+    research::PortalAim preview;
+    bool portalMode=false;
+    std::optional<avatar::Frame> portalAvatar;
     ForkView forks;
     std::optional<avatar::Frame> avatar;
     V surface{0,0,.042f};
@@ -63,6 +68,10 @@ struct Frame {
     std::span<const Drop> drops;
     std::span<const Missile> missiles;
     bool thrown=false;
+
+    const std::optional<avatar::Frame> &actor(const View &view) const {
+        return view.throughPortal() && !avatar ? portalAvatar : avatar;
+    }
 
     V heldPoint(V point) const {
         if (avatar) return avatar->tool.point(point);

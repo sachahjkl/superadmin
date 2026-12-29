@@ -85,7 +85,7 @@ struct EquipmentGrid {
         "Use switches, doors and office equipment.",
         "Aim, then fire to interrupt the targeted execution.",
         "Pick up chairs. Choose Sit down to take a seat.",
-        "Pick a session and fit a door to a wall.",
+        "Fit an express door or link two portals.",
         "Prepare a note for the session you target.",
         "Drink to sprint or offer coffee to an employee.",
         "Leave an ACCEPTÉ or REFUSÉ stamp on a surface.",

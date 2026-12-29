@@ -67,7 +67,7 @@ void Game::input(float dt) {
     if (pressed(KEY_Q) || fingers.pressed(A::Tools)) { open(Page::Tools); return; }
     if (pressed(KEY_N)) { open(Page::Spawn); return; }
     if (pressed(KEY_R)) { open(Page::Note); return; }
-    if (fingers.pressed(A::DoorTarget)) { open(Page::ChooseDoor); return; }
+    if (tool==Tool::Door && !portalMode && fingers.pressed(A::DoorTarget)) { open(Page::ChooseDoor); return; }
     if (pressed(KEY_F) || fingers.pressed(A::Attention)) { attention(); return; }
     if (pressed(KEY_HOME)) { remember(); jump(floor->level.spawn); return; }
     if (pressed(KEY_H)) prefs.hints=!prefs.hints;
@@ -138,6 +138,17 @@ void Game::input(float dt) {
     if (floor->pushing>=0) return;
     if (!lifting && !seated && pressed(KEY_B) && hit.kind==HitKind::Object && hit.distance<=3.45f &&
         floor->level.objects[hit.index].use==Use::Cart) { ringBell(hit.index); return; }
+    if (tool==Tool::Door && (pressed(KEY_P) || fingers.pressed(A::LabelMode))) {
+        portalMode=!portalMode;
+        blockClick=true;
+        touch.setTarget({});
+        audio.sound(Sound::Switch,.63f);
+        return;
+    }
+    if (tool==Tool::Door && portalMode && (pressed(KEY_X) || fingers.pressed(A::ClearPortals))) {
+        clearPortals();
+        return;
+    }
     if (tool==Tool::Baton && pressed(KEY_X)) { recall(); return; }
     if (pressed(KEY_T) || fingers.pressed(A::Inspect)) {
         inspectCurrent();
@@ -166,7 +177,7 @@ void Game::input(float dt) {
     }
     if (floor->physics.holding() && drop) release(false);
     if (!blockClick && mouse.middle) inspectCurrent();
-    if (!sandboxWeapon(tool) && !officeToy(tool)) inspectNearby();
+    if (!sandboxWeapon(tool) && !officeToy(tool) && !(tool==Tool::Door && portalMode)) inspectNearby();
 }
 
 void Game::tickObjects(float dt) {
@@ -273,7 +284,24 @@ void Game::step(Motion motion,float dt) {
         physics.field(research::field,research::extent,bench.gravity,research::magnet,bench.pull);
     if (!seated && floor->pushing<0) {
         if (research::inside(player.eye().pos)) motion.gravity=bench.gravity;
-        Step foot=player.step(physics,motion,dt);
+        const auto &gates=portals.gates;
+        const bool walking=gates.active() && !physics.holding() && !player.flying() &&
+                           !car.busy() && repairTarget<0 && !arriving;
+        Step foot=player.step(physics,motion,dt,walking ? &gates : nullptr);
+        if (foot.portal>=0) {
+            // Discard the old aim without interrupting the walking thumb or stride.
+            hit={};
+            aim={};
+            aligning=false;
+            chase={};
+            touch.setTarget({});
+            fingers.prompt=PromptAction::None;
+            fingers.actionTarget={};
+            blockClick=true;
+            cup.stop();
+            lap.cancel();
+            audio.sound(Sound::Portal,.49f);
+        }
         if (foot.foot>0) {
             V eye=player.eye().pos;
             bool carpet=std::abs(eye.x)>12 || eye.z<-12 || (eye.z>28 && eye.z<44 && std::abs(eye.x)<4.8f);
@@ -308,7 +336,7 @@ void Game::step(Motion motion,float dt) {
     floor->grumbo.update(*floor,eye.pos,float(time),dt,slotHeld,effects,audio);
     physics.step(dt);
     followVehicle(before,dt);
-    if (bench.portals || bench.printing()) stepExperiments(dt);
+    if (portals.gates.active() || bench.printing()) stepExperiments(dt);
     for (const auto &c:physics.contacts()) {
         if (c.speed>4.5f && c.previousSpeed<=4.5f) {
             if (c.object>=0 && c.employee<0 && physics.present(c.object) && Vector3DistanceSqr(eye.pos,c.point)<14*14)
@@ -477,6 +505,11 @@ void Game::prepareFrame(float dt) {
     frame.eye=player.eye(prefs.bob);
     frame.car=car;
     frame.bench=floor->bench;
+    frame.gates=portals.gates;
+    frame.portalMode=tool==Tool::Door && portalMode;
+    frame.preview={};
+    if (frame.portalMode && menu.page()==Page::Closed && !arriving && wrist==0)
+        frame.preview=frame.gates.aim(floor->level,floor->physics,hit);
     frame.forks=menu.forks(*state);
     frame.cart.reset();
     if (floor->pushing>=0) frame.cart=floor->physics.object(floor->pushing);
@@ -495,7 +528,7 @@ void Game::prepareFrame(float dt) {
     frame.subject.clear();
     if (tool==Tool::Clipboard) {
         if (auto *p=current()) frame.subject=p->id;
-    } else if (tool==Tool::Door) frame.subject=doorTarget;
+    } else if (tool==Tool::Door && !portalMode) frame.subject=doorTarget;
     frame.tool=tool;
     frame.missiles=toys.flying();
     frame.thrown=tool==Tool::Plane && attack>.19f;
@@ -519,15 +552,22 @@ void Game::prepareFrame(float dt) {
     frame.repair=repairTarget>=0 ? repairTime : -1;
     const bool hadAvatar=frame.avatar.has_value();
     frame.avatar.reset();
-    if (thirdPerson && (!seated || drivingChair()) && repairTarget<0 && wrist==0 && !aligning && frame.showWeapon) {
-        if (auto outside=chase.view(floor->physics,frame.eye,hit,dt)) {
+    frame.portalAvatar.reset();
+    const bool chaseAllowed=thirdPerson && (!seated || drivingChair()) && repairTarget<0 &&
+                            wrist==0 && !aligning && frame.showWeapon;
+    if (chaseAllowed || frame.gates.active()) {
+        const auto outside=chaseAllowed ? chase.view(floor->physics,frame.eye,hit,dt) : std::nullopt;
+        if (outside || frame.gates.active()) {
             const float sip=tool==Tool::Coffee && attack>0 ? std::sin(PI*attack/sipDuration) : 0;
             const float use=tool==Tool::Baton ? std::sin(PI*std::min(1.f,attack/.33f)) :
                             tool==Tool::Pistol ? attack/.235f : kick;
-            frame.avatar=avatar::animate({player.eye(),gait,swing,float(player.crouched()),float(time),seated,
-                                          tool,frame.strike,sip,use,strikePhoto==Photo::Slap,frame.travel,frame.cart});
-            frame.eye=*outside;
-            frame.showWeapon=false;
+            auto &actor=outside ? frame.avatar : frame.portalAvatar;
+            actor=avatar::animate({player.eye(),gait,swing,float(player.crouched()),float(time),seated,
+                                   tool,frame.strike,sip,use,strikePhoto==Photo::Slap,frame.travel,frame.cart});
+            if (outside) {
+                frame.eye=*outside;
+                frame.showWeapon=false;
+            }
         }
     }
     if (tool==Tool::Coffee && (frame.avatar || frame.showWeapon) && repairTarget<0) {

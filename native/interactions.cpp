@@ -109,7 +109,7 @@ TouchTarget Game::interaction() const {
     } else if (object) {
         result.object=hit.index;
         const auto &prop=floor->objects[hit.index];
-        result.recall=(tool==Tool::Door && object->use==Use::Shortcut && hit.distance<7) ||
+        result.recall=(tool==Tool::Door && !portalMode && object->use==Use::Shortcut && hit.distance<7) ||
                       (tool==Tool::Baton && !prop.prop.empty() && hit.distance<19);
         if (hit.distance>3.45f) return result;
         result.pickup=object->mass>0;
@@ -176,8 +176,8 @@ void Game::touchAction() {
         case P::Coffee: if (tool==Tool::Coffee) primary(); break;
         case P::Stamp: if (tool==Tool::Baton) primary(); break;
         case P::Recall: if (now.recall) recall(); break;
-        case P::ChooseDoor: open(Page::ChooseDoor); break;
-        case P::PlaceDoor: if (tool==Tool::Door) placeDoor(); break;
+        case P::ChooseDoor: if (tool==Tool::Door && !portalMode) open(Page::ChooseDoor); break;
+        case P::PlaceDoor: if (tool==Tool::Door && !portalMode) placeDoor(); break;
         case P::RemoveDoor: if (tool==Tool::Door && now.recall) secondary(); break;
         case P::None: break;
     }
@@ -333,6 +333,41 @@ void Game::spawn(const string &name,std::optional<Pose> at) {
     effects.emit(Effect::Arrival,p.pos,up,.52f);
 }
 
+void Game::placePortal(int side) {
+    auto &gates=portals.gates;
+    if (gates.straddles(player.eye().pos)) {
+        notify("Step out of the opening first.");
+        return;
+    }
+    const auto target=gates.aim(floor->level,floor->physics,hit);
+    if (!target.fits(side)) {
+        notify(target.error ? target.error : "Leave room between the openings.",true);
+        audio.sound(Sound::Error,.28f);
+        return;
+    }
+    gates.ends[side]=target.opening;
+    const auto &opening=gates.ends[side];
+    portals.reset();
+    attack=.25f;
+    touch.setTarget({});
+    effects.emit(Effect::DoorFit,opening.pose.pos,opening.normal(),.62f);
+    audio.sound(Sound::DoorFit,.62f);
+    if (gates.linked(side)) audio.at(Sound::Portal,opening.pose.pos,.53f);
+}
+
+void Game::clearPortals() {
+    auto &gates=portals.gates;
+    if (!gates.labelled()) return;
+    if (gates.straddles(player.eye().pos)) {
+        notify("Step out of the opening first.");
+        return;
+    }
+    gates.clear();
+    portals.reset();
+    touch.setTarget({});
+    audio.sound(Sound::DoorUnfit,.51f);
+}
+
 void Game::placeDoor() {
     const auto *p=state->find(doorTarget);
     if (!p) { open(Page::ChooseDoor); return; }
@@ -348,6 +383,10 @@ void Game::placeDoor() {
         return;
     }
     Pose pose{centre+n*.091f,ry(std::atan2(n.x,n.z))};
+    if (portals.gates.covers({pose,-1,.65f,1.20f})) {
+        notify("Leave room beside the portal.",true);
+        return;
+    }
     for (float x:{-.57f,0.f,.57f}) for (float y:{-.88f,.1f,.91f}) {
         V from=pose.point({x,y,.6f});
         auto support=floor->physics.pick({from,n*(-1.f)},.86f);
@@ -526,7 +565,10 @@ void Game::primary() {
             cooldown=1.09f;
             audio.sound(Sound::Charge);
             break;
-        case Tool::Door: placeDoor(); break;
+        case Tool::Door:
+            if (portalMode) placePortal(0);
+            else placeDoor();
+            break;
         case Tool::Grab: {
             if (floor->physics.holding()) { release(false); break; }
             if (seated && hit.kind==HitKind::Object && hit.index==seatIndex) {
@@ -575,6 +617,7 @@ void Game::primary() {
 void Game::secondary() {
     if (officeToy(tool)) { equip(Tool::Hands); return; }
     if (tool==Tool::Door) {
+        if (portalMode) { placePortal(1); return; }
         if (hit.kind==HitKind::Object && floor->level.objects[hit.index].use==Use::Shortcut && hit.distance<7) {
             effects.emit(Effect::DoorFit,hit.point,hit.normal,.66f);
             remove(hit.index);

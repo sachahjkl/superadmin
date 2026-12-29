@@ -135,22 +135,42 @@ struct Controls {
 
 TargetLabel employee(const Person &p) { return {p.name,p.title,status(p.duty)}; }
 
+void outlined(Font font,const string &text,float x,float y,float size,Color colour) {
+    const float edge=std::max(1.f,std::round(size*.074f));
+    for (Vector2 offset:{Vector2{-edge,0},{edge,0},{0,-edge},{0,edge}})
+        write(font,text,x+offset.x,y+offset.y,size,rgb(0x080a0c,222));
+    write(font,text,x,y,size,colour);
+}
+
 void drawIdentity(const Type &type,const TargetLabel &label,Rectangle r,float size) {
     if (label.name.empty() && label.detail.empty() && label.duty.empty()) return;
-    graphite(r.x,r.y,r.width,r.height);
     const float pad=.65f*size;
     const float line=r.height*.5f;
     const float duty=label.duty.empty() ? 0 : width(type.bold,label.duty,size)+2*pad;
+    const auto name=fit(type.bold,label.name,size,r.width-2*pad-duty);
+    const auto detail=fit(type.regular,label.detail,size,r.width-2*pad);
+    const float text=std::max(width(type.bold,name,size)+duty,width(type.regular,detail,size));
+    const float span=std::min(r.width,text+2*pad);
+    r.x+=(r.width-span)*.5f;
+    r.width=span;
+    if (detail.empty()) {
+        r.y+=.36f*line;
+        r.height=1.28f*line;
+    }
+    // The target stays visible through the tint. Contrast comes from the letter outlines.
+    const auto panel=menus::pixels(r);
+    DrawRectangleRec(panel,rgb(0x11151a,95));
+    menus::UI::rim(panel,rgb(0xf0f0ec,83),rgb(0x080a0c,122));
+    const float mid=r.y+(detail.empty() ? r.height : line)*.5f;
     const float left=r.x+pad;
     if (duty) {
         const float x=r.x+r.width-duty-pad*.5f;
-        menus::UI::surface(menus::pixels({x,r.y+2,duty,line}),menus::deep,true);
-        centre(type.bold,label.duty,x+duty*.5f,r.y+2+line*.5f-.55f*size,size,mint);
+        box(x,mid-line*.45f,duty,line*.9f,rgb(0x081518,78));
+        outlined(type.bold,label.duty,x+pad,mid-.53f*size,size,rgb(0xc3ffda));
     }
-    const auto name=fit(type.bold,label.name,size,r.width-2*pad-duty);
-    write(type.bold,name,left,r.y+(label.detail.empty() ? line : line*.5f)-.5f*size,size,paper);
-    if (!label.detail.empty())
-        write(type.regular,fit(type.regular,label.detail,size,r.width-2*pad),left,r.y+1.5f*line-.56f*size,size,faded);
+    outlined(type.bold,name,left,mid-.53f*size,size,WHITE);
+    if (!detail.empty())
+        outlined(type.regular,detail,left,r.y+1.5f*line-.56f*size,size,rgb(0xf2f4f6));
 }
 
 void statusPanel(const Type &type,const Snapshot &state,const string &project,const string &address,
@@ -366,10 +386,7 @@ void TouchControls::drawPrompts(const Type &type) const {
         auto line=[&](const string &text,float centreY) {
             const float x=bounds.x+(bounds.width-width(type.bold,text,size))*.5f;
             const float y=centreY-size*.5f;
-            const float edge=std::max(1.f,s);
-            for (Vector2 offset:{Vector2{-edge,0},{edge,0},{0,-edge},{0,edge}})
-                write(type.bold,text,x+offset.x,y+offset.y,size,rgb(0x080a0c,235));
-            write(type.bold,text,x,y,size,down ? amber : paper);
+            outlined(type.bold,text,x,y,size,down ? amber : paper);
         };
         if (width(type.bold,label,size)<=available) {
             line(label,mid);
@@ -412,6 +429,11 @@ TouchTarget Game::touchTarget() const {
     result.server=state->serverKey;
     result.online=state->online;
     result.tool=tool;
+    if (tool==Tool::Door && portalMode && hit.kind==HitKind::Wall) {
+        // A print belongs to this wall, independently of the session in the nearest suite.
+        result.wall={int(std::round(hit.point.x*10)),int(std::round(hit.point.y*10)),int(std::round(hit.point.z*10))};
+        return result;
+    }
     result.approved=approved;
     result.seat=seatIndex;
     const auto *person=target();
@@ -470,9 +492,9 @@ TouchTarget Game::touchTarget() const {
         result.add(P::Coffee,targetingGrumbo() ? "Give coffee" : "Offer coffee");
     if (tool==Tool::Baton && result.recall) result.add(P::Recall,"Remove prop");
     if ((tool==Tool::Baton && hit.kind!=HitKind::Miss && hit.distance<=2.2f) ||
-        (tool==Tool::Door && hit.kind==HitKind::Wall && hit.distance<=16 &&
+        (tool==Tool::Door && !portalMode && hit.kind==HitKind::Wall && hit.distance<=16 &&
          std::abs(hit.normal.y)<=.10f && hit.point.y<=3.32f)) {
-        // Physics uses the same index for every wall. Bind placement to the aimed spot.
+        // Bind a tap to the aimed spot, including movement along one wall.
         if (hit.kind==HitKind::Wall)
             result.wall={int(std::round(hit.point.x*10)),int(std::round(hit.point.y*10)),int(std::round(hit.point.z*10))};
         if (tool==Tool::Baton) result.add(P::Stamp,"Stamp");
@@ -482,7 +504,7 @@ TouchTarget Game::touchTarget() const {
             result.add(P::PlaceDoor,"Place door");
         }
     }
-    if (tool==Tool::Door) {
+    if (tool==Tool::Door && !portalMode) {
         if (result.recall) result.add(P::RemoveDoor,"Remove door");
         else if (!result.count) {
             const auto *dest=state->find(doorTarget);
@@ -546,6 +568,20 @@ void Game::hud() {
     Color cross=lock ? red : (p && hit.distance<3.35f ? mint : paper);
     if (tool==Tool::Grab) cross=rgb(0x72d9f0);
     if (tool==Tool::Door) cross=amber;
+    if (frame.portalMode) {
+        cross=frame.preview.allowed ? mint : red;
+        const float u=mobile ? std::min(w/640,h/360)*.75f : s;
+        for (int i:{0,1}) {
+            const auto ink=research::portalColour(i);
+            const bool set=frame.gates.ends[i].placed();
+            const Vector2 centre{x+(i ? 1.f : -1.f)*25*u,y};
+            DrawCircleV(centre,9*u,rgb(0x101419,187));
+            if (set) DrawRing(centre,7.6f*u,9*u,0,360,24,ink);
+            const char *letter=i ? "B" : "A";
+            const float size=12*u;
+            outlined(type.bold,letter,centre.x-width(type.bold,letter,size)*.5f,y-size*.56f,size,ink);
+        }
+    }
     DrawCircle(int(x),int(y),3.05f*s,rgb(0x101715,175));
     DrawCircle(int(x),int(y),1.85f*s,cross);
     if (tool==Tool::Grab || tool==Tool::Door || aligning) {
@@ -659,6 +695,7 @@ void Game::hud() {
         Controls equipment, shortcuts;
         if (!officeToy(tool)) equipment.add(std::to_string(int(tool)+1),{});
         equipment.field(toolName(tool),paper);
+        if (tool==Tool::Door) equipment.add("P",portalMode ? "Doors" : "Portals");
         if (player.flying()) equipment.field("Noclip");
         if (coffee>0) equipment.field("Caffeinated");
         equipment.draw(type,margin,h-margin-42*s,19*s);
@@ -677,7 +714,11 @@ void Game::hud() {
         shortcuts.draw(type,w-margin,h-margin-38*s,17*s,1);
     }
     Controls extra;
-    if (!loadedNote.empty()) {
+    if (frame.portalMode) {
+        extra.add("LMB",frame.gates.ends[0].placed() ? "Move A" : "Place A");
+        extra.add("RMB",frame.gates.ends[1].placed() ? "Move B" : "Place B");
+        if (frame.gates.labelled()) extra.add("X","Clear");
+    } else if (!loadedNote.empty()) {
         extra.field("Note ready");
         extra.field(fit(type.bold,loadedNote,17*s,w*.47f),paper);
         extra.add("Del","Clear");

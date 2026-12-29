@@ -117,7 +117,7 @@ extern "C" void *sa_create(const SaText *args,int64_t count) {
 #endif
 #ifdef SA_PORTABLE_LINUX
     if (count==1 && copy(args[0])=="--update") {
-        app->status=office::checkLinuxUpdate();
+        app->status=office::checkLinuxUpdate(true);
         std::puts(app->status ? "Superadmin: could not check or install the update." :
                                "Superadmin is up to date. Launch the game to play.");
         return app.release();

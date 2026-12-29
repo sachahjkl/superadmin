@@ -28,6 +28,7 @@ void Game::experiment(int control) {
         case research::TogglePortals:
             bench.toggle();
             portals.reset();
+            portals.gates.laboratory(physics,bench.portals);
             notify(bench.portals ? "Portals linked" : "Portals off");
             break;
         case research::Previous:
@@ -76,21 +77,11 @@ void Game::experiment(int control) {
 
 void Game::stepExperiments(float dt) {
     auto &bench=floor->bench;
-    if (bench.portals) {
+    if (portals.gates.active()) {
         const int carrying=held.kind==HitKind::Object ? held.index : -1;
-        portals.step(floor->physics,player,carrying,seated ? seatIndex : floor->pushing,
-                     !seated && floor->pushing<0 && !floor->physics.holding() && !player.flying(),dt);
+        portals.step(floor->physics,player,carrying,seated ? seatIndex : floor->pushing,dt);
         for (const auto &crossing:portals.crossings()) {
-            if (crossing.index>=0) disturbance(crossing.index);
-            else {
-                hit={};
-                aim={};
-                chase={};
-                touch.cancel();
-                blockClick=true;
-                cup.stop();
-                lap.cancel();
-            }
+            disturbance(crossing.index);
             effects.emit(Effect::Arrival,crossing.from,up,.35f);
             effects.emit(Effect::Arrival,crossing.to,up,.42f);
             audio.at(Sound::Portal,crossing.to,.55f);

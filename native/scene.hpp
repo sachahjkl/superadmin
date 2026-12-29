@@ -278,6 +278,7 @@ struct Level {
     Color accent = rgb(0x337267);
     Parts fixed;
     vector<Bounds> solids;
+    vector<int> opaqueWalls;
     vector<Entity> objects;
     vector<Label> signs;
     vector<Panel> screens;
@@ -295,6 +296,9 @@ struct Level {
     }
     void wall(Pose frame, V pos, V size, Color c, Finish f = Finish::Plaster, float bevel = 0) {
         fixed.box(frame.point(pos),size,c,f,bevel,frame.rot);
+        if (bevel==0 && c.a==255 && f!=Finish::Glass && f!=Finish::Water && f!=Finish::Window &&
+            size.x>0 && size.y>0 && size.z>0)
+            opaqueWalls.push_back(int(solids.size()));
         solids.push_back({frame.at(pos),size});
     }
     int add(Entity object) {

@@ -21,10 +21,13 @@ The `build` field in [latest.json](https://workhorse.panthera-python.ts.net/supe
 
 - **Android 9 or later:** Open `Superadmin.apk`. To keep your saved servers, install it over the previous release.
   When the launcher offers **Update**, tap it. If Android asks for permission, allow Superadmin to install apps.
-  Review the system prompt and confirm the installation.
+  The bar shows the size received, total size and percentage. Tap **Cancel update** to stop the download.
+  If the download or verification fails, tap **Retry update**.
+  After verification, review the system prompt and confirm the installation.
 - **Linux x86-64:** Install `superadmin-linux-x86_64` as `~/.local/bin/superadmin` with mode `0755`.
   Keep the directory writable only by your user. Install `curl`, the X11 and Wayland client libraries and an OpenGL driver.
-  A live launch checks for a signed update in the background. Restart the game to use the new build.
+  A live launch checks for a signed update in the background. You can follow the download while playing or using a menu.
+  When **Update ready** appears, restart the game to use the new build.
   Run `superadmin --update` to check now. On NixOS, use the [portable launcher](#nixos-launcher-for-the-portable-download).
 - **Apple silicon, macOS 14 or later:** Open `Superadmin-macos-arm64.zip`. Move **Superadmin** to **Applications**.
   The app has an ad hoc signature and no Apple notarization. If macOS blocks the first launch, verify the download first.
@@ -189,6 +192,25 @@ Use Shift + 1–9 to pin a session. During play, use Alt + 1–9 to visit it. On
 - **Gallery:** Enter the trophy room through the gilt doorway. The grandfather clock hides a second passage.
   Use the winding key to open it. Inside the bunker, use **Exit** to reopen it.
 
+### Print a pair of portals
+
+1. Press **4** or select **Equipment → Label maker**. Press **P** or tap **Portals**.
+2. Aim at a clear, upright wall within 38 metres. The dashed outline shows where the label fits.
+3. Left-click or tap **A** to print the cyan opening. Right-click or tap **B** to print the amber opening.
+4. Look through either opening. Walk through it to come out at the other end. You keep your speed and direction relative to the opening.
+
+A green outline accepts either letter. A cyan or amber outline accepts only the matching letter.
+A red outline marks a blocked position. A ring around a letter at the crosshair shows which end you have placed.
+
+Print the same letter again to move that end. If the new position is blocked, the original pair stays in place.
+If the exit is blocked, clear it first. To send a loose prop through, throw it. Release the winch before walking through.
+Drivers, passengers and loaded carts stay together on the starting side.
+
+To clear the pair, step out of the opening. Press **X** or tap **Clear**.
+Press **P** or tap **Doors** to return to express doors. The label maker remembers your selected session.
+Changing tools keeps both openings. You can link the atrium to the research hall for a return trip.
+When you visit another floor of offices, both labels disappear. The research hall has a separate pair of fixed openings.
+
 ### Grumbo’s cart
 
 Look near the lift for **Grumbo's cart**, or place one from **Equipment → Office props**.
@@ -258,7 +280,8 @@ Inside the lift, press **R&D** to ride to the basement. Use the test hall contro
 
 - **GRAVITY** cycles through Earth, lunar, zero and 1.8 g. In zero gravity, jump to rise and crouch to descend.
 - **MAGNET** cycles through attraction, repulsion and off. Try it with a metal prop.
-- **PORTALS** links the two doors. Walk or throw an object through one. Use the button again to turn them off.
+- **PORTALS** links the two fixed openings. Look through either one, walk through it or throw a loose prop through it.
+  Press the button again to turn off this pair. Your [printed portals](#print-a-pair-of-portals) stay open.
 - **3D PRINTER:** Use **PREV** and **NEXT** to choose a model. Clear the bed, then press **PRINT**. Press it again to cancel.
   Try the **Spring duck**, which bounces, and the **Froment cable drum**, which rolls and responds to the magnet.
   Pick up a finished print to test it or load it onto the cart to take it upstairs.
@@ -360,5 +383,6 @@ Keep the signing files outside the checkout and all Nix inputs. Never upload loc
 
 Read the [contributor rules](AGENTS.md) and [design notes](src/md/README.md).
 In the Linux development shell, run `./build/admintool test` for fast tests and `./build/admintool check` before delivery.
-The checks include a workday and 124 training views. Use isolated headless displays for graphics checks.
+The checks run a training workday and capture views of the office, including both sides of a portal.
+Use isolated headless displays for graphics checks.
 Test live changes only against an isolated server with synthetic sessions.

@@ -87,13 +87,16 @@ bool boxSize(V v) { return finite(v) && v.x > 0 && v.y > 0 && v.z > 0; }
 bool sameSize(V a, V b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 bool inRange(int i, size_t count) { return i >= 0 && static_cast<size_t>(i) < count; }
 
-J::RefConst<J::Shape> box(V size) {
+J::RefConst<J::Shape> box(V size,J::uint64 solid=0) {
     // Thin glass needs a smaller convex radius than Jolt's default.
     const float radius = std::min(0.02f, 0.125f * std::min({size.x, size.y, size.z}));
-    return new J::BoxShape(jv(size) * 0.5f, radius);
+    auto *shape=new J::BoxShape(jv(size)*.5f,radius);
+    shape->SetUserData(solid);
+    return shape;
 }
 
-constexpr J::uint64 wheelTag = 1;
+// Structural boxes use small, one-based indices. Only cart wheels request rolling friction.
+constexpr J::uint64 wheelTag=J::uint64{1}<<63;
 
 J::RefConst<J::Shape> cartShape(J::TempAllocator &scratch) {
     J::StaticCompoundShapeSettings frame;
@@ -469,6 +472,7 @@ struct Physics::Impl final : J::BodyActivationListener {
     J::TempAllocatorImpl scratch{16 * 1024 * 1024};
     J::JobSystemSingleThreaded jobs{maxJobs};
     vector<PropBody> props;
+    vector<J::BodyID> walls;
     vector<int> mugs;
     J::PhysicsSystem world;
     vector<WorkerBody> workers;
@@ -492,8 +496,11 @@ struct Physics::Impl final : J::BodyActivationListener {
         world.SetContactListener(&impacts);
         world.SetBodyActivationListener(this);
         world.SetGravity({0, -9.81f, 0});
-        for (const auto &solid : level.solids) {
-            if (boxSize(solid.size)) create(solid.pose, box(solid.size), fixed, J::EMotionType::Static, 0, 0);
+        walls.resize(level.solids.size());
+        for (size_t i=0;i<level.solids.size();++i) {
+            const auto &solid=level.solids[i];
+            if (boxSize(solid.size))
+                walls[i]=create(solid.pose,box(solid.size,i+1),fixed,J::EMotionType::Static,0,0);
         }
         props.reserve(level.objects.size());
         for (const auto &entity : level.objects) add(entity);
@@ -526,6 +533,7 @@ struct Physics::Impl final : J::BodyActivationListener {
         mugs.pop_back();
     }
 
+    J::BodyID wall(int index) const { return inRange(index,walls.size()) ? walls[index] : J::BodyID{}; }
     J::BodyInterface &bodies() { return world.GetBodyInterface(); }
     const J::BodyInterface &bodies() const { return world.GetBodyInterface(); }
 
@@ -856,6 +864,22 @@ void Physics::translateObject(int index, V delta) {
     if (prop.mass > 0 && !prop.id.IsInvalid()) impl->translate(prop.id,delta);
 }
 
+void Physics::transfer(int index,Pose target,Q turn) {
+    if (!present(index) || !valid(target) || !valid({{},turn})) return;
+    const auto &prop=impl->props[index];
+    const auto id=prop.id;
+    if (prop.mass<=0 || id.IsInvalid() || id==impl->held.id) return;
+    auto &bodies=impl->bodies();
+    impl->wakeNeighbours(id);
+    J::Vec3 linear,angular;
+    bodies.GetLinearAndAngularVelocity(id,linear,angular);
+    bodies.InvalidateContactCache(id);
+    const auto rotation=jq(turn);
+    bodies.SetPositionRotationAndVelocity(id,jv(target.pos),jq(target.rot),rotation*linear,rotation*angular);
+    bodies.ActivateBody(id);
+    impl->wakeNeighbours(id);
+}
+
 void Physics::translatePerson(int index, V delta) {
     if (!fallen(index) || !finite(delta)) return;
     // Joint anchors are local. Move every body before the next constraint solve.
@@ -944,14 +968,15 @@ bool Physics::occupied(V centre,V halfExtent) const {
     return sensor.blocked;
 }
 
-bool Physics::fixedOccupied(V centre,V halfExtent) const {
-    if (!finite(centre) || !boxSize(halfExtent)) return true;
+bool Physics::fixedOccupied(V centre,V halfExtent,Q rotation,int skipWall) const {
+    if (!valid({centre,rotation}) || !boxSize(halfExtent)) return true;
     const J::BoxShape box(jv(halfExtent),0);
     const auto at = jv(centre);
     J::AnyHitCollisionCollector<J::CollideShapeCollector> overlap;
     const J::SpecifiedBroadPhaseLayerFilter architecture{J::BroadPhaseLayer(fixed)};
+    const J::IgnoreSingleBodyFilter filter(impl->wall(skipWall));
     impl->world.GetNarrowPhaseQuery().CollideShape(&box,J::Vec3::sReplicate(1),
-        J::RMat44::sTranslation(at),{},at,overlap,architecture);
+        J::RMat44::sRotationTranslation(jq(rotation),at),{},at,overlap,architecture,{},filter);
     return overlap.HadHit();
 }
 
@@ -1074,7 +1099,22 @@ Hit Physics::pick(Ray ray, float reach, int skipObject) const {
     }
     const auto bone = kind == HitKind::Person ? Bone((tag & 255) - 1) : Chest;
     return {kind, tagIndex(tag), bone, ov(point), ov(body.GetWorldSpaceSurfaceNormal(result.mSubShapeID2, point)),
-            result.mFraction * reach};
+            result.mFraction * reach,tag ? -1 : int(body.GetShape()->GetUserData())-1};
+}
+
+int Physics::wall(Ray ray,float reach) const {
+    if (!finite(ray.position) || !finite(ray.direction) || !std::isfinite(reach) || reach<=0) return -1;
+    const auto direction=jv(ray.direction);
+    if (direction.IsNearZero()) return -1;
+    struct Structure final : J::BodyFilter {
+        bool ShouldCollideLocked(const J::Body &body) const override { return !body.GetUserData(); }
+    } walls;
+    J::RayCastResult result;
+    const J::SpecifiedBroadPhaseLayerFilter architecture{J::BroadPhaseLayer(fixed)};
+    const J::RRayCast cast(jv(ray.position),direction.Normalized()*reach);
+    if (!impl->world.GetNarrowPhaseQuery().CastRay(cast,result,architecture,{},walls)) return -1;
+    const J::BodyLockRead lock(impl->world.GetBodyLockInterface(),result.mBodyID);
+    return lock.Succeeded() ? int(lock.GetBody().GetShape()->GetUserData())-1 : -1;
 }
 
 bool Physics::passage(int walker, V from, V to, float height, float radius, int chair) const {
@@ -1143,7 +1183,7 @@ std::optional<V> Physics::standing(V feet, float height, float radius) const {
     return {};
 }
 
-V Physics::move(V feet, V displacement, float height, float radius, bool &grounded) const {
+V Physics::move(V feet, V displacement, float height, float radius, bool &grounded,int skipWall) const {
     if (!finite(feet) || !finite(displacement) || !std::isfinite(height) || !std::isfinite(radius)
         || height <= 0 || radius <= 0) {
         grounded = false;
@@ -1152,6 +1192,7 @@ V Physics::move(V feet, V displacement, float height, float radius, bool &ground
     auto &state = *impl;
     radius = std::min(radius, height * 0.5f);
     const PlayerLayers layers;
+    const J::IgnoreSingleBodyFilter support(state.wall(skipWall));
     if (!state.player) {
         J::CharacterVirtualSettings settings;
         settings.mCharacterPadding = playerPadding;
@@ -1171,19 +1212,19 @@ V Physics::move(V feet, V displacement, float height, float radius, bool &ground
             state.requestedHeight = height;
             state.requestedRadius = radius;
         }
-        if (player.SetShape(state.requestedShape, 0.025f, {}, layers, {}, {}, state.scratch)) {
+        if (player.SetShape(state.requestedShape, 0.025f, {}, layers, support, {}, state.scratch)) {
             state.playerHeight = height;
             state.playerRadius = radius;
             player.SetSupportingVolume(J::Plane(J::Vec3::sAxisY(), -radius));
         }
     }
 
-    player.RefreshContacts({}, layers, {}, {}, state.scratch);
+    player.RefreshContacts({}, layers, support, {}, state.scratch);
     J::CharacterVirtual::ExtendedUpdateSettings settings;
     settings.mWalkStairsStepUp = {0, 0.24f, 0};
     settings.mStickToFloorStepDown = {0, grounded && displacement.y <= 0 ? -0.15f : 0, 0};
     // Displacement already includes the caller's gravity and jump integration.
-    player.ExtendedUpdate(collisionStep, state.world.GetGravity(), settings, {}, layers, {}, {}, state.scratch);
+    player.ExtendedUpdate(collisionStep, state.world.GetGravity(), settings, {}, layers, support, {}, state.scratch);
     grounded = player.GetGroundState() == J::CharacterBase::EGroundState::OnGround;
     return ov(player.GetPosition());
 }

@@ -26,6 +26,7 @@ Run its live HTTP checks on a private server. A normal build needs no running Op
 - [Balance](balance.md): bracing, protective steps and the transition to a fall.
 - [Office games](games.md): desk toys, rolling chairs and local race rules.
 - [Research floor](research.md): the hidden lab and its physical experiments.
+- [Portals](portals.md): label maker controls, linked views and passage through a pair of openings.
 - [Sound](sound.md): recorded layers, spatial playback and mixing.
 - [Facilities](facilities.md): Grumbo's errands and separation from real sessions.
 - [Grumbo's cart](cart.md): pushing, passengers and loaded lift rides.

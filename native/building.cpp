@@ -284,6 +284,7 @@ std::unique_ptr<Prepared> prepareLevel(const Job &job, Store &store, uint64_t si
     for (auto index:removals) floor.physics.removeObject(int(index));
     p->fixed=blocks(level.fixed);
     auto &index=floor.visibility;
+    index.indexWalls(level);
     for (size_t i=0;i<p->fixed.size();++i)
         index.fixed.add(p->fixed[i].centre,p->fixed[i].radius,int(i));
     for (size_t i=0;i<level.signs.size();++i)

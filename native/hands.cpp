@@ -76,7 +76,20 @@ void HandPhotos::draw(const Arm &arm,Color light,bool foreground) const {
     if (arm.photo==Photo::None) return;
     auto texture=textures[size_t(arm.photo)];
     BeginBlendMode(BLEND_ALPHA_PREMULTIPLY);
-    if (!foreground) {
+    if (arm.extension>0) {
+        const float w=float(texture.width),h=float(texture.height);
+        rlSetTexture(texture.id);
+        rlBegin(RL_QUADS);
+        rlColor4ub(light.r,light.g,light.b,255);
+        for (auto [top,bottom]:{Vector2{0,Arm::cuff},Vector2{Arm::cuff,h}}) {
+            vertex(arm,{0,top},0,top/h);
+            vertex(arm,{0,bottom},0,bottom/h);
+            vertex(arm,{w,bottom},1,bottom/h);
+            vertex(arm,{w,top},1,top/h);
+        }
+        rlEnd();
+        rlSetTexture(0);
+    } else if (!foreground) {
         const float w=float(texture.width),h=float(texture.height);
         DrawTexturePro(texture,{0,0,w,h},{arm.position.x,arm.position.y,w*arm.scale,h*arm.scale},
                        arm.pivot*arm.scale,arm.angle*RAD2DEG,light);

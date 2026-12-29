@@ -5,21 +5,25 @@
 
 namespace office {
 
-enum class Photo { LeftPalm, RightPalm, LeftGrip, RightGrip, Pinch, Watch, Fist, Overhand, Slap, None };
+enum class Photo {
+    LeftPalm, RightPalm, LeftGrip, RightGrip, Pinch, Watch, Fist, Overhand, Slap, CartLeft, CartRight, None
+};
 inline constexpr float strikeDuration(Photo hand) {
     return hand==Photo::Slap ? .38f : hand==Photo::Overhand ? .34f : .29f;
 }
 inline constexpr std::array<const char *,size_t(Photo::None)> handFiles{
     "left-palm.png","right-palm.png","left-grip.png","right-grip.png","right-pinch.png","watch.png",
-    "fist.png","overhand.png","slap.png"
+    "fist.png","overhand.png","slap.png","cart-left.png","cart-right.png"
 };
 
 struct Arm {
     Photo photo = Photo::None;
     Vector2 pivot{}, position{};
-    float scale = 1, angle = 0;
+    float scale=1, angle=0, extension=0;
+    static constexpr float cuff=480;
 
     Vector2 point(Vector2 pixel) const {
+        if (extension>0 && pixel.y>cuff) pixel.y+=extension*(pixel.y-cuff)/(776-cuff);
         return position+Vector2Rotate((pixel-pivot)*scale,angle);
     }
 };
@@ -39,7 +43,7 @@ inline Hands cartHands(Vector2 screen,Pose eye,float fov,Pose trolley) {
     const V left=eye.local(trolley.point(cartGrip(-1)));
     const V right=eye.local(trolley.point(cartGrip(1)));
     const V axis=right-left;
-    const auto grip=[&](V v,Photo photo,Vector2 pivot,float angle) -> Arm {
+    const auto grip=[&](V v,Photo photo,float angle) -> Arm {
         if (!(v.z<-.06f)) return {};
         const float scale=focal/-v.z;
         const Vector2 at=screen*.5f+Vector2{v.x,-v.y}*scale;
@@ -47,10 +51,13 @@ inline Hands cartHands(Vector2 screen,Pose eye,float fov,Pose trolley) {
         // Differentiate the projected bar at the grip, even if the other end is behind the eye.
         const V tangent=axis*(-v.z)+v*axis.z;
         const float roll=std::atan2(-tangent.y,tangent.x);
-        return {photo,pivot,at,scale*.00045f,angle+roll};
+        Arm arm{photo,{410,169},at,scale*.00048f,std::clamp(angle+roll,-.69f,.69f)};
+        // Extend only the forearm below the watch. The knuckles stay the same size as the grip.
+        const float edge=std::min(arm.point({80,776}).y,arm.point({740,776}).y);
+        arm.extension=std::max(0.f,(screen.y+2-edge)/(arm.scale*std::cos(arm.angle)));
+        return arm;
     };
-    return {grip(left,Photo::LeftGrip,{815,150},-.72f),
-            grip(right,Photo::RightGrip,{164,131},.56f)};
+    return {grip(left,Photo::CartLeft,.23f),grip(right,Photo::CartRight,-.23f)};
 }
 
 // Pivots and finger contours use pixels in the cropped photographs. The handles are in model metres.

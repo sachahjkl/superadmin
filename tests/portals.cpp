@@ -27,12 +27,14 @@ struct Lab {
         Level level;
         research::build(level);
         physics.reset(level);
+        portals.gates.laboratory(physics,true);
+        assert(portals.gates.linked(2));
         player.warp({arrival});
     }
 
-    void step(int held = -1, int driven = -1, bool walk = true) {
+    void step(int held = -1, int driven = -1) {
         physics.step(tick);
-        portals.step(physics,player,held,driven,walk,tick);
+        portals.step(physics,player,held,driven,tick);
     }
 
     void empty() const { assert(portals.crossings().empty()); }
@@ -51,25 +53,28 @@ void walkThrough() {
     lab.player.warp({{west.x+1.5f,1.62f,west.z+.35f},ry(PI/2)});
     for (int direction : {-1,1}) {
         Motion input;
-        input.forward = -direction;
-        input.run = true;
-        bool passed = false;
-        for (int i=0; i<120; ++i) {
-            lab.player.step(lab.physics,input,tick);
-            const Pose before = lab.player.eye();
-            const float speed = lab.player.speed();
+        input.forward=-direction;
+        input.run=true;
+        const int gate=direction<0 ? 2 : 3;
+        const Link link=lab.portals.gates.link(gate);
+        bool passed=false;
+        for (int i=0;i<120;++i) {
+            const Pose before=lab.player.eye();
+            const auto event=lab.player.step(lab.physics,input,tick,&lab.portals.gates);
             lab.step();
-            if (lab.portals.crossings().empty()) continue;
-            const Pose after = lab.player.eye();
-            lab.crossed(-1,before.pos,after.pos);
+            if (event.portal<0) continue;
+            const Pose after=lab.player.eye();
+            assert(event.portal==gate);
+            assert(link.entry.distance(before.pos)<.056f);
+            assert(link.exit.distance(after.pos)<.056f);
+            assert(Vector3Distance(link.point(before.pos),after.pos)<.056f);
             assert(std::abs(after.pos.z-before.pos.z+4*direction)<.0001f);
             assert(Vector4DotProduct(before.rot,after.rot)>.99999f);
-            assert(lab.player.speed()==speed && speed>3);
-            lab.player.step(lab.physics,input,tick);
-            assert((lab.player.eye().pos.x-after.pos.x)*direction>0);
-            lab.step();
-            lab.empty();
-            passed = true;
+            assert(std::abs(lab.player.speed()-6.6f)<.01f);
+            for (int n=0;n<12;++n)
+                assert(lab.player.step(lab.physics,input,tick,&lab.portals.gates).portal<0);
+            assert((lab.player.eye().pos.x-after.pos.x)*direction>.64f);
+            passed=true;
             break;
         }
         assert(passed);
@@ -78,42 +83,28 @@ void walkThrough() {
 
 void playerRestrictions() {
     Lab lab;
-    const V start{west.x+.35f,1.62f,west.z};
-    lab.player.warp({start});
-    lab.step(-1,-1,false);
-    lab.empty();
-    lab.step(12);
-    lab.empty();
-    lab.step(-1,15);
-    lab.empty();
-    lab.player.fly(true);
-    lab.step();
-    lab.empty();
-    lab.player.fly(false);
-    const int cargo = lab.physics.addObject(block({0,1,71}));
-    assert(lab.physics.grab({HitKind::Object,cargo,Chest,{0,1,71}}));
-    lab.step();
-    lab.empty();
-    lab.physics.release({});
-    const int box = lab.physics.addObject(block({east.x-.6f,.2f,east.z}));
-    lab.step();
-    lab.empty();
-    lab.physics.removeObject(box);
-    lab.player.warp({start+V{0,0,.96f}});
-    lab.step();
-    lab.empty();
-    lab.player.warp({start+up});
-    lab.step();
-    lab.empty();
-    lab.player.warp({start+up*.37f,ry(.7f)});
-    lab.step();
-    lab.crossed(-1,start+up*.37f,lab.player.eye().pos);
-    lab.portals.reset();
-    lab.empty();
-    for (int i=0; i<120; ++i) {
-        lab.step();
-        lab.empty();
+    const V start{west.x+1.2f,1.62f,west.z};
+    auto push=[&](V at,bool allow) {
+        lab.player.warp({at,ry(PI/2)});
+        for (int n=0;n<80;++n) {
+            const auto event=lab.player.step(lab.physics,{.forward=1},tick,allow ? &lab.portals.gates : nullptr);
+            lab.step();
+            assert(event.portal<0);
+        }
+        return lab.player.eye().pos.x;
+    };
+    assert(push(start,false)>west.x+.23f);
+    assert(push(start+V{0,0,.96f},true)>west.x+.23f);
+    for (float mass:{0.f,1.f}) {
+        const int box=lab.physics.addObject(block({east.x-.6f,.2f,east.z},boxSize,mass));
+        assert(push(start,true)>west.x);
+        lab.physics.removeObject(box);
     }
+    lab.player.warp({{west.x+.18f,1.62f,west.z}});
+    for (int n=0;n<120;++n)
+        assert(lab.player.step(lab.physics,{},tick,&lab.portals.gates).portal<0);
+    lab.portals.gates.laboratory(lab.physics,false);
+    assert(!lab.portals.gates.active() && push(start,true)>west.x+.23f);
 }
 
 void throwThrough(float speed) {
@@ -127,7 +118,7 @@ void throwThrough(float speed) {
         const Pose before = lab.physics.object(id);
         const V v = lab.physics.pointVelocity(id,before.pos);
         const V corner = lab.physics.pointVelocity(id,before.point(boxSize*.5f));
-        lab.portals.step(lab.physics,lab.player,-1,-1,true,tick);
+        lab.portals.step(lab.physics,lab.player,-1,-1,tick);
         if (lab.portals.crossings().empty()) continue;
         const Pose after = lab.physics.object(id);
         lab.crossed(id,before.pos,after.pos);
@@ -250,9 +241,140 @@ void cartLoad() {
     lab.step();
     assert(lab.portals.crossings().size()==1 && lab.portals.crossings()[0].index==id);
 }
+struct Room {
+    Level level;
+    Physics physics;
+    Player player;
+    Portals portals;
+    PortalSet &gates=portals.gates;
+    Pose a{{0,0,-5}},b;
+
+    explicit Room(float yaw=PI/2) : b{{-6,0,3},ry(yaw)} {
+        level.wall({}, {0,-.1f,0},{35,.2f,35},WHITE);
+        for (Pose wall:{a,b}) level.wall(wall,{0,1.5f,-.08f},{6,3,.16f},WHITE);
+        physics.reset(level);
+        player.warp({{1,1.62f,0}});
+    }
+    PortalAim aim(Pose wall,float x=0) const {
+        return gates.aim(level,physics,physics.pick({wall.point({x,1.62f,2}),rotate(wall.rot,front)},5));
+    }
+    void place() {
+        auto first=aim(a);
+        assert(first.fits(0) && first.fits(1));
+        gates.ends[0]=first.opening;
+        assert(!gates.active());
+        auto second=aim(b);
+        assert(second.fits(1));
+        gates.ends[1]=second.opening;
+        assert(gates.active() && gates.linked(1));
+    }
+};
+
+void placement() {
+    Room r;
+    assert(!r.gates.aim(r.level,r.physics,{}).allowed);
+    const auto floor=r.physics.pick({{0,1,0},{0,-1,0}},2);
+    assert(!r.gates.aim(r.level,r.physics,floor).allowed);
+    const auto edge=r.aim(r.a,2.4f);
+    assert(edge.opening.placed() && !edge.allowed && edge.error);
+    for (float mass:{0.f,1.f}) {
+        const int id=r.physics.addObject(block(r.a.point({.5f,.5f,.44f}),boxSize,mass));
+        assert(!r.aim(r.a).allowed);
+        r.physics.removeObject(id);
+    }
+    r.place();
+    const auto same=r.aim(r.a,.18f);
+    assert(same.fits(0) && !same.fits(1));
+    const auto opposite=r.aim(r.b,-.18f);
+    assert(!opposite.fits(0) && opposite.fits(1));
+    const auto old=r.gates.ends[0].pose;
+    assert(!r.aim(r.b,2.25f).allowed);
+    assert(Vector3Distance(old.pos,r.gates.ends[0].pose.pos)<1e-6f);
+    auto &solids=r.level.solids;
+    std::swap(solids[1],solids[2]);
+    r.physics.reset(r.level);
+    r.gates.resume(r.level,r.physics);
+    assert(r.gates.linked(0) && r.gates.ends[0].wall==2 && r.gates.ends[1].wall==1);
+    solids.pop_back();
+    r.physics.reset(r.level);
+    r.gates.resume(r.level,r.physics);
+    assert(!r.gates.active() && !r.gates.ends[0].placed() && r.gates.ends[1].placed());
+    r.gates.clear();
+    assert(!r.gates.labelled());
+}
+
+void turnCorner(float angle,bool crouch) {
+    Room r(angle);
+    r.place();
+    auto &gates=r.gates;
+    auto &player=r.player;
+    const Link link=gates.link(0);
+    player.warp({r.a.point({.34f,1.62f,2.1f}),rx(-.24f)});
+    bool crossed=false;
+    for (int i=0;i<240;++i) {
+        const auto before=player.eye();
+        const float phase=player.stride();
+        const Step step=player.step(r.physics,{.forward=1,.crouch=crouch},tick,&gates);
+        r.physics.step(tick);
+        const auto after=player.eye();
+        if (step.portal<0) {
+            assert(Vector3Distance(before.pos,after.pos)<(crouch ? .19f : .07f));
+            continue;
+        }
+        assert(step.portal==0 && std::abs(link.entry.distance(before.pos))<.035f);
+        const auto mapped=link.pose(before);
+        const float speed=crouch ? 1.65f : 3.95f;
+        const V expected=mapped.pos+link.exit.normal()*(speed*tick);
+        assert(Vector3Distance(expected,after.pos)<.001f);
+        assert(std::abs(Vector4DotProduct(mapped.rot,after.rot))>.99999f);
+        assert(std::abs(player.speed()-speed)<.012f);
+        assert(!step.jumped && !step.land && player.grounded() && player.crouched()==crouch);
+        assert(std::abs(std::remainder(player.stride()-phase,2*PI))<.18f);
+        assert(gates.straddles(after.pos));
+        for (int j=0;j<36;++j) {
+            assert(player.step(r.physics,{.forward=1,.crouch=crouch},tick,&gates).portal<0);
+            r.physics.step(tick);
+        }
+        assert(link.exit.distance(player.eye().pos)>.45f);
+        assert(!gates.straddles(player.eye().pos));
+        crossed=true;
+        break;
+    }
+    assert(crossed);
+}
+
+void rotatedThrow() {
+    Room r;
+    r.place();
+    const Link link=r.gates.link(0);
+    const V origin=r.a.point({.29f,1.33f,2});
+    const int id=r.physics.addObject(block(origin,{.4f,.36f,.25f},1));
+    r.physics.push({HitKind::Object,id,Chest,origin+up*.02f},{0,0,-60});
+    for (int n=0;n<24;++n) {
+        r.physics.step(tick);
+        auto before=r.physics.object(id);
+        const V corner{.18f,.15f,.12f};
+        const V v=r.physics.pointVelocity(id,before.point(corner));
+        r.portals.step(r.physics,r.player,-1,-1,tick);
+        if (r.portals.crossings().empty()) continue;
+        auto after=r.physics.object(id);
+        assert(std::abs(Vector4DotProduct(after.rot,link.pose(before).rot))>.99999f);
+        assert(Vector3Distance(rotate(link.turn,v),r.physics.pointVelocity(id,after.point(corner)))<.001f);
+        assert(std::abs(link.exit.pose.local(after.pos).x+.29f)<.005f);
+        assert(r.physics.pointVelocity(id,after.pos).x>57);
+        return;
+    }
+    assert(false);
+}
 } // namespace
 
 int main() {
+    placement();
+    for (float yaw:{0.f,PI/2,-PI/2,PI,.72f}) {
+        turnCorner(yaw,false);
+        turnCorner(yaw,true);
+    }
+    rotatedThrow();
     walkThrough();
     playerRestrictions();
     throwThrough(5);

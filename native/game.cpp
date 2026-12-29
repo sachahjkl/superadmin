@@ -270,12 +270,12 @@ void Game::discard() {
 }
 
 void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
+    const bool same=floor && floor->level.key==next->level.key;
     if (arriving) passage.request.clear();
     closePassage();
     if (floor) {
         release(false);
         save();
-        const bool same=floor->level.key==next->level.key;
         if (same && (keepPose || arrival==Arrival::Teleport)) next->resumeVisit(*floor);
         if (!floor->guests.empty() || same || !freight.load.people.empty())
             retire(std::move(floor));
@@ -308,6 +308,9 @@ void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
     seatIndex=-1;
     floor=std::move(next);
     portals.reset();
+    if (same) portals.gates.resume(floor->level,floor->physics);
+    else portals.gates.clear();
+    portals.gates.laboratory(floor->physics,floor->bench.portals);
     if (floor->bench.name.empty()) floor->bench.select(0,catalog.at(printModels.front()));
     arrange(false);
     moveDesk(0,true);
@@ -618,6 +621,7 @@ void Game::decide(const Decision &decision) {
         case Action::DoorTarget:
             if (const auto *p=state->find(decision.value)) {
                 doorTarget=p->id;
+                portalMode=false;
                 equip(Tool::Door);
                 notify("The door will lead to "+p->title);
             }
@@ -663,7 +667,7 @@ bool Game::runFrame(bool controls) {
     cursor(play && !arranging);
     const TouchContext context{tool, floor && floor->physics.holding(), player.flying(), wrist>0,
                                !loadedNote.empty(), !doorTarget.empty(), !state->attention.empty(), thirdPerson, approved,
-                               onThrone(),floor && floor->pushing>=0};
+                               onThrone(),floor && floor->pushing>=0,portalMode,portals.gates.labelled()};
 #if defined(__ANDROID__)
     device::desktopMouse(captured && !usingTouch);
 #endif
@@ -710,6 +714,10 @@ bool Game::runFrame(bool controls) {
                 }
             }
         } else welcome();
+#ifdef SA_PORTABLE_LINUX
+        // A menu can close during drawing, after its controls are on screen.
+        const bool menuOpen=menu.page()!=Page::Closed;
+#endif
         if (renderer && menu.page()!=Page::Closed && !opened) {
             const Page previous=menu.page();
             Decision decision=menu.draw(renderer->type(),*service,state,floor ? &floor->level : nullptr,focus,prefs,
@@ -719,6 +727,9 @@ bool Game::runFrame(bool controls) {
             audio.volume(volumes(prefs));
         }
         if (renderer) overlay();
+#ifdef SA_PORTABLE_LINUX
+        if (signs) updateNotice.draw(signs->fonts,clock,usingTouch,menuOpen);
+#endif
     }
     EndDrawing();
     if (floor && benchmark) {
