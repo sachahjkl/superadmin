@@ -80,7 +80,7 @@ struct Line { size_t begin, end; };
 
 struct EquipmentGrid {
     static constexpr int columns = 4, capacity = columns * 2;
-    static constexpr int toolColumns = 5;
+    static constexpr int toolColumns = 7, touchColumns = 5;
     static constexpr string_view descriptions[] = {
         "Use switches, doors and office equipment.",
         "Aim, then fire to interrupt the targeted execution.",
@@ -90,7 +90,11 @@ struct EquipmentGrid {
         "Drink to sprint or offer coffee to an employee.",
         "Leave an ACCEPTÉ or REFUSÉ stamp on a surface.",
         "Aim for a tighter spread. Sessions keep running.",
-        "Push staff and props. Sessions keep running."
+        "Push staff and props. Sessions keep running.",
+        "Hold to fire a row of staples.",
+        "Bounce bands around corners.",
+        "Aim high for a longer glide.",
+        "Hold to spray foam and push loose items."
     };
     int selected = 0;
 
@@ -237,9 +241,10 @@ enum class Filter { All, Attention, Running, Standby, History, Count };
 struct Binding {
     string id, server;
     int64_t epoch = 0, run = 0;
+    string directory{};
 
     static Binding capture(const Snapshot &snapshot, const Person &person) {
-        return {person.id, snapshot.serverKey, snapshot.epoch, person.run};
+        return {person.id, snapshot.serverKey, snapshot.epoch, person.run, person.directory};
     }
 
     bool connection(const Snapshot &snapshot) const {
@@ -256,7 +261,7 @@ struct Binding {
     const Person *validate(const Snapshot &snapshot) const {
         if (!connection(snapshot)) return nullptr;
         const auto *person = snapshot.find(id);
-        return person && person->run == run ? person : nullptr;
+        return person && person->run == run && person->directory == directory ? person : nullptr;
     }
 };
 

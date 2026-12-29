@@ -102,7 +102,7 @@ struct InspectorDrafts {
     uint64_t revision = 0;
 
     void bind(const Snapshot &snapshot, const Person &person) {
-        if (owner.id != person.id || !owner.connection(snapshot)) {
+        if (owner.id != person.id || owner.directory != person.directory || !owner.connection(snapshot)) {
             *this = {};
             owner = Binding::capture(snapshot, person);
         }
@@ -124,7 +124,7 @@ struct InspectorDrafts {
     bool reconcile(const Snapshot &snapshot) {
         if (owner.id.empty()) return false;
         const auto *person = owner.connection(snapshot) ? snapshot.find(owner.id) : nullptr;
-        if (!person) {
+        if (!person || person->directory != owner.directory) {
             *this = {};
             return true;
         }

@@ -1,4 +1,5 @@
 #include "cabin.hpp"
+#include "cart.hpp"
 
 namespace office {
 namespace {
@@ -60,7 +61,7 @@ void shell(Level &level, const Room &room) {
     block(level, {centre, 2.945f, 12.10f}, {width, 1.01f, .20f}, plaster, Finish::Plaster);
     level.fixed.box({room.door, 2.82f, 11.963f}, {room.opening + .40f, .45f, .08f}, room.stripe, Finish::Metal, .035f);
     sign(level, {room.door, 2.885f, 11.919f}, {room.opening + .18f, .175f}, room.name);
-    sign(level, {room.door, 2.70f, 11.919f}, {room.opening, .071f}, room.number, paper, false);
+    sign(level, {room.door, 2.70f, 11.919f}, {.45f, .103f}, room.number);
     for (float jamb : {leftJamb, rightJamb}) {
         level.fixed.box({jamb, 1.22f, 12.075f}, {.075f, 2.44f, .29f}, room.stripe, Finish::Metal, .012f);
     }
@@ -250,16 +251,19 @@ void resources(Level &level) {
     rearCabinet(level, -10.19f, 21.36f, 2.79f, paper);
     rearCabinet(level, -7.40f, 21.36f, 2.79f, paper);
 
-    level.fixed.box({-8.8f, 1.86f, 21.69f}, {5.54f, 1.68f, .20f}, oak, Finish::Wood, .018f);
-    level.fixed.box({-8.8f, 1.89f, 21.573f}, {5.37f, 1.49f, .06f}, teal, Finish::Metal, .024f);
-    sign(level, {-8.8f, 2.49f, 21.53f}, {4.75f, .13f}, "Equipment loans");
-    level.fixed.box({-8.8f, 1.37f, 21.46f}, {5.32f, .025f, .24f}, steel, Finish::Brushed, .01f);
+    level.fixed.box({-8.8f, 1.99f, 21.69f}, {5.54f, 1.96f, .20f}, oak, Finish::Wood, .018f);
+    level.fixed.box({-8.8f, 1.99f, 21.573f}, {5.37f, 1.84f, .06f}, teal, Finish::Metal, .024f);
+    sign(level, {-8.8f, 2.79f, 21.53f}, {4.75f, .13f}, "Equipment loans");
     for (int index = 0; index < int(Tool::Count); ++index) {
         const Tool tool = Tool(index);
-        const float x = -11.12f + .58f * float(index);
+        constexpr int columns = 7;
+        const int row = index / columns;
+        const int count = std::min(columns,int(Tool::Count)-row*columns);
+        const float x = -8.8f + .74f * (float(index%columns) - .5f*(count-1));
+        const float y = 2.3f - .83f * row;
         constexpr float mountZ = 21.36f;
         const bool sideView = tool == Tool::Pistol || tool == Tool::Grab || tool == Tool::Door ||
-                              tool == Tool::Baton || sandboxWeapon(tool);
+                              tool == Tool::Baton || sandboxWeapon(tool) || officeToy(tool);
         const Pose display{{}, ry(sideView ? PI * .5f : PI)};
         Parts model = makeTool(tool, false);
         V extent{};
@@ -290,11 +294,11 @@ void resources(Level &level) {
                 }
             }
         }
-        level.fixed.box({x, 1.96f, 21.505f}, {.55f, .78f, .09f}, rgb(0xd5e6e5), Finish::Enamel, .013f);
-        level.fixed.box({x, 1.783f, mountZ}, {.54f, .025f, .30f}, steel, Finish::Brushed, .009f);
+        level.fixed.box({x, y, 21.505f}, {.69f, .78f, .09f}, rgb(0xd5e6e5), Finish::Enamel, .013f);
+        level.fixed.box({x, y-.177f, mountZ}, {.67f, .025f, .30f}, steel, Finish::Brushed, .009f);
 
         auto item = fixture("resources.tool." + std::to_string(index), toolName(tool), Use::Equipment,
-                            {{x, 1.96f, mountZ}}, {.56f, .78f, .35f});
+                            {{x, y, mountZ}}, {.69f, .78f, .35f});
         item.value = index;
         const float scale = 1.0f / std::max({1.0f, extent.x / .26f, (extent.y - bottom) / .48f, extent.z / .145f});
         const V offset{0, -.164f - bottom * scale, 0};
@@ -326,7 +330,7 @@ void resources(Level &level) {
         }
         // Keep the readable button and its hit volume in the same entity.
         item.parts.box({0, -.30f, -.025f}, {.53f, .17f, .047f}, paper, Finish::Plastic, .015f);
-        sign(level, {x, 1.66f, mountZ - .051f}, {.51f, .075f}, toolName(tool), ink);
+        sign(level, {x, y-.30f, mountZ - .051f}, {.51f, .075f}, toolName(tool), ink);
         level.add(std::move(item));
     }
 
@@ -347,7 +351,8 @@ void resources(Level &level) {
 void passengerLift(Level &level) {
     constexpr float x = -4.3f;
     constexpr float z = 14.51f;
-    office::lift::cabin(level,false);
+    office::lift::cabin(level,lift::Deck::Staff);
+    level.add(makeProp(cart::name,"amenities.cart",{{-2,-cart::floor+.004f,9.3f},ry(PI)}));
 
     Entity royal;
     royal.key = "lift.executive";
@@ -588,23 +593,8 @@ void cafe(Level &level) {
         for (int index : {-1, 1}) {
             const Pose pose{{1.47f + .89f * side, .445f, 17.85f + .82f * index},
                             ry(std::atan2(float(-side), float(-index)))};
-            auto chair = fixture("break.chair." + std::to_string(side) + "." + std::to_string(index),
-                                 "Café chair", Use::Seat, pose, {.48f, .89f, .51f});
-            chair.mass = 4;
-            chair.parts.loft({},{{-.04f,.205f,.2f},{-.026f,.23f,.22f},{.029f,.228f,.22f},{.044f,.206f,.202f}},
-                             side==index ? teal : rust,Finish::Cloth,16,.39f);
-            chair.parts.box({0,-.042f,0},{.406f,.025f,.391f},oak,Finish::Wood);
-            const Color fabric=side==index ? teal : rust;
-            chair.parts.box({0,.237f,-.19f},{.472f,.364f,.091f},fabric,Finish::Cloth,.039f,rx(-.112f));
-            for (float arm : {-.203f,.203f})
-                chair.parts.box({arm,.118f,-.045f},{.068f,.191f,.326f},fabric,Finish::Cloth,.025f);
-            for (float leg : {-.175f, .175f}) {
-                chair.parts.rod({leg, -.020f, -.174f}, {leg * 1.22f, -.411f, -.214f}, .020f, trim, Finish::Metal);
-                chair.parts.rod({leg, -.020f, .174f}, {leg * 1.22f, -.411f, .214f}, .020f, trim, Finish::Metal);
-                for (float z : {-.214f,.214f})
-                    chair.parts.cylinder({leg*1.22f,-.424f,z},.023f,.042f,ink,Finish::Rubber,identity,8);
-            }
-            level.add(std::move(chair));
+            const string key = "amenities.break.chair." + std::to_string(side) + "." + std::to_string(index);
+            level.add(makeFurniture(side==index ? "cafe:chair:0" : "cafe:chair:1", key, pose));
         }
     }
 }
@@ -805,7 +795,7 @@ void dryer(Level &level) {
     dryer.parts.box({0, -.031f, .128f}, {.044f, .018f, .008f}, amber, Finish::Light, .004f);
     level.add(std::move(dryer));
     level.fixed.box({11.8f,1.745f,16.95f},{.052f,.365f,1.31f},paper,Finish::Enamel);
-    sign(level, {11.77f, 1.81f, 16.95f}, {1.12f, .085f}, "AIR DRY  /  12 SECONDS", ink, true, ry(-PI * .5f));
+    sign(level, {11.77f, 1.81f, 16.95f}, {1.12f, .085f}, "DRY FOR 12 SECONDS", ink, true, ry(-PI * .5f));
     sign(level, {11.77f, 1.671f, 16.95f}, {1.12f, .06f}, "Then wipe hands on trousers.", ink, false, ry(-PI*.5f));
 }
 
@@ -915,7 +905,7 @@ void washroom(Level &level) {
 
     level.fixed.box({10.88f, 1.74f, 12.238f}, {1.51f, .62f, .047f}, paper, Finish::Paper, .016f);
     sign(level, {10.88f, 1.91f, 12.268f}, {1.34f, .123f}, "WASH YOUR HANDS", ink, true, identity);
-    sign(level, {10.88f, 1.72f, 12.268f}, {1.34f, .082f}, "SOAP  /  RINSE  /  DRY", ink, false, identity);
+    sign(level, {10.88f, 1.72f, 12.268f}, {1.34f, .082f}, "Use soap, rinse and dry.", ink, false, identity);
     sign(level, {10.88f, 1.56f, 12.268f}, {1.34f, .067f}, "Gloves are not a loophole.", ink, false, identity);
 }
 
@@ -923,10 +913,10 @@ void washroom(Level &level) {
 
 void addAmenities(Level &level, const Snapshot &) {
     constexpr Room rooms[] = {
-        {-12, -5.8f, -8.9f, 2.58f, "Human Resources", "S01  /  EQUIPMENT", teal, rgb(0xabbcbe), Finish::Carpet},
-        {-5.8f, -2.8f, -4.3f, 2.08f, "Lift", "S02  /  PASSENGERS", trim, rgb(0x626963), Finish::Stone},
-        {-2.8f, 4, .60f, 2.24f, "Break room", "S03  /  STAFF", rust, oak, Finish::Wood},
-        {4, 12, 8, 2.40f, "Washroom", "S04  /  STAFF", teal, grout, Finish::Tile},
+        {-12, -5.8f, -8.9f, 2.58f, "Human Resources", "S01", teal, rgb(0xabbcbe), Finish::Carpet},
+        {-5.8f, -2.8f, -4.3f, 2.08f, "Lift", "S02", trim, rgb(0x626963), Finish::Stone},
+        {-2.8f, 4, .60f, 2.24f, "Break room", "S03", rust, oak, Finish::Wood},
+        {4, 12, 8, 2.40f, "Washroom", "S04", teal, grout, Finish::Tile},
     };
     for (const auto &room : rooms) {
         shell(level, room);

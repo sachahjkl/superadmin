@@ -4,8 +4,10 @@ namespace office {
 namespace {
 using lift::Phase;
 
-bool obstructed(const Floor &floor,bool executive) {
-    return floor.physics.occupied(lift::sill(executive)+V{0,1.2f,1.02f},{1.17f,1.2f,1.33f});
+using lift::Deck;
+
+int number(Deck deck,int staff,int count) {
+    return deck==Deck::Research ? -1 : deck==Deck::Executive ? count : std::max(0,staff);
 }
 
 bool matches(const Level &level,const LiftStop &stop) {
@@ -14,7 +16,7 @@ bool matches(const Level &level,const LiftStop &stop) {
 }
 
 void Game::slideLift() {
-    const auto &doors=floor->level.liftDoors[car.executive];
+    const auto &doors=floor->level.liftDoors[int(car.deck)];
     for (int side:{0,1}) {
         const int i=doors[side];
         const Pose home=floor->objects[i].home;
@@ -28,27 +30,28 @@ void Game::cancelLift() {
     preparing=false;
     pendingLayout=true;
     liftSession.clear();
+    freight.load.clear();
     retire(std::move(landing));
     car.open();
 }
 
 void Game::useLift(const Entity &button) {
-    const bool office=button.bounds.pose.pos.z>26;
-    const auto at=lift::sill(office);
+    const Deck deck=lift::deckAt(button.bounds.pose.pos);
+    const auto at=lift::sill(deck);
     const auto local=player.eye().pos-at;
     const auto &stops=state->landings;
     const LiftStop here{floor->level.projectID,floor->level.floor};
     if (car.phase==Phase::Moving) return;
-    if (car.executive!=office || car.phase==Phase::Closed) {
+    if (car.deck!=deck || car.phase==Phase::Closed) {
         if (car.aperture>0) {
-            if (obstructed(*floor,car.executive)) {
+            if (!freight.clearLanding(*floor,car.deck)) {
                 notify("The lift is blocked at the other landing.",true);
                 return;
             }
             car.aperture=0;
             slideLift();
         }
-        car.executive=office;
+        car.deck=deck;
         car.selected=here;
         car.open();
     }
@@ -78,41 +81,42 @@ void Game::useLift(const Entity &button) {
         audio.sound(Sound::Click);
         return;
     }
-    const bool toOffice=button.value==lift::Office;
-    if (toOffice || (!count && office)) car.selected=here;
+    const auto target=button.value==lift::Office ? Deck::Executive :
+                      button.value==lift::Research ? Deck::Research : Deck::Staff;
+    if (target!=Deck::Staff || (!count && deck!=Deck::Staff)) car.selected=here;
     else if (choice<0) {
         notify("Select an occupied floor.",true);
         return;
     }
-    if (office==toOffice && here==car.selected) {
+    if (deck==target && here==car.selected) {
         car.open();
         return;
     }
-    if (floor->physics.holding() || obstructed(*floor,office)) {
+    if (floor->physics.holding() || floor->pushing>=0 || !freight.board(*floor,deck)) {
         car.open();
-        notify("Clear the cabin and doorway first.",true);
+        notify("Let go of the cart. Keep its load inside and the doors clear.",true);
         return;
     }
     ++ticket;
     preparing=false;
     returning.reset();
-    car.close(office ? count : current,toOffice ? count : choice,toOffice);
+    car.close(number(deck,current,count),number(target,choice,count),target);
     audio.at(Sound::Slider,at+up,.73f);
     if (here==car.selected) return;
     liftSession=stops[choice].session;
-    for (auto it=cache.begin();it!=cache.end();++it) {
+    if (freight.load.empty()) for (auto it=cache.begin();it!=cache.end();++it) {
         if (!matches((*it)->level,car.selected) || !(*it)->station(liftSession)) continue;
         landing=std::move(*it);
         cache.erase(it);
         return;
     }
     preparing=true;
-    builder.prepare({state,liftSession,true,floor->signature,ticket});
+    builder.prepare({state,liftSession,true,floor->signature,ticket,freight.prepare(*floor,lift::sill(target)-at)});
 }
 
 void Game::tickLift(float dt) {
     if (car.phase==Phase::Closed) return;
-    const V at=lift::sill(car.executive);
+    const V at=lift::sill(car.deck);
     const V local=player.eye().pos-at;
     if (car.phase==Phase::Open) {
         if (lift::inside(local) || lift::threshold(local) ||
@@ -129,16 +133,21 @@ void Game::tickLift(float dt) {
     if (car.busy()) {
         const bool remote=!liftSession.empty();
         const auto *person=remote ? state->find(liftSession) : nullptr;
-        const bool stale=remote && (!person || person->archived || person->slot<0 ||
-            person->slot/6!=car.selected.number || person->root!=person->id ||
-            (person->projectID.empty() ? (person->directory.empty() ? "/" : person->directory) :
-                person->projectID)!=car.selected.project || (!preparing && !landing));
-        if (stale || !state->online || (car.phase==Phase::Loading && car.elapsed>20)) {
+        const bool stale=remote && (!person || person->archived || person->root!=person->id ||
+            person->floorIndex()!=car.selected.number || person->department()!=car.selected.project ||
+            (!preparing && !landing));
+        const bool departed=remote && std::ranges::any_of(freight.load.people,[&](int i) {
+            if (i==floor->grumbo.index) return false;
+            const auto *guest=state->find(floor->level.stations[i].id);
+            return !guest || guest->archived;
+        });
+        if (stale || departed || !state->online || (car.phase==Phase::Loading && car.elapsed>20)) {
             cancelLift();
             notify("The destination is unavailable.",true);
         } else if (!lift::inside(local) || player.flying() || seated || floor->physics.holding() ||
-                   (car.phase==Phase::Closing && lift::threshold(local)) || obstructed(*floor,car.executive) ||
-                   ((!remote || landing) && obstructed(landing ? *landing : *floor,car.toOffice))) {
+                   floor->pushing>=0 || (car.phase==Phase::Closing && lift::threshold(local)) ||
+                   !freight.secure(*floor,car.deck) ||
+                   ((!remote || landing) && !freight.clearLanding(landing ? *landing : *floor,car.target))) {
             cancelLift();
             notify("Lift blocked. Doors reopening.",true);
         }
@@ -151,14 +160,26 @@ void Game::tickLift(float dt) {
     if (car.fraction()<1) return;
 
     // Both cabins have identical colliders. Change the reference frame at zero speed.
+    const V delta=lift::sill(car.target)-at;
+    if (!freight.transfer(*floor,landing ? *landing : *floor,delta)) {
+        cancelLift();
+        notify("The lift load changed. Check the cart.",true);
+        return;
+    }
+    if (!freight.load.empty()) {
+        if (landing) builder.save(floor->save(),landing->save());
+        else builder.save(floor->save());
+        changed=false;
+    }
     if (landing) {
         focus=std::exchange(liftSession,{});
         activate(std::move(landing),true);
         pendingLayout=true;
     }
-    if (car.executive!=car.toOffice) cup.stop();
-    player.translate(lift::sill(car.toOffice)-at);
-    car.executive=car.toOffice;
+    freight.load.clear();
+    if (car.deck!=car.target) cup.stop();
+    player.translate(delta);
+    car.deck=car.target;
     car.open();
     chase={};
     hit={};
@@ -166,7 +187,7 @@ void Game::tickLift(float dt) {
     touch.cancel();
     fingers={};
     lastTravel=clock;
-    audio.at(Sound::Lift,lift::sill(car.executive)+up*2);
+    audio.at(Sound::Lift,lift::sill(car.deck)+up*2);
 }
 
 } // namespace office

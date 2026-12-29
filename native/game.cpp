@@ -12,11 +12,14 @@ Volumes volumes(const Settings &settings) {
     return {settings.volume,settings.effectsVolume,settings.ambienceVolume,settings.radioVolume,settings.alertVolume};
 }
 bool includes(const Floor &floor,const string &id,const Snapshot &state) {
-    auto p=state.find(id);
-    if (!p) return false;
-    if (p->archived)
-        return std::ranges::any_of(floor.level.suites,[&](const Suite &s) { return s.id==p->root; });
-    return floor.station(id)!=nullptr;
+    const auto *person=state.find(id);
+    if (!person) return false;
+    const auto *root=person->parent.empty() ? person : state.find(person->root);
+    if (!root || !floor.level.hosts(*root)) return false;
+    if (person->archived)
+        return std::ranges::any_of(floor.level.suites,[&](const Suite &s) { return s.id==root->id; });
+    const auto *station=floor.station(id);
+    return station && !station->guest;
 }
 string firstOffice(const Options &options,const Snapshot &state) {
     if (state.find(options.session)) return options.session;
@@ -36,7 +39,7 @@ int play(Runtime &runtime,const Options &options) {
     unsigned flags=FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_ALWAYS_RUN;
     if (!options.capture.empty() || !options.scenario.empty()) flags|=FLAG_WINDOW_HIDDEN;
     SetConfigFlags(flags);
-    InitWindow(options.width,options.height,"SUPERADMIN  /  Froment Software");
+    InitWindow(options.width,options.height,"SUPERADMIN");
 #endif
     if (!IsWindowReady()) throw std::runtime_error("Cannot initialize the graphics window.");
     struct Window { ~Window() { CloseWindow(); } } window;
@@ -91,7 +94,19 @@ void Game::requestFloor(string id,bool force,Arrival mode) {
         ++ticket;
     }
     preparing=true;
-    builder.prepare({state,force ? destination : id,force,floor ? floor->signature : 0,ticket});
+    Job job{state,force ? destination : id,force,floor ? floor->signature : 0,ticket};
+    if (floor && !floor->guests.empty() && (!force || mode==Arrival::Teleport)) {
+        const auto *root=state->find(job.target);
+        if (root && !root->parent.empty()) root=state->find(root->root);
+        if (root && floor->level.hosts(*root)) {
+            for (const auto &guest:floor->guests) {
+                const auto *p=state->find(guest);
+                if (p && !p->archived) job.delivery.guests.push_back(guest);
+                else job.signature=0;
+            }
+        }
+    }
+    builder.prepare(std::move(job));
     nextLayout=clock+.67;
     pendingLayout=false;
 }
@@ -111,6 +126,7 @@ void Game::observe() {
         touch.cancel();
     }
     if (connectionChanged) {
+        menu.clearForks();
         cancelLift();
         arrange(false);
         touch.cancel();
@@ -144,7 +160,7 @@ void Game::observe() {
         if (lastOnline && state->attention.size()>pendingCount) {
             audio.sound(Sound::Request,.65f);
             if (const auto *person=state->find(state->attention.front()))
-                notify(person->address+"  /  "+person->title+" needs you");
+                notify(person->name+" needs you in "+person->address+".");
         }
         pendingCount=state->attention.size();
         revision=state->revision;
@@ -161,6 +177,7 @@ void Game::observe() {
     const int noticeLimit=connectionChanged ? 64 : 12;
     for (int i=0;i<noticeLimit && service->notice(notice);++i) {
         if (!notice.passage.empty() && notice.passage!=passage.request) continue;
+        if (!notice.source.empty() && !connectionChanged) menu.forkResult(*state,notice);
         if (!notice.visit.empty() && state->online && !connectionChanged) {
             if (notice.passage.empty()) closePassage();
             awaitingVisit=notice.visit;
@@ -209,7 +226,8 @@ void Game::observe() {
         }
     }
     if (pendingLayout && floor && !car.busy() && !arriving && !preparing && clock>=nextLayout && state->online &&
-        options.capture.empty() && !floor->physics.holding()) {
+        options.capture.empty() && !floor->physics.holding() && floor->pushing<0 && !drivingChair() &&
+        floor->grumbo.cartIndex<0) {
         if (!state->find(focus)) {
             for (const auto &room:floor->level.suites) {
                 if (state->find(room.id)) { focus=room.id; break; }
@@ -217,7 +235,8 @@ void Game::observe() {
         }
         requestFloor(focus,false);
     }
-    if (floor && changed && clock>nextSave && !floor->physics.holding()) save();
+    // Keep the dirty flag until receive() has rejected any older layout.
+    if (floor && changed && !preparing && clock>nextSave && !floor->physics.holding()) save();
     while (!notifications.empty() && clock>notifications.front().until) notifications.pop_front();
 }
 
@@ -256,7 +275,10 @@ void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
     if (floor) {
         release(false);
         save();
-        if (floor->level.key==next->level.key) retire(std::move(floor));
+        const bool same=floor->level.key==next->level.key;
+        if (same && (keepPose || arrival==Arrival::Teleport)) next->resumeVisit(*floor);
+        if (!floor->guests.empty() || same || !freight.load.people.empty())
+            retire(std::move(floor));
         else {
             // A shortcut can leave an open landing behind in the cache.
             if (car.aperture>0) {
@@ -281,7 +303,12 @@ void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
         retire(std::move(cache.front()));
         cache.pop_front();
     }
+    lap.cancel();
+    seated=false;
+    seatIndex=-1;
     floor=std::move(next);
+    portals.reset();
+    if (floor->bench.name.empty()) floor->bench.select(0,catalog.at(printModels.front()));
     arrange(false);
     moveDesk(0,true);
     repairTarget=-1;
@@ -292,9 +319,10 @@ void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
     slotHeld=-1;
     inspected.clear();
     effects.reset();
+    toys.clear();
     pressureWave={};
     hitMarker={};
-    if (sandboxWeapon(tool)) attack=0;
+    if (sandboxWeapon(tool) || officeToy(tool)) attack=0;
     aim={};
     blockClick=true;
     if (car.busy()) return;
@@ -304,8 +332,7 @@ void Game::activate(std::unique_ptr<Floor> next,bool keepPose) {
         return;
     }
     if (car.aperture>0) slideLift();
-    if (seated) unseat();
-    else if (!player.flying()) {
+    if (!player.flying()) {
         const Pose eye=player.eye();
         const Pose safe=player.arrival(floor->physics,eye,floor->level.spawn);
         if (Vector3DistanceSqr(eye.pos,safe.pos)>1e-8f) player.warp(safe);
@@ -330,13 +357,20 @@ void Game::receive(std::unique_ptr<Prepared> built) {
         landing=std::move(built->floor);
         return;
     }
-    bool rebuild=floor && !arriving && built->floor->level.key==floor->level.key;
+    const bool same=floor && built->floor->level.key==floor->level.key;
+    if (same && arriving && arrival==Arrival::Teleport && changed) {
+        builder.discard(std::move(built->floor));
+        requestFloor(destination,true,arrival);
+        return;
+    }
+    const bool rebuild=same && !arriving;
     if (!arriving && !rebuild && car.phase!=lift::Phase::Closed) {
         builder.discard(std::move(built->floor));
         pendingLayout=true;
         return;
     }
-    if (rebuild && (floor->physics.holding() || changed)) {
+    if (rebuild && (floor->physics.holding() || floor->pushing>=0 || drivingChair() ||
+                    floor->grumbo.cartIndex>=0 || changed)) {
         builder.discard(std::move(built->floor));
         pendingLayout=true;
         return;
@@ -366,6 +400,7 @@ void Game::jump(Pose pose,bool flying,Arrival mode) {
     cup.stop();
     touch.cancel();
     fingers={};
+    lap.cancel();
     seated=false;
     seatIndex=-1;
     release(false);
@@ -404,7 +439,7 @@ void Game::arrive() {
     returning.reset();
     jump(pose,fly,std::exchange(arrival,Arrival::Place));
     if (const auto *p=state->find(focus)) {
-        if (frames) notify(p->address+"  /  "+p->title);
+        if (frames) notify("Visiting "+p->title);
         if (state->online && !state->training) {
             service->submit(Command::forPerson("inspect",*state,*p));
             inspected=p->id;
@@ -532,6 +567,7 @@ void Game::practiceOffice() {
     doorTarget.clear();
     loadedNote.clear();
     startAtDesk=true;
+    menu.clearForks();
     menu.close();
 }
 
@@ -583,7 +619,7 @@ void Game::decide(const Decision &decision) {
             if (const auto *p=state->find(decision.value)) {
                 doorTarget=p->id;
                 equip(Tool::Door);
-                notify("Express door  /  "+p->title);
+                notify("The door will lead to "+p->title);
             }
             break;
         case Action::Prop: spawn(decision.value); break;
@@ -627,7 +663,7 @@ bool Game::runFrame(bool controls) {
     cursor(play && !arranging);
     const TouchContext context{tool, floor && floor->physics.holding(), player.flying(), wrist>0,
                                !loadedNote.empty(), !doorTarget.empty(), !state->attention.empty(), thirdPerson, approved,
-                               onThrone()};
+                               onThrone(),floor && floor->pushing>=0};
 #if defined(__ANDROID__)
     device::desktopMouse(captured && !usingTouch);
 #endif

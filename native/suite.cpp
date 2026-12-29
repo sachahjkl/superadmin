@@ -1,6 +1,6 @@
 #include "scene.hpp"
 #include "keyboard.hpp"
-#include "mug.hpp"
+#include <charconv>
 
 namespace office {
 namespace {
@@ -105,8 +105,7 @@ void frontWall(Level &level, const Suite &suite, const string &key, const Person
                         : lead && !lead->name.empty() ? lead->name : "Office suite";
     text(level, hallway, {0, .080f, .032f}, {3.03f, .157f}, title);
     const bool archived = lead && lead->archived;
-    const string address = archived ? suite.address + "   /   ARCHIVED" : suite.address;
-    text(level, hallway, {0, -.137f, .032f}, {2.89f, .105f}, address, rgb(0xd2c7a9));
+    text(level, hallway, {0, -.137f, .032f}, {2.89f, .105f}, suite.address, rgb(0xd2c7a9));
     const Pose inside = frame.at({0, 2.86f, -.146f}, ry(PI));
     plaque(level, inside, 1.41f, .39f, accent);
     text(level, inside, {0, 0, .032f}, {1.19f, .126f}, "CORRIDOR");
@@ -120,7 +119,7 @@ void frontWall(Level &level, const Suite &suite, const string &key, const Person
     }
     const Pose shutter = frame.at({0, 1.53f, .102f});
     plaque(level, shutter, 1.52f, .34f, dark);
-    text(level, shutter, {0, 0, .032f}, {1.30f, .091f}, "RECORDS RETAINED");
+    text(level, shutter, {0, 0, .032f}, {1.30f, .091f}, "ARCHIVED");
 }
 
 void clockFace(Level &level, Pose frame) {
@@ -245,11 +244,20 @@ void foliage(Parts &parts, V root, float scale, uint32_t seed) {
     }
 }
 
-void planter(Level &level, Pose frame, V floor, const string &key, uint32_t seed, float scale) {
+struct PlantSize {
+    string_view prefix;
+    float scale;
+};
+constexpr PlantSize deskPlant{"plant:desk:",.28f}, frontPlant{"plant:front:",.77f},
+                    rearPlant{"plant:rear:",1.02f}, cabinetPlant{"plant:cabinet:",.92f};
+
+Entity planter(string key, Pose centre, uint32_t seed, PlantSize size) {
+    const float scale = size.scale;
     const bool desktop = scale < .5f;
     const float halfHeight = (desktop ? .54f : .59f)*scale;
-    Entity plant = prop(key, frame.at(floor+V{0, halfHeight, 0}),
+    Entity plant = prop(std::move(key), centre,
                         {.96f*scale, 2*halfHeight, .96f*scale}, Use::Plant, "Rubber plant", desktop ? .40f : 5.f);
+    plant.model = string(size.prefix)+std::to_string(seed);
     const float pot = .30f*scale;
     const Color glaze = seed&8 ? paint : rgb(0x587479);
     plant.parts.cylinder({0, -halfHeight+pot*.5f, 0}, .205f*scale, pot, glaze,
@@ -259,6 +267,15 @@ void planter(Level &level, Pose frame, V floor, const string &key, uint32_t seed
     plant.parts.cylinder({0, -halfHeight+pot+.020f*scale, 0}, .219f*scale, .012f*scale,
                          rgb(0x43382c), Finish::Stone);
     foliage(plant.parts, {0,-halfHeight+pot,0}, scale, seed);
+    return plant;
+}
+
+void addPlant(Level &level, Pose frame, V floor, string key, uint32_t seed, PlantSize size) {
+    // Glaze, leaf angles and colours repeat every 16, 31 and 3 seeds.
+    // Preserve the six cases where the leaf colour calculation wraps at UINT32_MAX.
+    if (seed<=UINT32_MAX-6) seed %= 16*31*3;
+    Entity plant = planter(std::move(key), {}, seed, size);
+    plant.bounds.pose = frame.at(floor+up*(plant.bounds.size.y*.5f));
     level.add(std::move(plant));
 }
 
@@ -281,8 +298,13 @@ void poster(Level &level, Pose frame, int design) {
                                  Imprint::Face::Poster,design});
 }
 
-int chair(Level &level, Pose seat, const string &key, Color cloth) {
-    Entity object = prop(key,seat.at({0,.535f,.022f}),{.676f,1.07f,.65f},Use::Seat,"Task chair",8.6f);
+constexpr Color fabrics[] = {rgb(0x23282c),rgb(0x2d3539),rgb(0x282e31),rgb(0x35383c)};
+constexpr Color accents[] = {rgb(0x529e99), rgb(0x6485ad), rgb(0x95ac72), rgb(0xcd8068)};
+
+Entity chair(string key, Pose centre, unsigned variant) {
+    const Color cloth = fabrics[variant];
+    Entity object = prop(std::move(key),centre,{.676f,1.07f,.65f},Use::Seat,"Task chair",8.6f);
+    object.model = "suite:chair:"+std::to_string(variant);
     Parts &parts = object.parts;
     for (int i=0; i<5; ++i) {
         const float angle = i*2*PI/5;
@@ -333,7 +355,7 @@ int chair(Level &level, Pose seat, const string &key, Color cloth) {
         parts.box({x,.14f,-.021f},{.057f,.021f,.235f},graphite,Finish::Rubber,.009f);
     }
     parts.rod({-.19f,.515f,.244f},{.19f,.515f,.244f},.010f,graphite,Finish::Plastic);
-    return level.add(std::move(object));
+    return object;
 }
 
 void desk(Level &level, Pose seat, Color accent) {
@@ -612,12 +634,9 @@ void tray(Level &level, Pose seat, const Person &person, const string &key) {
 }
 
 void deskItems(Level &level, Pose seat, const string &key, uint32_t seed) {
-    Entity mug = prop(key+"/mug", seat.at({-.352f,.806f,-.657f},ry(.36f+(seed%7)*.078f)),
-                      {.124f,.104f,.092f}, Use::Coffee, "Froment Software", .34f);
-    deskMug(mug.parts);
-    level.add(std::move(mug));
+    level.add(makeProp("Coffee mug", key+"/mug", seat.at({-.352f,.806f,-.657f},ry(.36f+(seed%7)*.078f))));
 
-    planter(level, seat, {.823f,.754f,-1.178f}, key+"/plant", seed, .28f);
+    addPlant(level, seat, {.823f,.754f,-1.178f}, key+"/plant", seed, deskPlant);
     const Pose tape = seat.at({.509f,desktopY,-.756f},ry((seed%20)*.25f));
     // A 19 mm roll with a 25 mm open core. Overlap the outer corners only.
     constexpr int segments = 32;
@@ -693,7 +712,7 @@ void paperwork(Level &level, Pose seat, uint32_t seed) {
         parts.mark(form.at({-.077f,.00065f,z},flat),{.022f,.009f},done ? "[x]" : "[ ]",rail,true);
         parts.mark(form.at({.009f,.00065f,z},flat),{.119f,.009f},items[i],ink,true);
     }
-    parts.mark(form.at({.065f,.00065f,.125f},flat),{.043f,.007f},"1 / 1",rail,true);
+    parts.mark(form.at({.065f,.00065f,.125f},flat),{.043f,.007f},"PAGE 1",rail,true);
     const Pose personal = seat.at({.215f,desktopY,-.767f},ry(.18f));
     if (seed&32) {
         parts.loft(personal,{{0,.035f,.073f},{.001f,.037f,.075f},{.007f,.037f,.075f},
@@ -718,10 +737,9 @@ void paperwork(Level &level, Pose seat, uint32_t seed) {
 
 void station(Level &level, Pose seat, const Person &person, const string &suiteKey, Color accent) {
     const uint32_t seed = stableHash(person.id);
-    constexpr Color fabric[] = {rgb(0x23282c),rgb(0x2d3539),rgb(0x282e31),rgb(0x35383c)};
     const string key = suiteKey + "/staff/" + keyPart(person.id);
     desk(level, seat, accent);
-    const int chairIndex = chair(level, seat, key+"/chair", fabric[seed%4]);
+    const int chairIndex = level.add(chair(key+"/chair", seat.at({0,.535f,.022f}), seed%std::size(fabrics)));
     monitor(level,seat.at({0,1.09f,-.985f}),person,key+"/monitor",Display::Desk);
     monitor(level,seat.at({.545f,1.09f,-.958f},ry(-.42f)),person,key+"/work",Display::Work);
     peripherals(level, seat, seed);
@@ -809,23 +827,26 @@ void printer(Level &level, Pose frame, uint32_t seed) {
     box(level,machine,{0,.122f,.267f},{.176f,.027f,.009f},rail,Finish::Plastic);
     box(level,machine,{0,.382f,0},{.544f,.045f,.505f},graphite,Finish::Plastic,.011f);
     box(level,machine,{0,.41f,0},{.538f,.021f,.486f},paint,Finish::Plastic);
-    level.fixed.mark(machine.at({0,.327f,.257f}),{.21f,.026f},"WIFI  /  A4",ink,true);
+    level.fixed.mark(machine.at({0,.327f,.257f}),{.31f,.026f},"A4 WIFI PRINTER",ink,true);
 }
 
-void sideboard(Level &level, Pose frame, const string &key) {
-    Entity cabinet = prop(key, frame.at({0,.41f,0}), {1.63f,.82f,.48f},
+Entity sideboard(string key, Pose centre) {
+    Entity cabinet = prop(std::move(key), centre, {1.63f,.82f,.48f},
                           Use::None, "Supply cabinet", 23.f);
+    cabinet.model = "suite:cabinet";
     auto &parts = cabinet.parts;
     parts.box({0,-.013f,0}, {1.63f,.792f,.48f}, oak, Finish::Wood, .023f);
     for (float x : {-.41f,.41f}) {
         parts.box({x,-.015f,.243f}, {.768f,.693f,.021f}, dark, Finish::Metal, .019f);
         parts.box({x,.15f,.263f}, {.17f,.033f,.036f}, aluminum, Finish::Brushed, .011f);
     }
-    level.add(std::move(cabinet));
+    return cabinet;
 }
 
-void lounge(Level &level, Pose frame, const string &key, Color accent) {
-    Entity sofa = prop(key+"/sofa", frame.at({0,.438f,0}), {1.96f,.876f,.85f}, Use::Seat, "Visitor sofa", 34.f);
+Entity visitorSofa(string key, Pose centre, unsigned variant) {
+    const Color accent = accents[variant];
+    Entity sofa = prop(std::move(key), centre, {1.96f,.876f,.85f}, Use::Seat, "Visitor sofa", 34.f);
+    sofa.model = "suite:sofa:"+std::to_string(variant);
     auto &parts = sofa.parts;
     parts.box({0,-.232f,0}, {1.88f,.231f,.801f}, dark, Finish::Cloth, .041f);
     parts.box({0,.113f,-.303f}, {1.92f,.642f,.225f}, accent, Finish::Cloth, .067f);
@@ -839,10 +860,13 @@ void lounge(Level &level, Pose frame, const string &key, Color accent) {
         }
     }
     parts.box({-.577f,.211f,-.190f}, {.270f,.294f,.109f}, rgb(0xc38d56), Finish::Cloth, .058f, rz(.21f));
-    level.add(std::move(sofa));
+    return sofa;
+}
 
-    Entity table = prop(key+"/table", frame.at({0,.236f,1.23f}), {1.07f,.472f,.612f},
+Entity coffeeTable(string key, Pose centre) {
+    Entity table = prop(std::move(key), centre, {1.07f,.472f,.612f},
                         Use::None, "Coffee table", 12.f);
+    table.model = "suite:table";
     table.parts.box({0,.215f,0}, {1.07f,.042f,.612f}, oak, Finish::Wood, .021f);
     for (float x : {-.44f,.44f}) {
         for (float z : {-.225f,.225f}) {
@@ -850,10 +874,59 @@ void lounge(Level &level, Pose frame, const string &key, Color accent) {
         }
     }
     table.parts.box({-.23f,.245f,-.052f}, {.26f,.017f,.18f}, rgb(0x9d6a53), Finish::Paper, .004f, ry(.17f));
-    level.add(std::move(table));
+    return table;
+}
+
+constexpr Color cafeFabrics[] = {rgb(0x167d82),rgb(0xe96636)};
+
+Entity cafeChair(string key, Pose centre, unsigned variant) {
+    constexpr Color wood = rgb(0xe7c698), trim = rgb(0x41494a), rubber = rgb(0x282e2d);
+    const Color fabric = cafeFabrics[variant];
+    Entity chair = prop(std::move(key),centre,{.48f,.89f,.51f},Use::Seat,"Café chair",4);
+    chair.model = "cafe:chair:"+std::to_string(variant);
+    chair.parts.loft({},{{-.04f,.205f,.2f},{-.026f,.23f,.22f},{.029f,.228f,.22f},{.044f,.206f,.202f}},
+                     fabric,Finish::Cloth,16,.39f);
+    chair.parts.box({0,-.042f,0},{.406f,.025f,.391f},wood,Finish::Wood);
+    chair.parts.box({0,.237f,-.19f},{.472f,.364f,.091f},fabric,Finish::Cloth,.039f,rx(-.112f));
+    for (float arm : {-.203f,.203f})
+        chair.parts.box({arm,.118f,-.045f},{.068f,.191f,.326f},fabric,Finish::Cloth,.025f);
+    for (float leg : {-.175f, .175f}) {
+        chair.parts.rod({leg, -.020f, -.174f}, {leg * 1.22f, -.411f, -.214f}, .020f, trim, Finish::Metal);
+        chair.parts.rod({leg, -.020f, .174f}, {leg * 1.22f, -.411f, .214f}, .020f, trim, Finish::Metal);
+        for (float z : {-.214f,.214f})
+            chair.parts.cylinder({leg*1.22f,-.424f,z},.023f,.042f,rubber,Finish::Rubber,identity,8);
+    }
+    return chair;
+}
+
+bool parameter(string_view model, string_view prefix, uint32_t &value) {
+    if (!model.starts_with(prefix)) return false;
+    model.remove_prefix(prefix.size());
+    if (model.empty() || (model.size()>1 && model.front()=='0')) return false;
+    const char *end = model.data()+model.size();
+    const auto result = std::from_chars(model.data(),end,value);
+    return result.ec==std::errc{} && result.ptr==end;
 }
 
 } // namespace
+
+Entity makeFurniture(string_view model, string key, Pose centre) {
+    if (model.empty() || model.size()>128) return {};
+    if (model=="suite:cabinet") return sideboard(std::move(key),centre);
+    if (model=="suite:table") return coffeeTable(std::move(key),centre);
+    uint32_t value;
+    if (parameter(model,"suite:chair:",value) && value<std::size(fabrics))
+        return chair(std::move(key),centre,value);
+    if (parameter(model,"suite:sofa:",value) && value<std::size(accents))
+        return visitorSofa(std::move(key),centre,value);
+    if (parameter(model,"cafe:chair:",value) && value<std::size(cafeFabrics))
+        return cafeChair(std::move(key),centre,value);
+    for (PlantSize size : {deskPlant,frontPlant,rearPlant,cabinetPlant})
+        if (parameter(model,size.prefix,value)) return planter(std::move(key),centre,value,size);
+    Entity entity = makeProp(model,std::move(key),centre);
+    if (entity.model.empty()) return {};
+    return entity;
+}
 
 Pose posterPose(Pose entry,int index) {
     const float wall=index%2 ? 1.f : -1.f;
@@ -879,17 +952,17 @@ void addOffice(Level &level, const Snapshot &snapshot, const Suite &suite) {
         return a->desk < b->desk || (a->desk == b->desk && a->id < b->id);
     });
 
-    constexpr Color accents[] = {rgb(0x529e99), rgb(0x6485ad), rgb(0x95ac72), rgb(0xcd8068)};
     const uint32_t seed = stableHash(suite.id);
-    const Color accent = accents[seed%4];
+    const unsigned variant = seed%std::size(accents);
+    const Color accent = accents[variant];
     const string key = "suite/"+keyPart(suite.id);
     const float depth = firstDepth+bankDepth*(banks-1);
     frontWall(level, suite, key, lead, accent);
     room(level, suite.entry, depth, accent);
     if (lead && lead->archived) return;
 
-    planter(level, suite.entry, {-4.78f,0,-.49f}, key+"/front-plant", seed, .77f);
-    planter(level, suite.entry, {4.72f,0,-depth+.66f}, key+"/rear-plant", seed+1, 1.02f);
+    addPlant(level, suite.entry, {-4.78f,0,-.49f}, key+"/front-plant", seed, frontPlant);
+    addPlant(level, suite.entry, {4.72f,0,-depth+.66f}, key+"/rear-plant", seed+1, rearPlant);
     utilities(level,suite.entry,depth,seed);
     const float side = seed&4 ? -1.f : 1.f;
     library(level,suite.entry.at({-side*3.04f,0,-depth+.469f}),seed);
@@ -909,9 +982,11 @@ void addOffice(Level &level, const Snapshot &snapshot, const Suite &suite) {
         station(level, suite.entry.at({side*3.15f,0,z},ry(-side*PI*.5f)), *person, key, accent);
     }
     if (staff.empty()) {
-        lounge(level, suite.entry.at({-4.76f,0,-4.88f},ry(PI*.5f)), key+"/lounge", accent);
-        sideboard(level, suite.entry.at({5.22f,0,-4.90f},ry(-PI*.5f)), key+"/cabinet");
-        planter(level, suite.entry, {5.14f,0,-6.53f}, key+"/cabinet-plant", seed+2, .92f);
+        const Pose lounge = suite.entry.at({-4.76f,0,-4.88f},ry(PI*.5f));
+        level.add(visitorSofa(key+"/lounge/sofa", lounge.at({0,.438f,0}), variant));
+        level.add(coffeeTable(key+"/lounge/table", lounge.at({0,.236f,1.23f})));
+        level.add(sideboard(key+"/cabinet", suite.entry.at({5.22f,.41f,-4.90f},ry(-PI*.5f))));
+        addPlant(level, suite.entry, {5.14f,0,-6.53f}, key+"/cabinet-plant", seed+2, cabinetPlant);
         roster(level,suite.entry.at({-5.718f,1.77f,-4.88f},ry(PI*.5f)),seed+1);
         pinboard(level, suite.entry.at({-.61f,0,-8.25f}), depth-8.25f-.24f, seed);
     }

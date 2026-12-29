@@ -330,7 +330,7 @@ test("only loaded locations and the default are scanned before ready", async () 
         }
         const progress = box.packets.filter(value => value.type === "progress");
         expect(progress.length).toBeLessThanOrEqual(10);
-        expect(progress.at(-1)).toMatchObject({ epoch, data: "Checking requests   66 / 66" });
+        expect(progress.at(-1)).toMatchObject({ epoch, data: "Checking requests: 66 of 66" });
     } finally {
         release.resolve();
         held.resolve();

@@ -451,7 +451,7 @@ export function createConnection(post) {
         const interval = Math.ceil(locations.size / 8);
         let completed = 0;
         function progress() {
-            publish(owner, attempt, "progress", { data: `Checking requests   ${completed} / ${locations.size}` });
+            publish(owner, attempt, "progress", { data: `Checking requests: ${completed} of ${locations.size}` });
         }
         async function scan() {
             for (const directory of remaining) {

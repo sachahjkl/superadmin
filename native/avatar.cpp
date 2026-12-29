@@ -1,5 +1,5 @@
 #include "avatar.hpp"
-#include "equipment.hpp"
+#include "hands.hpp"
 #include "mug.hpp"
 
 namespace office::avatar {
@@ -78,8 +78,8 @@ void watch(Parts &p) {
 
 // Local +Z runs back to the cuff. The handle axis passes through the origin along +Y.
 void hand(Parts &p, Part part) {
-    const bool left=part==LeftHand, grip=part==RightGrip, fist=part==RightFist;
-    const float s=left?-1.f:1.f, x=grip?.037f:fist?.022f:0;
+    const bool left=part==LeftHand || part==LeftGrip, grip=part==RightGrip || part==LeftGrip, fist=part==RightFist;
+    const float s=left?-1.f:1.f, x=grip?s*.037f:fist?.022f:0;
     p.loft({{0,0,0},rx(PI/2)},{{-.016f,.012f,.037f,x},{0,.018f,.046f,x},
         {.035f,.023f,.047f,x*.8f},{.062f,.024f,.038f,x*.24f},{.109f,.027f,.036f}},
         skin,Finish::Skin,18);
@@ -105,8 +105,8 @@ void hand(Parts &p, Part part) {
         const float y=.032f-i*.021f, r=.0115f-.0006f*i, length=lengths[i];
         const V a{x,y,i==3?.002f:-.006f};
         if (grip || fist) {
-            const float z=grip?-.038f:-.032f, edge=grip?-.025f:-.022f;
-            digit(a,{x-.012f,y,z},{edge+.013f,y,z-.002f},{edge,y,grip?-.014f:.002f},r);
+            const float z=grip?-.038f:-.032f, edge=grip?-s*.025f:-.022f;
+            digit(a,{x-s*.012f,y,z},{edge+s*.013f,y,z-.002f},{edge,y,grip?-.014f:.002f},r);
         } else {
             const V b{-.005f*s,y*1.08f,-length*.53f};
             digit(a,b,{-.015f*s,y*1.14f,-length*.84f},{-.029f*s,y*1.17f,-length},r);
@@ -117,8 +117,8 @@ void hand(Parts &p, Part part) {
         }
     }
     if (grip || fist)
-        digit({.009f,.024f,.049f},{-.025f,.035f,.035f},{-.036f,.035f,.002f},
-              {-.034f,.012f,fist?-.025f:-.014f},.016f);
+        digit({s*.009f,.024f,.049f},{-s*.025f,.035f,.035f},{-s*.036f,.035f,.002f},
+              {-s*.034f,.012f,fist?-.025f:-.014f},.016f);
     else
         digit({-.011f*s,.023f,.041f},{-.035f*s,.04f,.018f},{-.047f*s,.046f,-.005f},
               {-.048f*s,.042f,-.026f},.016f);
@@ -147,6 +147,10 @@ Pose handle(Tool tool) {
     switch (tool) {
         case Tool::Pistol: return {{0,-.055f,.061f},rx(-.22f)};
         case Tool::Shotgun: case Tool::Cannon: return {{0,-.058f,.044f},rx(-.22f)};
+        case Tool::Stapler: return {equipment::staplerGrip,rx(PI/2)};
+        case Tool::Band: return {equipment::bandGrip,rx(-.17f)};
+        case Tool::Plane: return {equipment::planeGrip,compose(rx(.39f),rz(-PI/2))};
+        case Tool::Extinguisher: return {equipment::extinguisherGrip};
         case Tool::Grab: return {{0,-.078f,.042f},rx(-.21f)};
         case Tool::Door: return {{0,-.047f,.052f},rx(-.19f)};
         case Tool::Clipboard: return {{.112f,-.044f,0},ry(PI/2)};
@@ -183,7 +187,7 @@ void hold(Frame &frame, Pose base, const Motion &m, float swing, float pitch) {
                      .at({0,-.058f+.024f*swing+.082f*use,-.301f+.066f*use},rx(.16f*use));
             break;
     }
-    if (sandboxWeapon(m.tool))
+    if (sandboxWeapon(m.tool) || m.tool==Tool::Extinguisher)
         frame.poses[LeftHand]=item.at(equipment::supportGrip(m.tool,m.travel),compose(ry(.45f),rx(-.74f)));
     frame.right=RightGrip;
     frame.poses[RightGrip]=item*handle(m.tool);
@@ -197,7 +201,7 @@ std::array<Parts,Count> build() {
     pullover(parts[Torso]);
     face(parts[Head]);
     for (int i=0;i<2;++i) trousers(parts[LeftThigh+i],parts[LeftShin+i],parts[LeftFoot+i]);
-    for (Part part:{LeftHand,RightHand,RightGrip,RightFist}) hand(parts[part],part);
+    for (Part part:{LeftHand,RightHand,RightGrip,RightFist,LeftGrip}) hand(parts[part],part);
     return parts;
 }
 
@@ -205,16 +209,32 @@ Frame animate(const Motion &m) {
     Frame frame{};
     const V right=rotate(m.eye.rot,{1,0,0}), look=rotate(m.eye.rot,front);
     const float pitch=std::asin(std::clamp(look.y,-1.f,1.f));
-    const Pose base{m.eye.pos,ry(std::atan2(-right.z,right.x))};
-    const float move=m.seated?0:m.move, crouch=m.seated?0:m.crouch;
+    const float gaze=std::atan2(-right.z,right.x);
+    const float facing=m.cart ? cart::yaw(*m.cart) : gaze;
+    const Pose base{m.eye.pos,ry(facing)};
+    const bool seated=m.seated && !m.cart;
+    const float move=seated?0:m.move, crouch=(seated || m.cart)?0:m.crouch;
     const float swing=move*std::sin(m.gait), breath=.005f*std::sin(m.time*2.7f);
-    const float strike=m.tool==Tool::Hands?m.punch:0;
-    const Pose hip=base.at({0,-.73f+.044f*crouch,.235f*crouch});
-    legs(frame,hip,m.gait,move,crouch,m.seated);
+    const float strike=m.tool==Tool::Hands && !m.cart?m.punch:0;
+    const Pose hip=base.at({0,seated?-.70f:-.73f+.044f*crouch,.235f*crouch});
+    legs(frame,hip,m.gait,move,crouch,seated);
     frame.poses[Torso]=hip.at({},compose(ry(.105f*swing+.31f*strike),rx(-.33f*crouch)));
+    if (m.cart) {
+        // Ease the head back to centre when the camera crosses behind the driver.
+        const float turn=std::clamp(std::sin(gaze-facing)*1.48f,-1.25f,1.25f);
+        frame.poses[Head]=base.at({0,breath,0},compose(ry(turn),rx(.52f*pitch)));
+        frame.left=LeftGrip;
+        frame.right=RightGrip;
+        for (float side:{-1.f,1.f}) {
+            // The thumbs point inwards and the cuffs point back towards the shoulders.
+            const Q wrist=compose(rx(-.59f),rz(side*PI/2));
+            frame.poses[side<0 ? frame.left : frame.right]=m.cart->at(cartGrip(side),wrist);
+        }
+        return frame;
+    }
     frame.poses[Head]=base.at({0,breath,0},compose(rx(.52f*pitch+.17f*m.sip),rz(.041f*swing)));
-    const float depth=m.seated?-.317f:-.168f-.12f*crouch;
-    const float height=(m.seated?-.452f:-.543f+.14f*crouch)+breath+.042f*move;
+    const float depth=seated?-.317f:-.168f-.12f*crouch;
+    const float height=(seated?-.452f:-.543f+.14f*crouch)+breath+.042f*move;
     frame.poses[LeftHand]=base.at({-.322f,height+.047f*swing+.071f*strike,depth-.173f*swing},
                                   compose(ry(-.22f),rx(-.53f+.29f*swing)));
     if (m.tool!=Tool::Hands) {

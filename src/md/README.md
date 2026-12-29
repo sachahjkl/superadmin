@@ -23,14 +23,19 @@ Run its live HTTP checks on a private server. A normal build needs no running Op
 - [Scene](scene.md): the look of the office, interaction, materials and simulation.
 - [Player](player.md): camera placement, floating hands, strikes and rubber stamp impressions.
 - [Field repairs](repairs.md): robot impacts, desk recovery and collision sounds.
+- [Balance](balance.md): bracing, protective steps and the transition to a fall.
+- [Office games](games.md): desk toys, rolling chairs and local race rules.
+- [Research floor](research.md): the hidden lab and its physical experiments.
 - [Sound](sound.md): recorded layers, spatial playback and mixing.
 - [Facilities](facilities.md): Grumbo's errands and separation from real sessions.
+- [Grumbo's cart](cart.md): pushing, passengers and loaded lift rides.
 - [Grumbo](grumbo-model.md): character proportions, movement and hand-held props.
 - [Layout](layout.md): control layout, input devices and settings.
 - [Articulated surfaces](skinning.md): continuous joints for moving and fallen characters.
 - [Portraits](portraits.md): how to fit hair, eyes and facial detail to the skull.
 - [Ceramic mugs](ceramic.md): the cup, wrist motion, liquid surface and spills.
 - [OpenCode](opencode.md): authority, synchronization, identity and safe commands.
+- [Forks](forks.md): shared history, independent work and the comparison screen.
 - [Snapshots](snapshots.md): changes to the office view during long conversations.
 - [Transport](transport.md): the worker boundary and packet lifetimes.
 - [Android](android.md): native activity, controls, service connection and packaging.

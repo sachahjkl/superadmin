@@ -112,6 +112,17 @@ bool Player::grounded() const { return ground; }
 float Player::stride() const { return phase; }
 float Player::speed() const { return noclip ? Vector3Length(velocity) : planarSpeed; }
 
+bool Player::follow(const Physics &physics,V target,float dt) {
+    // Let the same capsule stop the driver if the handle swings through a partition.
+    const V before=feet;
+    const V delta=limit(horizontal(target-feet),4.6f*dt);
+    feet=physics.move(feet,delta-up*(1.6f*dt),bodyHeight,radius,ground);
+    planarSpeed=Vector3Length(horizontal(feet-before))/dt;
+    phase=std::fmod(phase+planarSpeed*dt*3.93f,2*PI);
+    walkBob=smooth(walkBob,ground ? std::min(1.f,planarSpeed/walkSpeed) : 0,16,dt);
+    return Vector3LengthSqr(horizontal(feet-target))<.32f*.32f && std::abs(feet.y-target.y)<.22f;
+}
+
 Step Player::step(const Physics &physics, Motion input, float dt) {
     if (!std::isfinite(dt) || dt <= 0) return {};
     dt = std::min(dt, tick);
@@ -132,7 +143,9 @@ Step Player::step(const Physics &physics, Motion input, float dt) {
     }
 
     // Sweep the short capsule up before extending it. SetShape alone hides a blocked resize.
-    const float nextDuck = smooth(duck, input.crouch ? duckDepth : 0, input.crouch ? 24 : 19, dt);
+    const bool weightless=input.gravity==0;
+    const bool crouch=input.crouch && !weightless;
+    const float nextDuck = smooth(duck, crouch ? duckDepth : 0, crouch ? 24 : 19, dt);
     if (nextDuck < duck) {
         const float rise = duck - nextDuck;
         bool supported = false;
@@ -146,13 +159,17 @@ Step Player::step(const Physics &physics, Motion input, float dt) {
     jumpHeld = input.jump;
     Step event;
     const bool wasGrounded = ground;
-    if (wasGrounded && jumpBuffer > 0) {
+    if (weightless) {
+        const float thrust=3.1f*float(int(input.jump)-int(input.crouch));
+        if (input.jump || input.crouch) velocity.y=smooth(velocity.y,thrust,6,dt);
+        jumpBuffer=0;
+    } else if (wasGrounded && jumpBuffer > 0) {
         event.jumped = true;
         velocity.y = 4.5f;
         jumpBuffer = 0;
         ground = false;
     } else {
-        velocity.y = wasGrounded ? -1.6f : std::max(velocity.y - gravity * dt, -40.0f);
+        velocity.y = wasGrounded ? -1.6f : std::max(velocity.y - gravity * input.gravity * dt, -40.0f);
     }
 
     const V wish = limit(rotate(heading, front) * forward + strafe, 1);

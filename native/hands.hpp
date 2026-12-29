@@ -1,6 +1,7 @@
 #pragma once
 
 #include "equipment.hpp"
+#include "cart.hpp"
 
 namespace office {
 
@@ -26,6 +27,31 @@ struct Arm {
 struct Hands {
     Arm left, right;
 };
+
+inline V cartGrip(float side) {
+    return cart::handle+V{side*.218f,0,0};
+}
+
+// The handle belongs to the world, so use the eye's vertical field of view, not the equipment camera.
+inline Hands cartHands(Vector2 screen,Pose eye,float fov,Pose trolley) {
+    if (!(screen.x>0 && screen.y>0 && fov>0 && fov<180)) return {};
+    const float focal=screen.y*.5f/std::tan(fov*.5f*DEG2RAD);
+    const V left=eye.local(trolley.point(cartGrip(-1)));
+    const V right=eye.local(trolley.point(cartGrip(1)));
+    const V axis=right-left;
+    const auto grip=[&](V v,Photo photo,Vector2 pivot,float angle) -> Arm {
+        if (!(v.z<-.06f)) return {};
+        const float scale=focal/-v.z;
+        const Vector2 at=screen*.5f+Vector2{v.x,-v.y}*scale;
+        if (!(at.x>=0 && at.x<screen.x && at.y>=0 && at.y<screen.y)) return {};
+        // Differentiate the projected bar at the grip, even if the other end is behind the eye.
+        const V tangent=axis*(-v.z)+v*axis.z;
+        const float roll=std::atan2(-tangent.y,tangent.x);
+        return {photo,pivot,at,scale*.00045f,angle+roll};
+    };
+    return {grip(left,Photo::LeftGrip,{815,150},-.72f),
+            grip(right,Photo::RightGrip,{164,131},.56f)};
+}
 
 // Pivots and finger contours use pixels in the cropped photographs. The handles are in model metres.
 inline Hands placeHands(Vector2 screen,Tool tool,Pose pose,float strike,Photo photo=Photo::Fist,float travel=0) {
@@ -71,12 +97,23 @@ inline Hands placeHands(Vector2 screen,Tool tool,Pose pose,float strike,Photo ph
     };
     Hands hands;
     switch (tool) {
-        case Tool::Shotgun: case Tool::Cannon:
+        case Tool::Shotgun: case Tool::Cannon: case Tool::Extinguisher:
             hands.left=grip(Photo::LeftGrip,{894,147},equipment::supportGrip(tool,travel),.00046f,-.73f);
             // Keep the cut edge of the photographed sleeve below the frame during recoil.
             hands.left.scale=std::max(hands.left.scale,(height-hands.left.position.y)/
                 std::max(1.f,Vector2Rotate({-875,184},hands.left.angle).y));
-            hands.right=grip(Photo::RightGrip,{132,152},{0,-.054f,.045f},.00045f,.095f);
+            hands.right=grip(Photo::RightGrip,{132,152},
+                             tool==Tool::Extinguisher ? equipment::extinguisherGrip : V{0,-.054f,.045f},
+                             .00045f,.095f);
+            break;
+        case Tool::Stapler:
+            hands.right=grip(Photo::RightGrip,{132,152},equipment::staplerGrip,.00042f,.23f);
+            break;
+        case Tool::Band:
+            hands.right=grip(Photo::RightGrip,{132,152},equipment::bandGrip,.00042f,.085f);
+            break;
+        case Tool::Plane:
+            hands.right=grip(Photo::Pinch,{89,69},equipment::planeGrip,.00037f,.09f);
             break;
         case Tool::Pistol:
             hands.right=grip(Photo::Pinch,{114,90},{.002f,-.044f,.058f},.00044f,.16f);

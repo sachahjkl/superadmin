@@ -165,6 +165,12 @@ bool readOnly(string_view type) {
            type == "rooms" || type == "tower";
 }
 
+template<class Action>
+bool comparisonRead(const Action &action) {
+    return action.type == "messages" && action.arg == "compare" &&
+           (action.option == "A" || action.option == "B");
+}
+
 bool serverCommand(string_view type) { return type == "create" || type == "catalog" || type == "rooms"; }
 
 bool serviceVerb(string_view type) {
@@ -271,11 +277,32 @@ std::shared_ptr<const Image> decodeImage(const Packet &packet) {
     return image;
 }
 
+// Only synthetic messages carry a transport envelope. Keep incomplete reports readable as notes.
+string_view subagentReport(string_view value) {
+    constexpr string_view prefix = "<background-result kind=\"subagent\"";
+    constexpr string_view closing = "</background-result>";
+    if (!value.starts_with(prefix)) return {};
+    value.remove_prefix(prefix.size());
+    if (!value.starts_with('>') && !value.starts_with(' ')) return {};
+    const auto end = value.find_first_of(">\r\n");
+    if (end == string_view::npos || value[end] != '>') return {};
+    value.remove_prefix(end + 1);
+    while (value.ends_with('\n') || value.ends_with('\r')) value.remove_suffix(1);
+    if (!value.ends_with(closing)) return {};
+    value.remove_suffix(closing.size());
+    if (value.starts_with("\r\n")) value.remove_prefix(2);
+    else if (value.starts_with('\n')) value.remove_prefix(1);
+    if (value.ends_with("\r\n")) value.remove_suffix(2);
+    else if (value.ends_with('\n')) value.remove_suffix(1);
+    return value;
+}
+
 struct Transcript {
     struct Row {
         string_view role;
         string id, value;
         bool streamed = false;
+        int64_t ordinal = -1;
     };
     vector<Row> rows;
     size_t bytes = 0;
@@ -287,7 +314,7 @@ struct Transcript {
         }
     }
 
-    void add(string_view role, string value, string id = {}, bool streamed = false) {
+    void add(string_view role, string value, string id = {}, bool streamed = false, int64_t ordinal = -1) {
         if (value.empty()) return;
         if (id.size() > 256) id.clear();
         if (value.size() > MaxTranscript) {
@@ -296,17 +323,22 @@ struct Transcript {
             value = std::move(clipped);
         }
         bytes += value.size();
-        rows.push_back({role, std::move(id), std::move(value), streamed});
+        rows.push_back({role, std::move(id), std::move(value), streamed, ordinal});
         trim();
     }
 
     // History and the event stream can arrive in either order, including partial text.
-    void merge(const string &id, const string &value, bool acceptHistory = false) {
+    void merge(const string &id, const string &value, bool acceptHistory = false, int64_t ordinal = -1) {
         if (value.empty()) return;
         // One assistant message can contain text on both sides of a tool call.
         auto row = rows.rend();
         for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
             if (it->id != id) continue;
+            if (ordinal >= 0) {
+                if (it->ordinal != ordinal) continue;
+                row = it;
+                break;
+            }
             if (row == rows.rend()) row = it;
             if (it->value.starts_with(value) || value.starts_with(it->value)) {
                 row = it;
@@ -314,7 +346,7 @@ struct Transcript {
             }
         }
         if (row == rows.rend()) {
-            add("Assistant", value, id, true);
+            add("Assistant", value, id, true, ordinal);
             return;
         }
         if (row->value.starts_with(value)) {
@@ -349,8 +381,93 @@ struct Record {
     int64_t metadataUpdated = 0;
     string toolID;
     Transcript history;
-    string streamed;
-    string streamedID;
+    Transcript reply;
+    struct Stream {
+        string id, text;
+        int64_t ordinal;
+    };
+    vector<Stream> streams;
+    std::unordered_map<string, string> instructions;
+    string user, prompt;
+    int64_t asked = 0, deliverySequence = 0, latestDelivery = 0;
+    vector<string> assistants;
+    vector<string> retired;
+    bool answerChanged = false, acceptStep = false;
+
+    void retire(const string &id) {
+        if (id.empty() || id.size() > 256 || stale(id)) return;
+        retired.push_back(id);
+        if (retired.size() > 128) retired.erase(retired.begin());
+    }
+
+    bool stale(const string &id) const {
+        return !id.empty() && std::ranges::find(retired, id) != retired.end();
+    }
+
+    bool owns(const string &id) const {
+        return std::ranges::find(assistants, id) != assistants.end();
+    }
+
+    void disown(const string &id) {
+        std::erase(assistants, id);
+        retire(id);
+    }
+
+    void instruction(const string &id, int64_t time, const string &value, int64_t sequence = 0) {
+        if (id != user) {
+            if (!user.empty()) {
+                retire(user);
+                for (const auto &assistant : assistants) retire(assistant);
+            }
+            assistants.clear();
+            reply = {};
+            user = id;
+            asked = time;
+            deliverySequence = 0;
+            acceptStep = false;
+        }
+        if (sequence) {
+            deliverySequence = sequence;
+            acceptStep = true;
+        }
+        prompt.clear();
+        appendLimited(prompt, value, MaxTranscript);
+        answerChanged = true;
+    }
+
+    void associate(const string &id) {
+        if (id.empty() || id.size() > 256 || stale(id) || owns(id)) return;
+        if (assistants.size() == 128) {
+            retire(assistants.front());
+            assistants.erase(assistants.begin());
+        }
+        assistants.push_back(id);
+        for (const auto &row : history.rows) {
+            if (row.id == id) reply.add(row.role, row.value, id, row.streamed, row.ordinal);
+        }
+        answerChanged = true;
+    }
+
+    void publishAnswer() {
+        person.queuedInstruction = !instructions.empty();
+        if (!answerChanged) return;
+        Answer result{prompt, {}};
+        for (const auto &id : assistants) {
+            vector<const Transcript::Row *> parts;
+            for (const auto &row : reply.rows) if (row.id == id) parts.push_back(&row);
+            std::stable_sort(parts.begin(), parts.end(), [](const auto *a, const auto *b) {
+                return a->ordinal < b->ordinal;
+            });
+            for (const auto *part : parts) {
+                if (!result.text.empty()) appendLimited(result.text, "\n\n", MaxTranscript);
+                appendLimited(result.text, part->value, MaxTranscript);
+            }
+        }
+        // A refresh with identical text must keep the visible rows and the scroll position.
+        if (!person.answer || *person.answer != result)
+            person.answer = std::make_shared<const Answer>(std::move(result));
+        answerChanged = false;
+    }
 };
 
 struct Project {
@@ -402,6 +519,17 @@ struct Projection {
 
     void notice(string value, bool error = false, string visit = {}) {
         notices.push_back({std::move(value), std::move(visit), error});
+    }
+
+    template<class Action>
+    static Notice failure(const Action &action,string message) {
+        Notice result{std::move(message),{},true};
+        if (action.type=="fork" && action.arg=="compare") {
+            result.source=action.id;
+            result.epoch=action.epoch;
+            result.forkTag=action.option;
+        }
+        return result;
     }
 
     void resetPending() {
@@ -508,6 +636,25 @@ struct Projection {
         dirty = true;
     }
 
+    void provenance(Record &record, const string &source, const Json &boundary) {
+        auto &p = record.person;
+        if (source.empty() || source.size() > 256 || source == p.id) return;
+        if (!p.fork.source.empty() && (p.fork.source != source || !p.fork.boundary.empty())) return;
+        if (p.fork.source.empty() && !record.deliverySequence && record.asked <= p.created &&
+            (!record.user.empty() || !record.assistants.empty() || p.answer)) {
+            record.instruction({}, 0, {});
+            record.assistants.clear();
+        }
+        p.parent.clear();
+        p.fork.source = source;
+        layoutDirty = dirty = true;
+        const auto type = text(boundary, "type");
+        if (type == "before" || type == "through") {
+            p.fork.before = type == "before";
+            p.fork.boundary = text(boundary, "messageID");
+        }
+    }
+
     Record *session(const Json &entry, const Json &location = {}, bool partial = false, int64_t created = 0) {
         const string id = text(entry, partial ? "sessionID" : "id");
         if (id.empty() || id.size() > 256 || deleted.contains(id)) return nullptr;
@@ -516,12 +663,17 @@ struct Projection {
         auto &p = record.person;
         const auto &time = get(entry, "time");
         const auto updated = integer(time, "updated");
-        if (!inserted && !partial && updated && updated < record.metadataUpdated) return &record;
         if (inserted) {
             p.id = id;
             p.name = employeeName(id);
         }
-        const string parent = text(entry, "parentID");
+        const auto &fork = get(entry, "fork");
+        const bool stale = !inserted && !partial && updated && updated < record.metadataUpdated;
+        const auto started = integer(time, "created");
+        if (inserted || (started && !stale)) p.created = started ? started : created;
+        provenance(record, text(fork, "sessionID"), get(fork, "boundary"));
+        if (stale) return &record;
+        const string parent = p.fork.source.empty() ? text(entry, "parentID") : string{};
         const string projectID = text(entry, "projectID");
         const auto directoryName = fallback(text(get(entry, "location"), "directory"), text(location, "directory"));
         if ((!partial || inserted) && p.parent != parent) {
@@ -546,8 +698,6 @@ struct Projection {
             p.model = model;
             p.context.reset();
         }
-        const auto started = integer(time, "created");
-        if (inserted || started) p.created = started ? started : created;
         p.updated = std::max({p.updated, updated, created});
         record.metadataUpdated = std::max({record.metadataUpdated, updated, created});
         if (!partial) {
@@ -574,10 +724,6 @@ struct Projection {
         }
         const auto &cost = get(entry, "cost");
         if (cost.is_number() && std::isfinite(cost.get<double>())) person.cost = cost.get<double>();
-    }
-
-    static string projectKey(const Person &p) {
-        return fallback(p.projectID, fallback(p.directory, "/"));
     }
 
     void rooms(const Json &response) {
@@ -786,8 +932,7 @@ struct Projection {
             ++p.run;
             p.activity.clear();
             record.toolID.clear();
-            record.streamed.clear();
-            record.streamedID.clear();
+            record.streams.clear();
             record.execution = Duty::Working;
         }
         p.running = true;
@@ -804,6 +949,7 @@ struct Projection {
         p.activity.clear();
         record.explicitStart = false;
         record.toolID.clear();
+        record.acceptStep = false;
         record.execution = status;
         record.newFailure = status == Duty::Failed;
         record.executionObserved = true;
@@ -831,7 +977,16 @@ struct Projection {
     void addInbox(Record &record, const string &id, const Json &entry) {
         if (id.empty() || settledInbox.contains({record.person.id, id})) return;
         auto &items = record.person.inbox;
+        if (text(entry, "type") == "user") {
+            auto &prompt = record.instructions[id];
+            prompt.clear();
+            appendLimited(prompt, text(get(entry, "payload"), "text"), MaxTranscript);
+        }
         auto label = fallback(text(get(entry, "payload"), "text"), text(entry, "type"));
+        if (text(entry, "type") == "synthetic") {
+            const auto body = subagentReport(label);
+            if (!body.empty()) label = "Subagent: " + string(body.substr(0, 160));
+        }
         string clipped;
         appendLimited(clipped, label, 160);
         const auto it = std::ranges::find(items, id, &Item::id);
@@ -844,6 +999,7 @@ struct Projection {
     void removeInbox(Record &record, const string &id) {
         if (id.empty()) return;
         settledInbox.emplace(record.person.id, id);
+        record.instructions.erase(id);
         std::erase_if(record.person.inbox, [&](const Item &item) { return item.id == id; });
         dirty = true;
     }
@@ -852,37 +1008,85 @@ struct Projection {
         if (!data.is_array()) return;
         vector<const Json *> messages;
         for (const auto &entry : data) messages.push_back(&entry);
+        // Live history is newest first in server sequence order, even when timestamps match.
+        if (!state.training) std::ranges::reverse(messages);
         const auto time = [](const Json *entry) { return integer(get(*entry, "time"), "created"); };
-        std::stable_sort(messages.begin(), messages.end(),
-                         [&](const Json *a, const Json *b) { return time(a) < time(b); });
         Transcript history;
+        Transcript reply;
+        const Json *latest = nullptr;
+        bool seenCurrent = false, currentBeforeLatest = false;
+        for (const auto *entry : messages) {
+            if (text(*entry, "type") != "user") continue;
+            const auto id = text(*entry, "id");
+            if (id.empty() || id.size() > 256 || record.stale(id)) continue;
+            // Copies have new IDs but retain their source timestamps and sequence order.
+            if (record.person.fork.source.empty() || time(entry) > record.person.created ||
+                (record.deliverySequence && id == record.user)) {
+                latest = entry;
+                currentBeforeLatest = seenCurrent;
+                seenCurrent = seenCurrent || id == record.user;
+            }
+        }
+        if (latest) {
+            const auto id = text(*latest, "id");
+            if (record.user.empty() || id == record.user || currentBeforeLatest ||
+                (!seenCurrent && time(latest) > record.asked))
+                record.instruction(id, time(latest), text(*latest, "text"));
+        }
+        bool afterUser = false, passedUser = false;
+        const bool currentInPage = latest && text(*latest, "id") == record.user;
         for (const auto *entry : messages) {
             const auto kind = text(*entry, "type");
+            const auto id = text(*entry, "id");
             if (kind == "assistant") {
+                if (afterUser || (record.user.empty() && record.person.fork.source.empty()))
+                    record.associate(id);
+                else if (currentInPage)
+                    record.disown(id);
                 const auto &content = get(*entry, "content");
                 if (!content.is_array()) continue;
+                int64_t ordinal = 0;
                 for (const auto &part : content) {
                     const auto type = text(part, "type");
-                    if (type == "text") history.add("Assistant", text(part, "text"), text(*entry, "id"));
+                    // The stream counts text parts independently of tool and reasoning parts.
+                    if (type == "text") {
+                        auto value = text(part, "text");
+                        if (record.owns(id)) reply.add("Assistant", value, id, false, ordinal);
+                        history.add("Assistant", std::move(value), id, false, ordinal++);
+                    }
                     if (type == "tool") {
                         const auto name = text(part, "name");
                         history.add("Tool", name);
                         const auto &state = get(part, "state");
                         const auto status = text(state, "status");
-                        if (record.person.running && (status == "running" || status == "streaming"))
+                        if ((record.person.fork.source.empty() || afterUser) && record.person.running &&
+                            (status == "running" || status == "streaming"))
                             tool(record, text(part, "id"), name, get(state, "input"));
                     }
                 }
             } else if (kind == "user") {
+                afterUser = id == record.user && !id.empty();
+                passedUser = passedUser || afterUser;
+                if (!passedUser && currentInPage) record.retire(id);
                 history.add("You", text(*entry, "text"));
             } else if (kind == "synthetic") {
-                history.add("Note", text(*entry, "text"));
+                auto value = text(*entry, "text");
+                const auto report = subagentReport(value);
+                if (report.empty()) history.add("Note", std::move(value));
+                else history.add("Subagent", string(report));
+            } else if (kind == "idle") {
+                afterUser = false;
             }
         }
         for (const auto &row : record.history.rows) {
-            if (row.streamed) history.merge(row.id, row.value, row.id != record.streamedID);
+            if (row.streamed) history.merge(row.id, row.value, false, row.ordinal);
         }
         record.history = std::move(history);
+        for (const auto &row : record.reply.rows) {
+            if (record.owns(row.id)) reply.merge(row.id, row.value, !row.streamed, row.ordinal);
+        }
+        record.reply = std::move(reply);
+        record.answerChanged = true;
         if (!record.history.rows.empty()) {
             record.person.last.clear();
             appendLimited(record.person.last, record.history.rows.back().value, 160);
@@ -908,18 +1112,32 @@ struct Projection {
     void streamText(Record &record, string_view type, const Json &data) {
         const auto id = text(data, "assistantMessageID");
         if (id.empty() || id.size() > 256) return;
-        if (type == "session.text.started" || record.streamedID != id) {
-            record.streamed.clear();
-            record.streamedID = id;
-        }
+        const auto &number = get(data, "ordinal");
+        const int64_t ordinal = number.is_number_integer() ? integer(number) : -1;
+        auto &streams = record.streams;
+        auto stream = std::ranges::find_if(streams, [&](const auto &part) {
+            return part.id == id && part.ordinal == ordinal;
+        });
+        if (type == "session.text.started") return;
+        if (record.user.empty() && record.person.fork.source.empty()) record.associate(id);
+        const auto merge = [&](const string &value) {
+            record.history.merge(id, value, false, ordinal);
+            if (!record.owns(id)) return;
+            record.reply.merge(id, value, false, ordinal);
+            record.answerChanged = true;
+        };
         if (type == "session.text.delta") {
-            appendLimited(record.streamed, text(data, "delta"), MaxTranscript);
-            record.history.merge(id, record.streamed);
-        } else if (type == "session.text.ended") {
-            const auto content = fallback(text(data, "text"), record.streamed);
-            record.history.merge(id, content);
-            record.streamed.clear();
-            record.streamedID.clear();
+            if (stream == streams.end()) {
+                if (streams.size() == 8) streams.erase(streams.begin());
+                streams.push_back({id, {}, ordinal});
+                stream = std::prev(streams.end());
+            }
+            appendLimited(stream->text, text(data, "delta"), MaxTranscript);
+            merge(stream->text);
+        } else {
+            const auto content = fallback(text(data, "text"), stream == streams.end() ? string{} : stream->text);
+            merge(content);
+            if (stream != streams.end()) streams.erase(stream);
             if (!record.history.rows.empty()) {
                 record.person.last.clear();
                 appendLimited(record.person.last, record.history.rows.back().value, 160);
@@ -932,13 +1150,18 @@ struct Projection {
         const auto &data = get(value, "data");
         const auto &location = get(value, "location");
         const auto time = integer(value, "created");
+        const auto sequence = integer(get(value, "durable"), "seq");
         if (!data.is_object()) return;
         if (type == "project.updated") {
             project(data);
             return;
         }
-        if (type == "session.created") {
-            if (!find(text(data, "sessionID"))) session(data, location, true, time);
+        if (type == "session.created" || type == "session.forked") {
+            auto *record = find(text(data, "sessionID"));
+            if (!record) record = session(data, location, true, time);
+            if (record && type == "session.forked") {
+                provenance(*record, text(data, "parentID"), get(data, "boundary"));
+            }
             return;
         }
         const auto &form = get(data, "form");
@@ -997,16 +1220,28 @@ struct Projection {
         } else if (type == "session.inbox.enqueued") {
             addInbox(*record, text(data, "inboxID"), get(data, "item"));
         } else if (type == "session.inbox.delivered" || type == "session.inbox.cancelled") {
-            removeInbox(*record, text(data, "inboxID"));
+            const auto item = text(data, "inboxID");
+            if (type == "session.inbox.delivered" && !settledInbox.contains({id, item}) &&
+                (!sequence || sequence > record->latestDelivery)) {
+                record->latestDelivery = std::max(record->latestDelivery, sequence);
+                const auto prompt = record->instructions.find(item);
+                const bool newUser = record->user.empty() ||
+                    (sequence && record->deliverySequence ? sequence > record->deliverySequence : time > record->asked);
+                if (item != record->user && newUser) record->acceptStep = false;
+                if (prompt != record->instructions.end() && !record->stale(item) &&
+                    (item == record->user || newUser))
+                    record->instruction(item, time, prompt->second, sequence);
+            }
+            removeInbox(*record, item);
         } else {
-            activity(*record, type, data);
+            activity(*record, type, data, sequence);
             return;
         }
         dirty = true;
     }
 
     // Starting or finishing work also invalidates the directory order.
-    void activity(Record &record, const string &type, const Json &data) {
+    void activity(Record &record, const string &type, const Json &data, int64_t sequence) {
         auto &p = record.person;
         if (type == "session.text.started" || type == "session.text.delta" || type == "session.text.ended") {
             streamText(record, type, data);
@@ -1027,6 +1262,9 @@ struct Projection {
             record.execution = Duty::Retrying;
             p.last = text(get(data, "error"), "message");
         } else if (type == "session.step.started") {
+            // Text events name a part, but only the durable step can place it after a delivery.
+            if (record.acceptStep && sequence > record.deliverySequence)
+                record.associate(text(data, "assistantMessageID"));
             if (p.running) start(record);
             p.agent = fallback(text(data, "agent"), p.agent);
             const auto model = modelID(get(data, "model"));
@@ -1126,7 +1364,7 @@ struct Projection {
         }
         if (!ok(reply.code)) {
             if (reply.code <= 0 && !readOnly(action.type)) {
-                notice("The connection failed. The result of " + action.type + " is unknown.", true);
+                notices.push_back(failure(action,"The connection failed. The result of "+action.type+" is unknown."));
                 return;
             }
             const string error = fallback(text(data, "message"), text(get(data, "error"), "message"));
@@ -1135,7 +1373,7 @@ struct Projection {
                 message += ": ";
                 appendLimited(message, error, 512);
             }
-            notice(std::move(message), true);
+            notices.push_back(failure(action,std::move(message)));
             return;
         }
         if (action.type == "interrupt") {
@@ -1143,6 +1381,17 @@ struct Projection {
             if (!interrupted.is_boolean()) notice("OpenCode did not confirm the interrupt.", true);
             else if (!interrupted.get<bool>()) notice("No execution was interrupted.", true);
             else notice("Execution interrupted.");
+            return;
+        }
+        if (action.type == "fork" && action.arg == "compare") {
+            const auto &copy = payload(data);
+            if (text(get(copy, "fork"), "sessionID") == action.id && text(copy, "id") != action.id) {
+                if (auto *record = session(copy); record && record->person.fork.source == action.id) {
+                    notices.push_back({"Session ready", {}, false, {}, record->person.id, action.id, state.epoch, action.option});
+                    return;
+                }
+            }
+            notices.push_back(failure(action,"OpenCode did not confirm the fork. Check the session list."));
             return;
         }
         if (action.type == "create" || action.type == "child" || action.type == "fork") {
@@ -1182,7 +1431,8 @@ struct Projection {
             if (!staging || (packet.code != 0 && !ok(packet.code))) return;
             // A session can start after its page of the inventory was read.
             for (const auto &value : buffered) {
-                if (text(value, "type") == "session.created") event(value);
+                const auto type = text(value, "type");
+                if (type == "session.created" || type == "session.forked") event(value);
             }
             if (active.is_object()) {
                 for (auto it = active.begin(); it != active.end(); ++it) {
@@ -1261,6 +1511,7 @@ struct Projection {
             if (packet.type == "diff") updateDiff(*record, data);
             if (packet.type == "inbox" && data.is_array()) {
                 record->person.inbox.clear();
+                record->instructions.clear();
                 for (const auto &item : data) addInbox(*record, text(item, "id"), item);
                 dirty = true;
             }
@@ -1289,8 +1540,9 @@ struct Projection {
         const auto *record = find(command.id);
         if (!record || record->person.run != run) return false;
         const auto &p = record->person;
+        if (checksDirectory(command.type) && p.directory != command.extra) return false;
         if (command.type == "restore") return p.archived;
-        if (p.archived && !readOnly(command.type)) return false;
+        if (p.archived && (comparisonRead(command) || !readOnly(command.type))) return false;
         if (command.type == "interrupt") return p.running;
         if (command.type == "cancel") return std::ranges::find(p.inbox, command.arg, &Item::id) != p.inbox.end();
         if (command.type == "answer" || command.type == "permission") {
@@ -1307,6 +1559,8 @@ struct Projection {
             if (readOnly(packet.type) && entry.second.run != run) return false;
             if (packet.type == "messages" && other.type == "inspect") return true;
             if (other.type != packet.type) return false;
+            // A comparison tag routes the reply. It does not change the fork request.
+            if (packet.type == "fork") return true;
             if (packet.type == "permission" || packet.type == "answer" || packet.type == "cancel")
                 return other.arg == packet.arg;
             return other.data == packet.data && other.arg == packet.arg &&
@@ -1319,7 +1573,7 @@ struct Projection {
         Packet packet{type, std::move(command.id), std::move(command.data), std::move(command.arg),
                       std::move(command.extra), std::move(command.option), command.epoch};
         const auto invalid = [&](string message) {
-            notice(std::move(message), true);
+            notices.push_back(failure(packet,std::move(message)));
             return Packet{};
         };
         if (!complete || packet.epoch != state.epoch) return invalid("This office observation is no longer current.");
@@ -1391,16 +1645,36 @@ struct Projection {
         });
         for (const auto *record : primary) {
             const auto &p = record->person;
-            roots.push_back({projectKey(p), p.id});
+            roots.push_back({string(p.department()), p.id});
         }
         directory.allocate(state.serverKey, roots, shared);
         for (size_t i = 0; i < roots.size(); ++i) primary[i]->person.slot = roots[i].slot;
         layoutDirty = false;
     }
 
+    static void indexForks(Snapshot &result, const vector<Record *> &sorted) {
+        vector<Person *> copies;
+        for (auto *record : sorted) {
+            auto &p = record->person;
+            if (p.fork.source.empty()) continue;
+            p.fork.position = 0;
+            if (!p.archived) copies.push_back(&p);
+        }
+        std::ranges::sort(copies, [](const Person *a, const Person *b) {
+            return std::tie(a->created, a->id) > std::tie(b->created, b->id);
+        });
+        for (auto *p : copies) {
+            auto &group = result.forks[p->fork.source];
+            if (group.empty()) result.forkSources.push_back(p->fork.source);
+            p->fork.position = group.size();
+            group.push_back(p->id);
+        }
+    }
+
     void updateDetails(Snapshot &live, Snapshot *offline) {
         for (const auto &id : details) {
             auto &record = records.at(id);
+            record.publishAnswer();
             if (record.person.requests.empty()) record.person.duty = record.execution;
             const auto index = live.byId.at(id);
             auto &person = live.people[index];
@@ -1422,6 +1696,8 @@ struct Projection {
                 result->order = previous->order;
                 result->landings = previous->landings;
                 result->history = previous->history;
+                result->forks = previous->forks;
+                result->forkSources = previous->forkSources;
                 result->attention = previous->attention;
                 result->working = previous->working;
                 result->standby = previous->standby;
@@ -1434,9 +1710,13 @@ struct Projection {
         if (selected.empty() && find(launchSession)) selected = launchSession;
         if (find(selected)) result->preferred = selected;
         vector<Record *> sorted;
-        for (auto &[id, record] : records) sorted.push_back(&record);
+        for (auto &[id, record] : records) {
+            record.publishAnswer();
+            sorted.push_back(&record);
+        }
         std::ranges::sort(sorted, [](const Record *a, const Record *b) { return a->person.id < b->person.id; });
         assignSuites(sorted);
+        indexForks(*result, sorted);
         if (directory.unavailable() && !directoryWarned) {
             notice("Office state is unavailable. New addresses and pins can be lost when the office closes.", true);
             directoryWarned = true;
@@ -1530,7 +1810,7 @@ struct Projection {
                     p.desk = candidate++;
                     used.insert(p.desk);
                 }
-                p.address = root->person.address + " · Desk " + std::to_string(p.desk);
+                p.address = "Desk " + std::to_string(p.desk) + " in " + root->person.address;
             } else {
                 p.address = "Off duty";
             }
@@ -1561,15 +1841,14 @@ struct Projection {
             }
             result->order.push_back(p.id);
             if (p.root==p.id && p.slot>=0)
-                floors.try_emplace(LiftStop{projectKey(p),p.slot/6},p.id);
+                floors.try_emplace(LiftStop{string(p.department()),p.floorIndex()},p.id);
             if (attention(*record)) result->attention.push_back(p.id);
             else if (p.running) result->working.push_back(p.id);
             else result->standby.push_back(p.id);
         }
         for (const auto &[stop,id]:floors) {
             const auto &p=*result->find(id);
-            result->landings.push_back({stop,id,fallback(p.project,"Administration")+"  /  "+
-                (stop.number<9 ? "0" : "")+std::to_string(stop.number+1)});
+            result->landings.push_back({stop,id,fallback(p.project,"Administration")});
         }
         dirty = false;
         return result;
@@ -1599,11 +1878,12 @@ struct Runtime::Impl {
     std::deque<Work> incoming;
     std::deque<Packet> outgoing;
     std::deque<Notice> notices;
+    std::deque<Notice> comparisonResults;
     std::shared_ptr<const Snapshot> published, disconnectedView;
     size_t packetCount = 0, packetBytes = 0, commandCount = 0;
     int64_t newestEpoch = 0;
-    bool connected = false, stopping = false, processing = false;
-    std::atomic<bool> finished = false;
+    bool connected = false, processing = false;
+    std::atomic<bool> stopping = false, finished = false;
     std::thread worker;
 
     explicit Impl(const Options &options)
@@ -1618,6 +1898,11 @@ struct Runtime::Impl {
     }
 
     void addNotice(Notice notice) {
+        if (!notice.source.empty()) {
+            if (options.training || (connected && notice.epoch == newestEpoch))
+                comparisonResults.push_back(std::move(notice));
+            return;
+        }
         if (notices.size() == MaxNotices) notices.pop_front();
         notices.push_back(std::move(notice));
     }
@@ -1658,6 +1943,7 @@ struct Runtime::Impl {
         if (packet.type == "begin" || packet.type == "offline") {
             newestEpoch = packet.epoch;
             connected = packet.type == "begin";
+            comparisonResults.clear();
             if (commandCount) addNotice({"Connection changed before the queued actions were sent.", {}, true});
             dropped.swap(incoming);
             packetCount = packetBytes = commandCount = 0;
@@ -1674,16 +1960,31 @@ struct Runtime::Impl {
         changed.notify_all();
     }
 
-    bool workday() const { return options.training && options.scenario == "workday"; }
+    bool workday() const {
+        return options.training && (options.scenario == "workday" || !options.capture.empty());
+    }
 
     void enqueue(Work action, size_t bytes) {
         constexpr size_t MaxInput = 1024 * 1024;
         {
             std::lock_guard guard(lock);
             if (stopping) return;
+            const auto *command = std::get_if<Command>(&action);
+            if (command && comparisonRead(*command) && bytes <= MaxInput) {
+                const auto queued = std::ranges::find_if(incoming, [&](const Work &entry) {
+                    const auto *read = std::get_if<Command>(&entry);
+                    return read && comparisonRead(*read) && read->epoch == command->epoch &&
+                           read->option == command->option;
+                });
+                if (queued != incoming.end()) {
+                    incoming.erase(queued);
+                    --commandCount;
+                }
+            }
             if (bytes > MaxInput || commandCount == MaxCommands) {
-                addNotice({bytes > MaxInput ? "This office action is too large." : "The office action queue is full.",
-                           {}, true});
+                const string reason=bytes>MaxInput ? "This office action is too large." : "The office action queue is full.";
+                if (command) addNotice(Projection::failure(*command,reason));
+                else addNotice({reason,{},true});
                 return;
             }
             ++commandCount;
@@ -1693,6 +1994,8 @@ struct Runtime::Impl {
     }
 
     int take(Packet &packet, int timeoutMs) {
+        // A nonblocking consumer must still see shutdown while the worker holds the mailbox.
+        if (stopping) return -1;
         Packet next;
         {
             std::unique_lock guard(lock, std::defer_lock);
@@ -1700,7 +2003,8 @@ struct Runtime::Impl {
             else if (!guard.try_lock()) return 0;
             const auto available = [&] {
                 return connected && packetCount == 0 && !processing && !outgoing.empty() &&
-                       outgoing.front().epoch == newestEpoch;
+                       outgoing.front().epoch == newestEpoch &&
+                       (!comparisonRead(outgoing.front()) || commandCount == 0);
             };
             if (!stopping && !available()) {
                 if (timeoutMs <= 0) return 0;
@@ -1711,6 +2015,7 @@ struct Runtime::Impl {
             next = std::move(outgoing.front());
             outgoing.pop_front();
         }
+        if (checksDirectory(next.type)) next.extra.clear();
         packet = std::move(next);
         return 1;
     }
@@ -1763,7 +2068,16 @@ struct Runtime::Impl {
                     for (const auto &packet : training->tick(elapsed->count())) projection.accept(packet);
                     continue;
                 }
-                auto command = projection.command(std::move(std::get<Command>(entry)));
+                auto &action = std::get<Command>(entry);
+                if (comparisonRead(action) && action.epoch == projection.state.epoch) {
+                    std::erase_if(requests, [&](const Packet &queued) {
+                        if (!comparisonRead(queued) || queued.epoch != action.epoch ||
+                            queued.option != action.option) return false;
+                        projection.pending.erase(queued.serial);
+                        return true;
+                    });
+                }
+                auto command = projection.command(std::move(action));
                 if (command.type.empty()) continue;
                 if (training) {
                     for (const auto &reply : training->handle(command)) projection.accept(reply);
@@ -1773,7 +2087,7 @@ struct Runtime::Impl {
                     if (const auto pending = projection.pending.find(command.serial); pending != projection.pending.end())
                         projection.replyStatus(command, pending->second.formVersion, FormReply::Rejected, "The service request queue is full. Try again.");
                     projection.pending.erase(command.serial);
-                    projection.notice("The service request queue is full.", true);
+                    projection.notices.push_back(Projection::failure(command,"The service request queue is full."));
                 }
             }
             if (realTime) {
@@ -1794,7 +2108,8 @@ struct Runtime::Impl {
                                        "The session changed before this reply was sent. Review the current request.");
                 projection.pending.erase(pending);
                 if (packet.type != "inspect" && packet.type != "messages")
-                    projection.notice("The session, execution or request changed before the action was sent.", true);
+                    projection.notices.push_back(Projection::failure(packet,
+                        "The session, execution or request changed before the action was sent."));
                 return true;
             });
             // Report the first load without publishing partial records or copying the old office on reconnect.
@@ -1886,10 +2201,7 @@ void Runtime::post(Packet packet) { impl->post(std::move(packet)); }
 int Runtime::take(Packet &packet, int timeoutMs) { return impl->take(packet, timeoutMs); }
 void Runtime::stop() { impl->stop(); }
 
-bool Runtime::closing() const {
-    std::lock_guard guard(impl->lock);
-    return impl->stopping;
-}
+bool Runtime::closing() const { return impl->stopping; }
 
 bool Runtime::stopped() const { return impl->finished; }
 
@@ -1897,9 +2209,10 @@ bool Runtime::notice(Notice &notice) {
     Notice next;
     {
         std::lock_guard guard(impl->lock);
-        if (impl->notices.empty()) return false;
-        next = std::move(impl->notices.front());
-        impl->notices.pop_front();
+        auto &queue = impl->comparisonResults.empty() ? impl->notices : impl->comparisonResults;
+        if (queue.empty()) return false;
+        next = std::move(queue.front());
+        queue.pop_front();
     }
     notice = std::move(next);
     return true;

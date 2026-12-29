@@ -72,14 +72,14 @@ struct Fixture {
         std::abort();
     }
 
-    Notice notice() {
+    Notice notice(std::source_location where = std::source_location::current()) {
         Notice notice;
         const auto until = std::chrono::steady_clock::now() + 5s;
         do {
             if (runtime.notice(notice)) return notice;
             std::this_thread::yield();
         } while (std::chrono::steady_clock::now() < until);
-        std::cerr << "Timed out waiting for an office notice\n";
+        std::cerr << "Timed out waiting for an office notice at " << where.file_name() << ":" << where.line() << "\n";
         std::abort();
     }
 
@@ -154,8 +154,8 @@ void inventory() {
     Fixture fixture;
     fixture.begin();
     fixture.wait([](const Snapshot &s) { return s.epoch == 1 && !s.online; });
-    fixture.runtime.post({"progress", {}, "Checking requests   3 / 10", {}, {}, {}, fixture.epoch});
-    auto progress = fixture.wait([](const Snapshot &s) { return s.connection == "Checking requests   3 / 10"; });
+    fixture.runtime.post({"progress", {}, "Checking requests: 3 of 10", {}, {}, {}, fixture.epoch});
+    auto progress = fixture.wait([](const Snapshot &s) { return s.connection == "Checking requests: 3 of 10"; });
     assert(!progress->online && progress->people.empty());
     fixture.post("projects", Json::array({
         {{"id", "prj_alpha"}, {"canonical", "/fixture/alpha"}, {"name", "Alpha"},
@@ -530,6 +530,335 @@ void permissionDecisions() {
     fixture.empty();
 }
 
+Json copySession(string id, int created, string source, string type = "through") {
+    auto copy = session(id, created);
+    copy["title"] = "Same title";
+    copy["fork"] = {{"sessionID", source}, {"boundary", {{"type", type}, {"messageID", "msg_cut"}}}};
+    return copy;
+}
+
+void forkDirectory() {
+    Fixture fixture;
+    const auto inventory = Json::array({session("source", 1), session("child", 2, "prj_alpha", "source"),
+        copySession("a", 3, "source"), copySession("b", 3, "source", "before"), copySession("c", 4, "a")});
+    fixture.begin("fork-directory");
+    fixture.post("sessions", envelope(inventory));
+    fixture.post("ready");
+    const auto initial = fixture.wait([](const Snapshot &s) { return s.online; });
+    assert(initial->forkSources == vector<string>({"a", "source"}));
+    assert(initial->forks.at("source") == vector<string>({"b", "a"}));
+    assert(initial->find("a")->fork.position == 1 && !initial->find("a")->fork.before);
+    assert(initial->find("b")->fork.before && initial->find("b")->fork.boundary == "msg_cut");
+    assert(initial->find("b")->parent.empty() && initial->find("b")->root == "b");
+    assert(initial->find("child")->fork.source.empty() && initial->find("child")->parent == "source");
+    fixture.emit("session.archived", "b");
+    fixture.emit("session.deleted", "source");
+    auto fork = fixture.event("session.forked", "d", {{"parentID", "source"},
+        {"boundary", {{"type", "through"}, {"messageID", "msg_event"}}}});
+    fork["created"] = 5;
+    fixture.post("event", fork);
+    const auto updated = fixture.wait([](const Snapshot &s) { return s.find("d") != nullptr; });
+    assert(!updated->find("source") && updated->find("d")->parent.empty());
+    assert(updated->find("d")->fork.boundary == "msg_event");
+    assert(updated->forkSources == vector<string>({"source", "a"}));
+    assert(updated->forks.at("source") == vector<string>({"d", "a"}));
+    assert(updated->find("a")->fork.position == 1 && !updated->find("a")->answer);
+    fixture.offline();
+    ++fixture.epoch;
+    fixture.begin("fork-directory");
+    fixture.wait([](const Snapshot &s) { return s.epoch == 2; });
+    assert(fixture.runtime.view()->forks == updated->forks);
+    fixture.post("sessions", envelope(inventory));
+    fixture.post("event", fork);
+    fixture.post("ready");
+    const auto connected = fixture.wait([](const Snapshot &s) { return s.online && s.epoch == 2; });
+    assert(connected->forks.at("source") == vector<string>({"d", "b", "a"}));
+    assert(connected->find("a")->fork.position == 2 && !connected->find("a")->answer);
+}
+
+void forkActions() {
+    Fixture fixture;
+    fixture.begin("fork-actions");
+    fixture.post("sessions", envelope(Json::array({session("source", 1)})));
+    fixture.post("ready");
+    const auto initial = fixture.wait([](const Snapshot &s) { return s.online; });
+    int serial = 0;
+    const auto submit = [&] {
+        auto command = Command::forPerson("fork", *initial, *initial->find("source"), {}, "compare");
+        command.option = std::to_string(++serial);
+        fixture.runtime.submit(std::move(command));
+    };
+    const auto compare = [&] {
+        submit();
+        return fixture.take();
+    };
+    const auto copy = envelope(copySession("copy", 2, "source"));
+    const auto action = compare();
+    submit();
+    const auto duplicate = fixture.notice();
+    assert(duplicate.error && duplicate.source == "source" && duplicate.forkTag == "2");
+    fixture.result(action, copy);
+    const auto notice = fixture.notice();
+    assert(!notice.error && notice.visit.empty() && notice.fork == "copy");
+    assert(notice.source == "source" && notice.epoch == fixture.epoch && notice.forkTag == "1");
+    const auto created = fixture.wait([](const Snapshot &s) { return s.find("copy"); });
+    assert(created->preferred == initial->preferred && created->forks.at("source").front() == "copy");
+    fixture.result(action, copy);
+    fixture.result(compare(), envelope(copySession("wrong", 3, "other")));
+    const auto mismatch = fixture.notice();
+    assert(mismatch.error && mismatch.visit.empty() && mismatch.fork.empty() && mismatch.forkTag == "3");
+    assert(!fixture.runtime.view()->find("wrong"));
+    fixture.result(compare(), copy, 0);
+    const auto unknown = fixture.notice();
+    assert(unknown.error && unknown.source == "source" && unknown.forkTag == "4");
+    fixture.empty();
+    fixture.command(*initial, "fork", "source");
+    fixture.result(fixture.take(), envelope(copySession("ordinary", 4, "source")));
+    assert(fixture.notice().visit == "ordinary");
+    const auto lost = compare();
+    fixture.offline();
+    ++fixture.epoch;
+    fixture.begin("fork-actions");
+    fixture.post("sessions", envelope(Json::array({session("source", 1)})));
+    fixture.post("ready");
+    fixture.result(lost, copy);
+    fixture.emit("session.renamed", "source", {{"title", "Barrier"}});
+    const auto fresh = fixture.wait([](const Snapshot &s) {
+        return s.online && s.epoch == 2 && s.find("source")->title == "Barrier";
+    });
+    assert(!fresh->find("copy") && fresh->forks.empty());
+    Notice stale;
+    while (fixture.runtime.notice(stale)) assert(stale.fork.empty() && stale.visit.empty());
+    fixture.empty();
+}
+
+void comparisonNotices() {
+    Fixture fixture;
+    fixture.begin("comparison-notices");
+    fixture.post("sessions", envelope(Json::array({session("source", 1)})));
+    fixture.post("ready");
+    const auto initial = fixture.wait([](const Snapshot &s) { return s.online; });
+    auto action = Command::forPerson("fork", *initial, *initial->find("source"), {}, "compare");
+    action.option = "confirmation";
+    fixture.runtime.submit(action);
+    fixture.result(fixture.take(), envelope(copySession("copy", 2, "source")));
+    fixture.wait([](const Snapshot &s) { return s.find("copy"); });
+    for (int batch = 0; batch < 3; ++batch) {
+        for (int i = 0; i < 32; ++i) fixture.command(*initial, "visit", "source");
+        const auto title = std::to_string(batch);
+        fixture.emit("session.renamed", "source", {{"title", title}});
+        fixture.wait([&](const Snapshot &s) { return s.find("source")->title == title; });
+    }
+    const auto confirmation = fixture.notice();
+    assert(!confirmation.error && confirmation.fork == "copy" && confirmation.forkTag == action.option);
+    size_t count = 0;
+    Notice notice;
+    while (fixture.runtime.notice(notice)) {
+        assert(notice.source.empty() && notice.visit == "source");
+        ++count;
+    }
+    assert(count == 64);
+}
+
+void comparisonReads() {
+    Fixture fixture;
+    fixture.begin("comparison-reads");
+    Json people = Json::array({session("source", 1), copySession("right", 2, "source")});
+    for (int i = 0; i < 120; ++i) people.push_back(copySession("left" + std::to_string(i), i + 3, "source"));
+    fixture.post("sessions", envelope(people));
+    fixture.post("ready");
+    const auto initial = fixture.wait([](const Snapshot &s) { return s.online; });
+    const auto read = [&](const string &id, string side) {
+        auto action = Command::forPerson("messages", *initial, *initial->find(id), {}, "compare");
+        action.option = std::move(side);
+        fixture.runtime.submit(std::move(action));
+    };
+    read("left0", "A");
+    const auto inFlight = fixture.take();
+    assert(inFlight.type == "messages" && inFlight.id == "left0");
+    read("right", "B");
+    for (int i = 0; i < 120; ++i) read("left" + std::to_string(i), "A");
+    fixture.emit("session.renamed", "source", {{"title", "Barrier"}});
+    fixture.wait([](const Snapshot &s) { return s.find("source")->title == "Barrier"; });
+    fixture.result(inFlight);
+    const auto right = fixture.take();
+    const auto left = fixture.take();
+    assert(right.type == "messages" && right.id == "right" && right.option == "B");
+    assert(left.type == "messages" && left.id == "left119" && left.option == "A");
+    fixture.empty();
+    Notice notice;
+    assert(!fixture.runtime.notice(notice));
+}
+
+void comparisonDirectory() {
+    Fixture fixture;
+    fixture.begin("comparison-directory");
+    fixture.post("sessions", envelope(Json::array({session("source", 1)})));
+    fixture.post("ready");
+    const auto initial = fixture.wait([](const Snapshot &s) { return s.online; });
+    const auto send = [&](const Snapshot &state, const string &verb, string path) {
+        auto action = Command::forPerson(verb, state, *state.find("source"),
+                                         verb == "queue" ? "The instruction" : "", "compare");
+        action.extra = std::move(path);
+        if (verb == "fork") action.option = "directory";
+        fixture.runtime.submit(std::move(action));
+    };
+    for (const string verb : {"fork", "queue"}) {
+        send(*initial, verb, "/fixture/old");
+        assert(fixture.notice().error);
+        fixture.empty();
+    }
+    send(*initial, "fork", "/fixture/alpha");
+    send(*initial, "queue", "/fixture/alpha");
+    fixture.emit("session.moved", "source", {{"location", {{"directory", "/fixture/beta"}}}});
+    const auto moved = fixture.wait([](const Snapshot &s) { return s.find("source")->directory == "/fixture/beta"; });
+    assert(fixture.notice().error && fixture.notice().error);
+    fixture.empty();
+    for (const string verb : {"fork", "queue"}) {
+        send(*moved, verb, "/fixture/beta");
+        const auto request = fixture.take();
+        assert(request.type == verb && request.extra.empty());
+        assert(request.data == (verb == "queue" ? "The instruction" : ""));
+    }
+}
+
+void forkAnswers() {
+    Fixture fixture;
+    const string id = "copy";
+    fixture.begin("fork-answers");
+    fixture.post("sessions", envelope(Json::array({copySession(id, 10, "source")})));
+    fixture.post("ready");
+    const auto initial = fixture.wait([](const Snapshot &s) { return s.online; });
+    assert(!initial->find(id)->answer);
+    const auto prompt = [](int at, string value) {
+        return Json{{"type", "user"}, {"id", "user" + std::to_string(at)},
+                    {"time", {{"created", at}}}, {"text", value}};
+    };
+    const auto reply = [](int at, string value) {
+        return Json{{"type", "assistant"}, {"id", "msg" + std::to_string(at)}, {"time", {{"created", at}}},
+            {"content", Json::array({{{"type", "tool"}, {"name", "Tool"}},
+                                     {{"type", "text"}, {"text", value}}})}};
+    };
+    int sequence = 0;
+    const auto check = [&](string question, string answer) {
+        const auto title = std::to_string(++sequence);
+        fixture.emit("session.renamed", id, {{"title", title}});
+        const auto state = fixture.wait([&](const Snapshot &s) { return s.find(id)->title == title; });
+        const auto result = state->find(id)->answer;
+        if (!result || result->prompt != question || result->text != answer)
+            std::cerr << "Unexpected fork answer at step " << sequence << ": "
+                      << (result ? result->prompt : "null") << " / "
+                      << (result ? result->text.substr(0, 40) : "null") << "\n";
+        assert(result && result->prompt == question && result->text == answer);
+        return result;
+    };
+    auto rows = Json::array({prompt(10, "Inherited"), reply(10, "Copied")});
+    const auto read = [&] {
+        Json newest = Json::array();
+        for (auto it = rows.rbegin(); it != rows.rend(); ++it) newest.push_back(*it);
+        fixture.post("messages", envelope(newest), id);
+    };
+    const auto durable = [&](string type, Json data, int64_t time, int64_t sequence) {
+        auto event = fixture.event(std::move(type), id, std::move(data));
+        event["created"] = time;
+        event["durable"] = {{"aggregateID", id}, {"seq", sequence}, {"version", 1}};
+        fixture.post("event", event);
+    };
+    fixture.emit("session.inbox.enqueued", id, {{"inboxID", "fork_notice"},
+        {"item", {{"type", "synthetic"}, {"payload", {{"text", "Fork notice"}}}}}});
+    read();
+    const auto blank = check("", "");
+    assert(!fixture.runtime.view()->find(id)->queuedInstruction);
+    assert(fixture.runtime.view()->find(id)->transcript.find("Copied") != string::npos);
+    fixture.emit("session.inbox.enqueued", id, {{"inboxID", "queued"},
+        {"item", {{"type", "user"}, {"payload", {{"text", "Test queue"}}}}}});
+    read();
+    assert(check("", "") == blank);
+    assert(fixture.runtime.view()->find(id)->queuedInstruction);
+    fixture.emit("session.inbox.cancelled", id, {{"inboxID", "queued"}});
+    check("", "");
+    assert(!fixture.runtime.view()->find(id)->queuedInstruction);
+    rows.push_back(prompt(12, "Question"));
+    rows.push_back(reply(12, "Start"));
+    rows.push_back(reply(13, ""));
+    read();
+    const auto held = check("Question", "Start");
+    fixture.emit("session.text.delta", id, {{"assistantMessageID", "msg12"}, {"ordinal", 0}, {"delta", "Sta"}});
+    check("Question", "Start");
+    fixture.emit("session.text.delta", id, {{"assistantMessageID", "msg12"}, {"ordinal", 0}, {"delta", "rt here"}});
+    read();
+    check("Question", "Start here");
+    assert(held->text == "Start");
+    fixture.emit("session.inbox.enqueued", id, {{"inboxID", "user14"},
+        {"item", {{"type", "user"}, {"payload", {{"text", "Next"}}}}}});
+    durable("session.inbox.delivered", {{"inboxID", "user14"}}, 14, 14);
+    durable("session.step.started", {{"assistantMessageID", "msg_unseen"}}, 13, 13);
+    durable("session.text.ended", {{"assistantMessageID", "msg_unseen"}, {"ordinal", 0}, {"text", "Late"}}, 16, 16);
+    fixture.emit("session.text.ended", id, {{"assistantMessageID", "msg12"}, {"ordinal", 0}, {"text", "Late"}});
+    read();
+    check("Next", "");
+    rows.push_back(prompt(14, "Next"));
+    durable("session.step.started", {{"assistantMessageID", "msg15"}}, 14, 15);
+    durable("session.text.ended", {{"assistantMessageID", "msg15"}, {"ordinal", 0}, {"text", "First part"}}, 17, 17);
+    durable("session.text.started", {{"assistantMessageID", "msg15"}, {"ordinal", 1}}, 18, 18);
+    fixture.emit("session.text.delta", id, {{"assistantMessageID", "msg15"}, {"ordinal", 1}, {"delta", "Second"}});
+    check("Next", "First part\n\nSecond");
+    auto parts = reply(15, {});
+    parts["content"] = Json::array({{{"type", "text"}, {"text", "First part"}},
+                                    {{"type", "tool"}, {"name", "Check"}},
+                                    {{"type", "text"}, {"text", ""}}});
+    rows.push_back(parts);
+    read();
+    check("Next", "First part\n\nSecond");
+    durable("session.text.ended", {{"assistantMessageID", "msg15"}, {"ordinal", 1}, {"text", "Second part"}}, 19, 19);
+    check("Next", "First part\n\nSecond part");
+    rows.push_back(prompt(16, "Last"));
+    read();
+    check("Last", "");
+    const string longText(32767, 'x');
+    rows.push_back(reply(17, longText + "é"));
+    read();
+    check("Last", longText);
+    auto stream = fixture.event("session.text.delta", id, {{"assistantMessageID", "msg19"}, {"ordinal", 0}, {"delta", "Early"}});
+    stream["created"] = 19;
+    fixture.post("event", stream);
+    rows.push_back(prompt(18, "Another"));
+    read();
+    check("Another", "");
+    rows.push_back(reply(19, ""));
+    read();
+    check("Another", "Early");
+    fixture.emit("session.text.ended", id, {{"assistantMessageID", "msg17"}, {"text", "Late"}});
+    check("Another", "Early");
+    fixture.emit("session.inbox.enqueued", id, {{"inboxID", "user16"},
+        {"item", {{"type", "user"}, {"payload", {{"text", "Last"}}}}}});
+    durable("session.inbox.delivered", {{"inboxID", "user16"}}, 16, 20);
+    check("Another", "Early");
+    rows.push_back({{"id", "msg_idle"}, {"type", "idle"}, {"outcome", "succeeded"}});
+    rows.push_back(reply(21, "Unrelated background response"));
+    read();
+    check("Another", "Early");
+}
+
+void forkBeforeBoundary() {
+    Fixture fixture;
+    fixture.begin("fork-before");
+    fixture.post("sessions", envelope(Json::array({copySession("copy", 5, "source", "before")})));
+    fixture.post("ready");
+    fixture.wait([](const Snapshot &s) { return s.online; });
+    fixture.post("messages", envelope(Json::array({
+        {{"id", "msg_copy_2"}, {"type", "assistant"}, {"time", {{"created", 5}}},
+         {"content", Json::array({{{"type", "text"}, {"text", "Copied reply"}}})}},
+        {{"id", "msg_copy_1"}, {"type", "user"}, {"time", {{"created", 5}}}, {"text", "Copied instruction"}}
+    })), "copy");
+    const auto state = fixture.wait([](const Snapshot &s) {
+        return s.find("copy")->transcript.find("Copied reply") != string::npos;
+    });
+    assert(state->find("copy")->fork.before);
+    const auto answer = state->find("copy")->answer;
+    assert(answer && answer->text.empty() && answer->prompt.empty());
+}
+
 void replyHistory() {
     Fixture fixture;
     const string id = "ses_history";
@@ -539,7 +868,7 @@ void replyHistory() {
     fixture.wait([](const Snapshot &s) { return s.online; });
     const auto history = [&](string value) {
         Json rows = Json::array({{{"id", "msg_user"}, {"type", "user"}, {"text", "Question"}}});
-        if (!value.empty()) rows.push_back({{"id", "msg_first"}, {"type", "assistant"},
+        if (!value.empty()) rows.insert(rows.begin(), Json{{"id", "msg_first"}, {"type", "assistant"},
             {"content", Json::array({{{"type", "text"}, {"text", value}}})}});
         fixture.post("messages", envelope(rows), id);
     };
@@ -582,6 +911,21 @@ void replyHistory() {
     fixture.post("ready");
     fixture.wait([](const Snapshot &s) { return s.online && s.epoch == 2; });
     assert(transcript().empty());
+    const string report = "<background-result kind=\"subagent\" id=\"fixture\">\nCheck: /office/a\nOK\n</background-result>";
+    const string partial = "<background-result kind=\"subagent\">\nStill working";
+    const string other = "<background-result kind=\"other\">\nText\n</background-result>";
+    fixture.post("messages", envelope(Json::array({
+        {{"id", "msg_other"}, {"type", "synthetic"}, {"text", other}},
+        {{"id", "msg_partial"}, {"type", "synthetic"}, {"text", partial}},
+        {{"id", "msg_result"}, {"type", "synthetic"}, {"text", report}},
+        {{"id", "msg_quoted"}, {"type", "user"}, {"text", report}}
+    })), id);
+    assert(transcript() == "You: " + report + "\n\nSubagent: Check: /office/a\nOK\n\nNote: " + partial + "\n\nNote: " + other);
+    fixture.emit("session.inbox.enqueued", id, {{"inboxID", "note"}, {"item",
+        {{"type", "synthetic"}, {"payload", {{"text", report}}}}}});
+    const auto inbox = fixture.wait([&](const Snapshot &s) { return !s.find(id)->inbox.empty(); });
+    assert(inbox->find(id)->inbox.front().label == "Subagent: Check: /office/a\nOK");
+    assert(!inbox->find(id)->queuedInstruction);
     fixture.post("messages", envelope(Json::array({{{"id", "msg_parts"}, {"type", "assistant"},
         {"content", Json::array({{{"type", "text"}, {"text", "Before"}},
                                  {{"type", "tool"}, {"name", "Check"}},
@@ -599,6 +943,7 @@ void snapshotUpdates() {
     fixture.post("ready");
     const auto initial = fixture.wait([](const Snapshot &s) { return s.online; });
     assert(initial->find(a)->transcript == "Assistant: A");
+    assert(initial->find(a)->answer->text == "A");
     assert(initial->order == vector<string>({a, b}));
 
     const auto append = [&](const string &id, string suffix, string expected) {
@@ -615,10 +960,12 @@ void snapshotUpdates() {
     const auto held = append(b, "2", "B2");
     assert(old.expired());
     assert(held->find(a)->transcript == "Assistant: A1");
+    assert(held->find(a)->answer->text == "A1");
     append(a, "3", "A13");
     append(b, "4", "B24");
     append(a, "5", "A135");
     assert(held->find(b)->transcript == "Assistant: B2");
+    assert(held->find(b)->answer->text == "B2");
     assert(initial->find(b)->transcript.empty());
 
     fixture.emit("session.tool.input.started", b, {{"id", "tool"}, {"name", "bash"}});
@@ -888,6 +1235,13 @@ int main() {
     inventory();
     actions();
     permissionDecisions();
+    forkDirectory();
+    forkActions();
+    comparisonNotices();
+    comparisonReads();
+    comparisonDirectory();
+    forkAnswers();
+    forkBeforeBoundary();
     replyHistory();
     snapshotUpdates();
     liveUpdates();

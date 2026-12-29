@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "cart.hpp"
 #include "mug.hpp"
 
 #include <iterator>
@@ -547,6 +548,184 @@ void extinguisher(Parts &p) {
     }
 }
 
+constexpr Color duckBlue = rgb(0x08777b);
+constexpr Color safetyYellow = rgb(0xffbf22);
+constexpr Color deepBlue = rgb(0x143540);
+
+void caster(Parts &p, V hub) {
+    const Q axle = rz(PI/2);
+    const float r = cart::wheelRadius;
+    p.loft({hub,axle},{{-.027f,.062f,.062f},{-.024f,.071f,.071f},{-.018f,r,r},
+                       {.018f,r,r},{.024f,.071f,.071f},{.027f,.062f,.062f}},rubber,F::Rubber,24,1);
+    p.cylinder(hub,.051f,.057f,silver,F::Brushed,axle,20);
+    p.cylinder(hub,.041f,.060f,duckBlue,F::Enamel,axle,20);
+    p.cylinder(hub,.023f,.069f,deepBlue,F::Gunmetal,axle);
+    for (float side : {-1.f,1.f}) {
+        const V bearing = hub+V{side*.039f,0,0};
+        p.box(bearing+V{0,.029f,-.038f},{.011f,.106f,.038f},silver,F::Brushed,.004f,rx(-.92f));
+        p.cylinder(bearing,.019f,.011f,silver,F::Brushed,axle,16);
+        p.cylinder(bearing,.014f,.014f,charcoal,F::Metal,axle);
+        p.cylinder(bearing,.011f,.020f,safetyYellow,F::Enamel,axle,6);
+    }
+    p.box(hub+V{0,.059f,-.081f},{.091f,.012f,.046f},silver,F::Brushed,.004f);
+    p.cylinder(hub+V{0,.069f,-.081f},.036f,.013f,charcoal,F::Gunmetal,identity,16);
+}
+
+// Raised lettering stays visible in the software preview and on either face of the crossbar.
+void cartBadge(Parts &p, Pose face) {
+    constexpr string_view rows[]{
+        " GGGG RRRR  U   U M   M BBBB   OOO ",
+        "G     R   R U   U MM MM B   B O   O",
+        "G     R   R U   U M M M B   B O   O",
+        "G GGG RRRR  U   U M M M BBBB  O   O",
+        "G   G R R   U   U M   M B   B O   O",
+        "G   G R  R  U   U M   M B   B O   O",
+        " GGGG R   R  UUU  M   M BBBB   OOO "
+    };
+    constexpr float pitch = .014f;
+    for (int i = 0; i < 7; ++i) {
+        const auto row = rows[i];
+        for (size_t j = 0; j < row.size();) {
+            if (row[j] == ' ') { ++j; continue; }
+            const auto start = j;
+            while (j < row.size() && row[j] != ' ') ++j;
+            const float x = (float(start+j)-float(row.size()))*.5f;
+            p.box(face.point({(x+.11f*(3-i))*pitch,(3-i)*pitch,0}),
+                  {(j-start)*pitch,pitch,.003f},paper,F::Enamel,0,face.rot);
+        }
+    }
+    for (float sign : {-1.f,1.f}) {
+        p.cylinder(face.point({sign*.295f,0,0}),.012f,.006f,silver,F::Brushed,
+                   compose(face.rot,rx(PI/2)),6);
+    }
+}
+
+void serviceBell(Parts &p) {
+    const V b = cart::bell;
+    p.cylinder(b+V{0,-.050f,0},.034f,.028f,deepBlue,F::Gunmetal,identity,20);
+    p.cylinder(b+V{0,-.034f,0},.060f,.011f,rubber,F::Rubber,identity,32);
+    p.cylinder(b+V{0,-.028f,0},.058f,.005f,safetyYellow,F::Enamel,identity,32);
+    p.cylinder(b+V{0,-.024f,0},.026f,.014f,silver,F::Chrome);
+    p.loft({b,identity},{{-.021f,.055f,.055f},{-.018f,.057f,.057f},{-.013f,.055f,.055f},
+                         {.002f,.052f,.052f},{.017f,.043f,.043f},{.026f,.029f,.029f},
+                         {.030f,.012f,.012f}},rgb(0xee3425),F::Enamel,32,1);
+    p.cylinder(b+V{0,.031f,0},.013f,.006f,charcoal,F::Gunmetal);
+    p.cylinder(b+V{0,.039f,0},.007f,.014f,silver,F::Chrome);
+    p.cylinder(b+V{0,.047f,0},.019f,.007f,silver,F::Chrome,identity,20);
+    p.ball(b+V{0,.051f,0},{.037f,.012f,.037f},safetyYellow,F::Enamel,identity,16);
+}
+
+void grumboCart(Parts &p) {
+    constexpr float deck = cart::deck;
+    constexpr V bar = cart::handle;
+    p.box({0,deck-.055f,0},{.896f,.086f,1.330f},duckBlue,F::Enamel,.018f);
+    p.box({0,deck-.014f,0},{.888f,.016f,1.321f},silver,F::Brushed,.007f);
+    p.box({0,deck-.007f,-.033f},{.816f,.010f,1.234f},rubber,F::Rubber,.004f);
+    for (int i = -15; i <= 15; ++i)
+        p.box({i*.025f,deck-.002f,-.033f},{.016f,.004f,1.208f},charcoal,F::Rubber,.002f);
+
+    for (float side : {-1.f,1.f}) {
+        const float x = side*cart::rail;
+        p.box({side*.214f,deck-.055f,-.665f},{.123f,.043f,.005f},deepBlue,F::Gunmetal,.002f);
+        for (int i = -1; i <= 1; ++i)
+            p.box({side*.214f+i*.034f,deck-.055f,-.669f},{.024f,.028f,.002f},
+                  safetyYellow,F::Tape,0,rz(side*.45f));
+        for (float end : {-1.f,1.f}) {
+            caster(p,{side*cart::wheel.x,cart::wheel.y,end*cart::wheel.z});
+            p.box({side*.439f,deck-.053f,end*.583f},{.022f,.075f,.155f},rubber,F::Rubber,.010f);
+            p.box({side*.367f,deck-.053f,end*.658f},{.154f,.075f,.024f},rubber,F::Rubber,.011f);
+        }
+        p.box({x,deck+.026f,0},{.048f,.088f,1.289f},duckBlue,F::Enamel,.012f);
+        p.box({x,deck+.063f,0},{.051f,.014f,1.279f},safetyYellow,F::Enamel,.006f);
+        p.box({side*.445f,deck+.016f,0},{.006f,.048f,1.190f},deepBlue,F::Enamel);
+        for (int i = -7; i <= 7; ++i)
+            p.box({side*.448f,deck+.016f,i*.076f},{.002f,.041f,.035f},safetyYellow,F::Tape,0,rx(.55f));
+
+        const float post = side*.365f;
+        p.box({post,deck+.038f,bar.z},{.084f,.116f,.096f},deepBlue,F::Gunmetal,.010f);
+        p.cylinder({post,deck+.093f,bar.z},.036f,.029f,safetyYellow,F::Enamel,identity,16);
+        p.rod({post,deck+.095f,bar.z},{post,bar.y,bar.z},.024f,silver,F::Brushed,16);
+        p.ball({post,bar.y,bar.z},{.064f,.064f,.064f},duckBlue,F::Enamel,identity,16);
+        p.cylinder({post,bar.y-.039f,bar.z},.028f,.046f,duckBlue,F::Enamel);
+        for (float y : {deck+.018f,deck+.068f})
+            p.cylinder({post,y,bar.z+.048f},.012f,.009f,silver,F::Brushed,rx(PI/2),6);
+        p.cylinder(bar+V{side*.218f,0,0},.029f,.226f,rubber,F::Rubber,rz(PI/2),20);
+        for (int i = -4; i <= 4; ++i)
+            p.cylinder(bar+V{side*.218f+i*.022f,0,0},.030f,.005f,charcoal,F::Rubber,rz(PI/2),20);
+        for (float grip : {.102f,.334f})
+            p.cylinder(bar+V{side*grip,0,0},.031f,.013f,safetyYellow,F::Enamel,rz(PI/2),20);
+    }
+    p.box({0,deck+.036f,bar.z},{.736f,.105f,.068f},duckBlue,F::Enamel,.012f);
+    p.box({0,deck+.083f,bar.z},{.678f,.016f,.071f},safetyYellow,F::Enamel,.006f);
+    p.box({0,deck+.036f,bar.z+.034f},{.258f,.078f,.006f},deepBlue,F::Enamel,.002f);
+    p.froment({{0,deck+.036f,bar.z+.038f},identity},.208f);
+    p.cylinder(bar,.022f,.734f,silver,F::Brushed,rz(PI/2),20);
+    const V sign = bar+V{0,-.166f,0};
+    p.box(sign,{.746f,.162f,.044f},duckBlue,F::Enamel,.013f);
+    p.box(sign,{.658f,.136f,.048f},deepBlue,F::Enamel,.008f);
+    cartBadge(p,{sign+V{0,0,.025f},identity});
+    cartBadge(p,{sign-V{0,0,.025f},ry(PI)});
+    serviceBell(p);
+}
+
+void jumper(Parts &p) {
+    constexpr Color lemon = rgb(0xffda19), wing = rgb(0xffb612), bill = rgb(0xff591b);
+    constexpr Color boot = rgb(0xd73542);
+    p.cylinder({0,-.303f,0},.184f,.034f,boot,F::Rubber,identity,32);
+    p.cylinder({0,-.282f,0},.155f,.014f,charcoal,F::Metal,identity,32);
+    p.cylinder({0,-.166f,0},.155f,.022f,boot,F::Enamel,identity,32);
+    p.cylinder({0,-.245f,0},.049f,.077f,charcoal,F::Metal);
+    p.cylinder({0,-.19f,0},.034f,.062f,silver,F::Chrome);
+    const auto coil = [](int i) -> V {
+        const float a = i*PI/10;
+        return {.113f*std::cos(a),-.28f+i*.0018f,.113f*std::sin(a)};
+    };
+    for (int i = 0; i < 60; ++i) p.rod(coil(i),coil(i+1),.012f,silver,F::Chrome);
+
+    p.ball({0,-.044f,-.044f},{.434f,.285f,.495f},lemon,F::Rubber,identity,28);
+    p.ball({0,.165f,.102f},{.318f,.31f,.31f},lemon,F::Rubber,identity,28);
+    p.ball({0,.01f,-.245f},{.19f,.126f,.207f},lemon,F::Rubber,rx(.62f),20);
+    p.ball({0,.109f,.26f},{.191f,.048f,.154f},bill,F::Rubber,identity,20);
+    p.ball({0,.125f,.265f},{.196f,.016f,.16f},rgb(0x812932),F::Rubber,identity,20);
+    p.ball({0,.142f,.26f},{.21f,.048f,.174f},bill,F::Rubber,identity,20);
+    for (float side : {-1.f,1.f}) {
+        p.ball({side*.033f,.163f,.282f},{.013f,.006f,.023f},rgb(0xb63211),F::Rubber);
+        p.ball({side*.101f,.191f,.215f},{.048f,.061f,.05f},rubber,F::Plastic,identity,18);
+        p.ball({side*.105f,.202f,.236f},{.014f,.016f,.012f},WHITE,F::Plastic);
+        p.ball({side*.183f,-.041f,-.069f},{.109f,.149f,.304f},wing,F::Rubber,rx(.23f),20);
+        for (int i = 0; i < 3; ++i)
+            p.ball({side*.222f,-.063f+.032f*i,-.102f+.028f*i},
+                   {.035f,.04f,.149f},lemon,F::Rubber,rx(.32f));
+    }
+}
+
+void spool(Parts &p) {
+    constexpr Color blue = rgb(0x116c94), jacket = rgb(0x243241), copper = rgb(0xff7428);
+    const Q axle = rz(PI/2);
+    for (int i = -5; i <= 5; ++i)
+        p.loft({{.029f*i,0,0},axle},{{-.015f,.221f,.221f},{-.011f,.232f,.232f},
+            {0,.237f,.237f},{.011f,.232f,.232f},{.015f,.221f,.221f}},
+            i == 4 ? copper : jacket,F::Rubber,32,1);
+    for (float side : {-1.f,1.f}) {
+        const Pose face{{side*.184f,0,0},ry(side*PI/2)};
+        p.cylinder(face.point({0,0,-.012f}),.33f,.024f,charcoal,F::Gunmetal,axle,48);
+        p.cylinder(face.pos,.307f,.008f,blue,F::Enamel,axle,48);
+        ring(p,face.pos,.315f,.315f,.006f,silver,F::Brushed,40,axle);
+        p.cylinder(face.point({0,0,.009f}),.119f,.018f,silver,F::Brushed,axle,32);
+        p.cylinder(face.point({0,0,.019f}),.085f,.014f,charcoal,F::Gunmetal,axle,12);
+        p.cylinder(face.point({0,0,.027f}),.059f,.01f,rubber,F::Rubber,axle,24);
+        for (int i = 0; i < 8; ++i) {
+            const Pose spoke = face.at({},rz(i*PI/4));
+            const Color paint = i == 2 ? copper : silver;
+            p.box(spoke.point({0,.207f,.008f}),{.026f,.178f,.012f},paint,F::Brushed,.005f,spoke.rot);
+            for (float radius : {.102f,.28f})
+                p.cylinder(spoke.point({0,radius,.018f}),.012f,.012f,paint,F::Chrome,axle,6);
+        }
+        p.box(face.point({0,.202f,.019f}),{.222f,.077f,.01f},charcoal,F::Enamel,.004f,face.rot);
+        p.froment(face.at({0,.202f,.025f}),.186f);
+    }
+}
+
 struct Prop {
     string_view name;
     V size;
@@ -557,6 +736,8 @@ struct Prop {
 };
 
 constexpr Prop catalog[] = {
+    {springDuck,         {.49f,.64f,.70f},        2.4f,  jumper,       Use::None, Finish::Rubber},
+    {cableDrum,          {.432f,.66f,.66f},      18.f,   spool,        Use::None, Finish::Metal},
     {"Coffee mug",       {0.124f,0.104f,0.092f},  0.34f, deskMug,      Use::Coffee},
     {"Office chair",     {0.63f,1.03f,0.65f},    12.5f,  chair,        Use::Seat},
     {"Cardboard box",    {0.48f,0.344f,0.37f},    0.74f, cardboard,    Use::None, Finish::Paper},
@@ -579,6 +760,7 @@ constexpr Prop catalog[] = {
     {"Roller briefcase", {0.444f,0.408f,0.208f},  4.5f,  briefcase,    Use::None, Finish::Leather},
     {"Rubber duck",      {0.113f,0.117f,0.19f},   0.045f,duck,         Use::None, Finish::Rubber},
     {"Fire extinguisher",{0.215f,0.475f,0.16f},   6.4f,  extinguisher, Use::None, Finish::Metal},
+    {cart::name,         cart::size,               cart::mass, grumboCart, Use::Cart, Finish::Metal},
 };
 
 } // namespace
@@ -598,14 +780,22 @@ Entity makeProp(string_view name, string key, Pose centre) {
     entity.use = prop->use;
     entity.material = prop->material;
     entity.label = prop->name;
+    entity.model = prop->name;
     prop->build(entity.parts);
     return entity;
 }
 
-vector<string> propNames() {
+vector<string> printNames() {
     vector<string> names;
     names.reserve(std::size(catalog));
     for (const Prop &prop : catalog) names.emplace_back(prop.name);
+    return names;
+}
+
+vector<string> propNames() {
+    vector<string> names;
+    for (const Prop &prop : catalog)
+        if (prop.name != springDuck && prop.name != cableDrum) names.emplace_back(prop.name);
     return names;
 }
 

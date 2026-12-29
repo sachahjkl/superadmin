@@ -14,7 +14,7 @@ Rectangle button(int i) {
     const float w=GetScreenWidth(), h=GetScreenHeight();
     const float s=std::min(w/640,h/360);
     if (i<Left) {
-        const float x=i<2 ? 8+i*76 : i<4 ? 220+(i-2)*131 : 476+(i-4)*80;
+        const float x=i<2 ? 8+i*76 : i<4 ? 220+(i-2)*172 : 476+(i-4)*80;
         return {w*.5f+(x-320)*s,6*s,72*s,38*s};
     }
     return {w*.5f+(-312+78*(i-Left))*s,h-46*s,74*s,40*s};
@@ -174,7 +174,11 @@ void Game::deskHud() const {
         label(names[i],r.x+r.width*.5f,r.y+r.height*.5f,13*s,active || i==Done ? ink : WHITE);
     }
     label(std::to_string(std::lround(prefs.desk.height*8.2f))+" cm",w*.5f-133*s,25*s,12*s,gold);
-    label(std::to_string(frame.wall.number())+"/"+std::to_string(frame.wall.count()),w*.5f+2*s,25*s,12*s,gold);
+    const auto previous=button(Previous), next=button(Next);
+    const float left=previous.x+previous.width, room=next.x-left-8*s;
+    const auto page=frame.wall.pageLabel();
+    const float size=12*s*std::min(1.f,room/std::max(1.f,width(font,page,12*s)));
+    label(page,(left+next.x)*.5f,25*s,size,gold);
     if (readingMonitor) {
         label("Tap the screen to return",w*.5f,h-26*s,15*s,gold);
         return;

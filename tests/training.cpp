@@ -3,8 +3,11 @@
 #include <nlohmann/json.hpp>
 
 #include <cassert>
+#include <chrono>
+#include <cstdlib>
 #include <limits>
 #include <set>
+#include <thread>
 
 namespace {
 
@@ -211,6 +214,15 @@ void hiringAndCatalog() {
     send(office, "create", {}, "/training/foundry", {}, {}, "bogus", 400);
     send(office, "rename", lighting, "Stale", {}, {}, {}, 409, 0);
     assert(person(office, lighting).at("title") == "Night shift lighting");
+    const auto empty = body(send(office, "create", {}, "/training/weather", "New desk"), "result").at("data");
+    const string emptyID = empty.at("id");
+    assert(details(office, "messages", emptyID).empty());
+    const auto assigned = body(send(office, "rooms"), "rooms");
+    for (const string mode : {"", "compare"}) {
+        const auto refused = send(office, "fork", emptyID, {}, mode, {}, {}, 400);
+        assert(refused.size() == 1 && body(refused, "result").at("message").get<string>().find("no messages") != string::npos);
+        assert(body(send(office, "rooms"), "rooms") == assigned);
+    }
     const auto rootResult = send(office, "create", {}, "/training/instrument-shop/", "Gauge 7", "Check the zero.", "test");
     const auto root = body(rootResult, "result").at("data");
     const string rootID = root.at("id");
@@ -234,13 +246,23 @@ void hiringAndCatalog() {
     assert(person(office, childID).at("model").at("id") == "caliper-4");
     send(office, "model", childID, "gauge/absent", {}, {}, {}, 404);
 
-    const auto forkResult = send(office, "fork", lighting);
+    const auto forkResult = send(office, "fork", lighting, {}, "compare",
+                                 person(office, lighting).at("location").at("directory"), "42");
     const auto fork = body(forkResult, "result").at("data");
     const string forkID = fork.at("id");
     assert(fork.at("fork").at("sessionID") == lighting);
     assert(!fork.contains("parentID") && !fork.at("time").contains("busy"));
     assert(hasEvent(forkResult, "session.forked", forkID));
-    assert(details(office, "messages", forkID) == details(office, "messages", lighting));
+    const auto original = details(office, "messages", lighting);
+    auto inherited = details(office, "messages", forkID);
+    assert(inherited.size() == original.size());
+    const auto &boundary = fork.at("fork").at("boundary");
+    assert(boundary.at("type") == "through" && boundary.at("messageID") == original.back().at("id"));
+    for (size_t i = 0; i < original.size(); ++i) {
+        assert(inherited[i].at("id") != original[i].at("id"));
+        inherited[i]["id"] = original[i].at("id");
+        assert(inherited[i] == original[i]);
+    }
     assert(details(office, "diff", forkID) == details(office, "diff", lighting));
     const auto rooms = body(send(office, "rooms"), "rooms");
     assert(hasEvent(send(office, "rename", forkID, "New corridor study"), "session.renamed", forkID));
@@ -255,6 +277,100 @@ void hiringAndCatalog() {
     assert(body(send(office, "messages", forkID), "messages").at("data").is_array());
     send(office, "tower", forkID, {}, {}, {}, {}, 409);
     send(office, "inspect", "ses_missing", {}, {}, {}, {}, 404);
+}
+
+void compareForks() {
+    Options options;
+    options.training = true;
+    options.scenario = "workday";
+    Runtime runtime(options);
+    const auto wait = [&](auto ready) {
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        do {
+            auto view = runtime.view();
+            if (ready(*view)) return view;
+            std::this_thread::yield();
+        } while (std::chrono::steady_clock::now() < limit);
+        std::abort();
+    };
+    const auto command = [&](string verb, const string &id, string data = {}, string arg = {}) {
+        const auto view = runtime.view();
+        const auto &person = *view->find(id);
+        auto action = Command::forPerson(verb, *view, person, data, arg);
+        if (verb == "fork") action.option = "42";
+        runtime.submit(std::move(action));
+    };
+    const auto copy = [&](const string &source) {
+        const auto initial = runtime.view();
+        command("fork", source, {}, "compare");
+        Notice notice;
+        const auto state = wait([&](const Snapshot &s) {
+            while (runtime.notice(notice)) {
+                assert(!notice.error && notice.visit.empty());
+                if (!notice.fork.empty()) break;
+            }
+            return !notice.fork.empty() && s.find(notice.fork);
+        });
+        assert(notice.source == source && notice.epoch == state->epoch && notice.forkTag == "42");
+        assert(state->preferred == initial->preferred && state->people.size() == initial->people.size() + 1);
+        const auto &p = *state->find(notice.fork);
+        assert(p.fork.source == source && !p.fork.boundary.empty() && !p.fork.before);
+        assert(p.parent.empty() && !p.running && p.duty == Duty::Standby && p.inbox.empty());
+        assert(p.answer && p.answer->prompt.empty() && p.answer->text.empty());
+        assert(p.transcript == state->find(source)->transcript && !p.transcript.empty());
+        return p.id;
+    };
+
+    const string source = "ses_training02";
+    const auto initial = wait([](const Snapshot &s) { return s.online; });
+    assert(initial->forks.empty() && initial->find(source)->duty == Duty::Testing);
+    const auto left = copy(source);
+    const auto right = copy(source);
+    const auto pair = runtime.view();
+    assert(pair->forks.at(source).size() == 2 && left != right);
+    assert(pair->find(left)->title == pair->find(right)->title);
+    assert(pair->find(left)->fork.boundary == pair->find(right)->fork.boundary);
+    const string distance = "Estimate the stopping distance of a loaded cart.";
+    const string brake = "Design a brake for Grumbo’s cart.";
+    command("steer", left, distance);
+    command("queue", right, brake);
+    wait([&](const Snapshot &s) { return s.find(left)->running && s.find(right)->running; });
+    command("inspect", left);
+    command("inspect", right);
+    command("usage", right);
+    const auto working = wait([&](const Snapshot &s) { return s.find(right)->context.has_value(); });
+    for (const auto &id : {left, right}) {
+        const auto &p = *working->find(id);
+        assert(p.answer->prompt == (id == left ? distance : brake) && p.answer->text.empty());
+        assert(p.duty == Duty::Working && p.activity.empty());
+    }
+    runtime.advanceWorkday(9);
+    const auto finished = wait([&](const Snapshot &s) { return !s.find(left)->running && !s.find(right)->running; });
+    assert(finished->find(left)->answer->text.starts_with("Allow 1.5 m"));
+    assert(finished->find(right)->answer->text.starts_with("Fit a spring-applied brake"));
+    assert(finished->find(source)->running && finished->find(source)->transcript == initial->find(source)->transcript);
+    command("inspect", left);
+    command("inspect", right);
+    const auto nested = copy(left);
+    const auto inspected = runtime.view();
+    assert(inspected->find(nested)->fork.boundary != inspected->find(left)->fork.boundary);
+    assert(inspected->find(left)->answer->prompt == distance && inspected->find(right)->answer->prompt == brake);
+    assert(inspected->find(left)->answer->text == finished->find(left)->answer->text);
+    assert(inspected->find(right)->answer->text == finished->find(right)->answer->text);
+    const string freeText = "Check the wheels for flat spots.";
+    command("steer", nested, freeText);
+    runtime.advanceWorkday(9);
+    const auto last = wait([&](const Snapshot &s) {
+        return !s.find(nested)->running && s.find(nested)->answer->prompt == freeText;
+    });
+    assert(last->find(nested)->answer->text.find(freeText) != string::npos);
+    assert(last->find(left)->answer->prompt == distance && last->find(right)->answer->prompt == brake);
+    command("steer", left, brake);
+    const auto revised = wait([&](const Snapshot &s) { return s.find(left)->running; });
+    assert(revised->find(left)->answer->prompt == brake && revised->find(left)->answer->text.empty());
+    runtime.advanceWorkday(9);
+    const auto done = wait([&](const Snapshot &s) { return !s.find(left)->running; });
+    assert(done->find(left)->answer->text == done->find(right)->answer->text);
 }
 
 void clockPartitioning() {
@@ -286,5 +402,6 @@ int main() {
     inboxAndInterrupt();
     approvals();
     hiringAndCatalog();
+    compareForks();
     clockPartitioning();
 }

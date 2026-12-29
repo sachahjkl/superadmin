@@ -82,7 +82,11 @@ Use HTTPS or an encrypted private connection. Limit access to trusted devices.
 
 ## Work with a live session
 
-**Live actions change OpenCode.** Check the server in Dispatch and the session title in the inspector.
+Check the server in Dispatch and the session title in the inspector before you act.
+If the execution changes, review the new state. Choose **Use current execution** to keep editing the draft.
+If the folder changes, reopen the session.
+In **Live**, sending work, answering requests, managing sessions and interrupting execution act on OpenCode.
+Moving furniture or people, racing, using office toys and running lab experiments only affect the office.
 
 | Inspector tab | What you can do |
 | --- | --- |
@@ -90,19 +94,41 @@ Use HTTPS or an encrypted private connection. Limit access to trusted devices.
 | Changes | Review the session's file changes. |
 | Requests | Read the full request. Choose **Allow once** or **Reject**, or complete the requested form. |
 | Inbox | Review pending messages or cancel a queued item. |
-| Session | Rename, change agent or model, hire a child, copy, interrupt, archive or restore the session. |
+| Session | Rename, change agent or model, hire a child, copy, compare forks, interrupt, archive or restore the session. |
 
 Use **Hire** in Dispatch to create a session. Enter an absolute project directory on the server.
-At a desk, the in tray opens a queue draft. The copier asks for confirmation before it forks a session.
-On touch screens, **Done** keeps a draft. Use **Queue** or **Steer** to send it.
+At a desk, the in tray opens a draft. Select **Queue task** to send it.
+On touch screens, **Done** keeps the draft. Select the send button when the text is ready.
 
 Two tools can act immediately:
 
-- **Hands:** Press R or tap the note icon to prepare a note. With hands equipped, strike a nearby employee or tap Deliver.
-  This sends the note as a steer. Press Delete to discard a prepared note on desktop.
+- **Hands:** Press R or tap the note icon. Write a note and select **Prepare note**.
+  With **Hands** equipped, strike a nearby employee or tap **Deliver** to send the note as a steer.
+  Press Delete to discard a prepared note on desktop.
 - **Service pistol:** Hold the right mouse button or the left sights button over a running employee.
   When locked, left-click or tap Fire to interrupt that execution. Release aim to change targets.
   An interrupt keeps session history and queued input. An unaimed shot only affects the office.
+
+### Compare two session copies
+
+Choose a session with at least one message. Open it in the inspector and select **Session**, then **Forks**.
+At the copier, use **Copy current conversation**, then select **Compare forks**.
+To make a single copy, select **Confirm copy** instead.
+In the basement, follow the **FORKS** sign and use **Compare forks** on the big screen or the **COMPARE** button.
+If the room shows the wrong source, select **Change source**.
+
+1. Select **New fork A**, then **Create fork A**. Repeat with **New fork B** and **Create fork B**.
+   The copies keep the source conversation. They wait for instructions.
+2. Select **Write to A**, enter a prompt and select **Queue for A**. Repeat with **Write to B** and **Queue for B**.
+   To compare answers to the same question, enter the same prompt in both.
+3. Read each fork's latest instruction and reply side by side. The big screen shows the same comparison.
+4. To compare other copies, select **Choose** under A or B. Use the office address to distinguish identical titles.
+
+**New forks share the source folder.** Edits from either fork affect the same files.
+Before you send work, check the destination folder above the two columns.
+To read a long session name or path, select **Show details**. Select **Comparison** to return to the replies.
+Your draft stays open.
+To compare answers without changing files, ask each fork for a read-only analysis.
 
 ### Dictate a draft
 
@@ -119,18 +145,26 @@ Review the draft before sending it. **Cancel** discards the recording. Dictation
 
 | Action | Keyboard and mouse | Touch |
 | --- | --- | --- |
-| Move and look | WASD and mouse. Hold Shift to run. | Drag the lower-left stick. Push farther to run. Drag open space to look. |
-| Jump, crouch, fly through walls | Space, Ctrl, V | Jump, Crouch, Noclip |
+| Move and look | Use WASD to move. Move the mouse to look. Hold Shift to run. | Drag the lower-left stick. Push farther to run. Drag open space to look. |
+| Jump | Space | Jump |
+| Crouch | Ctrl | Crouch |
+| Fly through walls | V | Noclip |
 | Switch first and third person | F5 | Camera |
-| Use an object or inspect a session | E to use, T to inspect | Tap the action label or the Use or Inspect icon. |
-| Dispatch, next request, return | Tab, F, Backspace or Mouse 4 | Dispatch, Attention, Back |
+| Use an object | E | Tap its action label. |
+| Inspect a session | T | Inspect |
+| Open Dispatch | Tab | Dispatch |
+| Visit the next request | F | Attention |
+| Go back | Backspace or Mouse 4 | Back |
 | Check the time | Hold C. | Hold the watch. |
-| Choose equipment | Q, number keys 1–9 or wheel | Tools |
+| Open Equipment | Q | Tools |
+| Switch tools | Press 1–9 for the numbered tools. Scroll to cycle through all tools. | Select a tool in Equipment. |
 | Visit the executive office | F6 | Dispatch → Places → Executive office |
-| Sit on a chair or stand up | E to sit. Move to stand. | Tap Sit. Move to stand. |
-| Lift a chair or another object, then release it | G, then G again | Pick up, then Drop |
-| Rotate or throw a load | Hold E and move the mouse. Right-click to throw. | Drag Rotate or tap Throw. |
-| Settings and help | Esc and F1 | Settings → Help |
+| Sit down or get up | Press E to sit. Press E again or jump to get up. | Tap **Sit down** or **Ride chair**. Tap **Jump** to get up. |
+| Lift or drop an object | Press G to pick up. Press G again to drop. | Tap **Pick up** or **Drop**. |
+| Rotate a load | Hold E and move the mouse. | Hold **Rotate** and drag. |
+| Throw a load | Right-click. | Tap **Throw**. |
+| Open Settings | Esc | Settings |
+| Open Help | F1 | Settings → Help |
 
 In Dispatch, press / to search. Select a row with the arrow keys. Press Enter to visit or Space to inspect.
 Use Shift + 1–9 to pin a session. During play, use Alt + 1–9 to visit it. On touch, use **Set a pin**.
@@ -140,7 +174,7 @@ Use Shift + 1–9 to pin a session. During play, use Alt + 1–9 to visit it. On
 ### Travel and the executive office
 
 - **Passenger lift:** Press **Call**. Walk fully inside and clear the threshold.
-  Select an occupied floor with **−** or **+**, then press **Go**. Use **Open** to reopen the doors.
+  Select an occupied floor with **−** or **+**, then press **GO**. Use **OPEN** to reopen the doors.
   Press the burgundy **Executive office** button inside the car to ride upstairs.
   The crown outside the lift takes the express route.
 - **Express doors:** Equip the label maker. Right-click or tap **Destination** and select a session.
@@ -155,9 +189,31 @@ Use Shift + 1–9 to pin a session. During play, use Alt + 1–9 to visit it. On
 - **Gallery:** Enter the trophy room through the gilt doorway. The grandfather clock hides a second passage.
   Use the winding key to open it. Inside the bunker, use **Exit** to reopen it.
 
+### Grumbo’s cart
+
+Look near the lift for **Grumbo's cart**, or place one from **Equipment → Office props**.
+Stand behind the handle and press E or tap **Push cart**. Use W to roll forward and S to reverse.
+Turn with A and D or the mouse. On touch, use the stick to roll and turn.
+Hold Ctrl or **Crouch** to brake.
+Press E again or tap **Let go** to release the handle.
+
+To ask Grumbo to push the cart to the lift, aim at the cart and press B or tap **Call Grumbo**.
+You can also aim at its red bell and use **Ring for Grumbo**. Ring again to cancel, or take the handle yourself.
+Leave room for Grumbo to reach the handle and push.
+
+Use **Pick up** or the **Winch** to load furniture, boxes or fallen passengers.
+Fallen employees and Grumbo can ride if the deck supports them. They stay down while the cart supports them.
+Roll one upright cart all the way into the lift, with every part of the load inside.
+Let go before choosing a destination. Loose cargo or a blocked landing stops the ride.
+Employees visiting another staff floor return to their own department when you leave that floor without them.
+Moving a passenger changes neither the session’s address nor its work.
+
 ### Equipment and employees
 
 - **Employees:** Inspect a session at its desk or follow its employee into the aisle. Walking does not change the session.
+- **Balance:** With no note prepared, equip **Hands** and strike to see how employees catch their balance.
+  A seated employee can brace against the chair. A standing employee can take a step if there is room.
+  Give them time to recover, or land repeated slaps in quick succession to topple them.
 - **Desks:** Watch the employee type on a mechanical AZERTY keyboard. Each desk has a matching mouse and stitched mat.
   Look for French posters on Bézier curves, Hilbert curves, syntax trees and shortest paths. Larger offices have all four.
 - **Pump shotgun (8):** Fire a spread of pellets. Hold aim for a narrower spread.
@@ -181,6 +237,33 @@ Use Shift + 1–9 to pin a session. During play, use Alt + 1–9 to visit it. On
   Coffee speeds up his errands. Grumbo has no OpenCode session.
 
 The safety sign at HR counts full days since the last incident in this building. Training starts with a sample count.
+
+### Office toys and chair racing
+
+In **Equipment → Tools**, equip **Stapler**, **Rubber bands**, **Paper plane** or **Extinguisher**.
+Left-click or tap the main tool icon to fire staples, bounce bands off walls, throw a gliding plane or spray foam.
+Hold the main control for a continuous spray. Right-click or tap **Stow** to return to **Hands**.
+
+In the basement, follow **CHAIR CIRCUIT** to the Caster Cup. Press E or tap **Ride chair** on an upright office chair.
+Use W to roll forward and S to reverse. Use A and D to turn, Shift to sprint and Ctrl to brake.
+On touch, steer with the stick and push farther to sprint. Hold **Crouch** to brake.
+Press E or tap **Get off** to leave the chair. You can also jump off.
+Cross the start line, pass the numbered gates in order and cross the line again to finish.
+The timer shows your best lap. Getting off, leaving the course or teleporting cancels the lap.
+If the grid is clear, use **Return chair to grid** at the **RESET** button.
+
+### Research basement
+
+Inside the lift, press **R&D** to ride to the basement. Use the test hall controls to run these experiments:
+
+- **GRAVITY** cycles through Earth, lunar, zero and 1.8 g. In zero gravity, jump to rise and crouch to descend.
+- **MAGNET** cycles through attraction, repulsion and off. Try it with a metal prop.
+- **PORTALS** links the two doors. Walk or throw an object through one. Use the button again to turn them off.
+- **3D PRINTER:** Use **PREV** and **NEXT** to choose a model. Clear the bed, then press **PRINT**. Press it again to cancel.
+  Try the **Spring duck**, which bounces, and the **Froment cable drum**, which rolls and responds to the magnet.
+  Pick up a finished print to test it or load it onto the cart to take it upstairs.
+
+Follow **LIFT** back to the cabin. Select a staff floor and press **GO**.
 
 ## Diagnostics, graphics and sound
 

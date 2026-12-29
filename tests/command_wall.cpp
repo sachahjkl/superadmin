@@ -18,7 +18,7 @@ int main() {
         state.people.push_back(employee);
     }
     wall.update(state);
-    assert(wall.count()==4 && wall.number()==1);
+    assert(wall.count()==4 && wall.number()==1 && wall.pageLabel()=="Page 1 of 4");
     const int first=wall[0].assignment;
     assert(wall.subject(state,0,first)==&state.people[0]);
     Desk desk;
@@ -49,6 +49,7 @@ int main() {
     assert(wall.subject(state,0,wall[0].assignment)==&state.people[2]);
     wall.update(state,-1);
     assert(wall.number()==4 && wall[0].id=="ses_45" && wall[1].id.empty());
+    assert(wall.pageLabel()=="Page 4 of 4");
     const int last=wall[0].assignment;
     wall.update(state,1);
     assert(wall.number()==1 && !wall.subject(state,0,last));

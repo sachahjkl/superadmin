@@ -39,8 +39,22 @@ public:
     const vector<int> &activeMugs() const;
     void nearby(V centre, V halfExtent, vector<int> &objects, vector<int> &people) const;
     void moveObject(int index, Pose pose);
+    void translateObject(int index, V delta);
+    void translatePerson(int index, V delta);
+    void field(V centre, V halfExtent, float gravity, V magnet, float pull);
+    void driveChair(int index, V velocity, float yaw, float dt);
+    void driveCart(int index, V velocity, float yaw, float dt);
+    bool onCart(int employee) const;
+    struct Occupant {
+        HitKind kind;
+        int index;
+        V low, high;
+    };
+    void occupants(V centre, V halfExtent, vector<Occupant> &out) const;
     bool occupied(V centre,V halfExtent) const;
+    bool fixedOccupied(V centre,V halfExtent) const;
     bool canRestoreChair(int chair, int employee, Pose home) const;
+    bool clearChair(int chair, Pose home, int employee = -1) const;
     bool slideChair(int chair, int employee, Pose pose);
     void step(float dt);
     vector<Contact> contacts();

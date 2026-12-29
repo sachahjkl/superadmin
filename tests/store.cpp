@@ -600,6 +600,26 @@ void recordLimits() {
     assert(store.lastError().empty());
 }
 
+void cargoHandover() {
+    Store store(true);
+    const SavedFloor loaded{"south",{{"added/1","Office chair",{},{{0,.535f,2}}}}};
+    const SavedFloor empty{"north"};
+    store.saveAll({{loaded.key,loaded},{empty.key,empty}});
+    assert(store.lastError().empty());
+    SavedFloor received=loaded;
+    received.key=empty.key;
+    received.changes.front().prop.assign(129,'x');
+    store.saveAll({{loaded.key,{loaded.key}},{empty.key,received}});
+    assert(!store.lastError().empty());
+    expectFloor(store.read(loaded.key),loaded);
+    expectFloor(store.read(empty.key),empty);
+    received.changes=loaded.changes;
+    store.saveAll({{loaded.key,{loaded.key}},{empty.key,received}});
+    assert(store.lastError().empty());
+    expectFloor(store.read(loaded.key),{loaded.key});
+    expectFloor(store.read(empty.key),received);
+}
+
 void safetyBoard(TempState &temp) {
     temp.use("safety-board");
     constexpr int64_t start = 2200000000;
@@ -661,6 +681,7 @@ int main() {
     rejectedWrites();
     corruptReads(temp);
     recordLimits();
+    cargoHandover();
     safetyBoard(temp);
     badFile(temp);
     std::cout << "Store tests passed\n";

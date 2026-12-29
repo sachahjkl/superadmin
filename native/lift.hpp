@@ -3,11 +3,20 @@
 
 namespace office::lift {
 
-enum Button { Call, Previous, Next, Go, Office, Open };
+enum Button { Call, Previous, Next, Go, Office, Open, Research };
+enum class Deck { Staff, Executive, Research };
 enum class Phase { Closed, Opening, Open, Closing, Loading, Moving };
 
-inline constexpr V sill(bool executive) {
-    return executive ? V{0,0,45.55f} : V{-4.3f,0,14.35f};
+inline constexpr V sill(Deck deck) {
+    if (deck==Deck::Research) return {0,0,85};
+    if (deck==Deck::Executive) return {0,0,45.55f};
+    return {-4.3f,0,14.35f};
+}
+inline constexpr Deck deckAt(V point) {
+    return point.z>56 ? Deck::Research : point.z>26 ? Deck::Executive : Deck::Staff;
+}
+inline constexpr const char *prefix(Deck deck) {
+    return deck==Deck::Staff ? "amenities.lift." : deck==Deck::Executive ? "executive.lift." : "research.lift.";
 }
 inline bool inside(V p) {
     return std::abs(p.x)<1.17f && p.z>.30f && p.z<2.32f && p.y>0 && p.y<2.56f;
@@ -22,7 +31,7 @@ inline int index(const vector<Landing> &stops,const LiftStop &stop) {
 
 struct Car {
     Phase phase=Phase::Closed;
-    bool executive=false, toOffice=false;
+    Deck deck=Deck::Staff, target=Deck::Staff;
     LiftStop selected;
     float aperture=0, elapsed=0, duration=0;
     int start=0, end=0;
@@ -33,10 +42,10 @@ struct Car {
         elapsed=0;
         phase=Phase::Opening;
     }
-    void close(int from,int to,bool office) {
+    void close(int from,int to,Deck destination) {
         start=from;
         end=to;
-        toOffice=office;
+        target=destination;
         duration=2.2f+.62f*std::min(12,std::abs(end-start));
         elapsed=0;
         phase=Phase::Closing;

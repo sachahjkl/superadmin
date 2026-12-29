@@ -18,7 +18,7 @@ unsigned index(A action) { return static_cast<unsigned>(action); }
 
 bool hold(A action, Tool tool) {
     return action==A::Jump || action==A::Crouch || action==A::Watch || action==A::Rotate ||
-        (action==A::Primary && tool==Tool::Grab) || (action==A::Secondary && hasSights(tool));
+        (action==A::Primary && (tool==Tool::Grab || officeToy(tool))) || (action==A::Secondary && hasSights(tool));
 }
 
 bool inside(const TouchButton &button, Vector2 position) {
@@ -37,7 +37,7 @@ bool targeted(A action,Tool tool) {
 }
 
 bool trigger(A action, Tool tool) {
-    return action==A::Primary && hasSights(tool);
+    return action==A::Primary && (hasSights(tool) || officeToy(tool));
 }
 
 Icon icon(A action, const TouchContext &context, const TouchTarget &target) {
@@ -66,6 +66,9 @@ Icon icon(A action, const TouchContext &context, const TouchTarget &target) {
         case A::Primary:
             switch (context.tool) {
                 case Tool::Shotgun: case Tool::Cannon: case Tool::Pistol: return Icon::Shot;
+                case Tool::Stapler: case Tool::Band: return Icon::Shot;
+                case Tool::Plane: return Icon::Throw;
+                case Tool::Extinguisher: return Icon::Push;
                 case Tool::Grab: return Icon::Hook;
                 case Tool::Door: return Icon::Door;
                 case Tool::Coffee: return Icon::Mug;
@@ -73,6 +76,7 @@ Icon icon(A action, const TouchContext &context, const TouchTarget &target) {
                 default: return target.deliver ? Icon::Deliver : Icon::Hands;
             }
         case A::Secondary:
+            if (officeToy(context.tool)) return Icon::Hands;
             switch (context.tool) {
                 case Tool::Shotgun: case Tool::Cannon: case Tool::Pistol: return Icon::Aim;
                 case Tool::Grab: return context.lifting ? Icon::Throw : Icon::Push;
@@ -104,6 +108,8 @@ void drawButton(const Type &type, const TouchButton &button, A action,
     if (!target.count && shape==Icon::Pickup) label="Pick up";
     if (shape==Icon::Hook && context.lifting) label="Drop";
     if (shape==Icon::Throw) label="Throw";
+    if (officeToy(context.tool) && action==A::Secondary) label="Stow";
+    if (context.tool==Tool::Extinguisher && action==A::Primary) label="Spray";
     const float face=y+(down ? .065f : -.035f)*r;
     const float side=(label ? 1.34f : 1.73f)*r*(down ? .92f : 1.f);
     const Rectangle bounds{x-side*.5f,face-side*.5f-(label ? .20f*r : 0),side,side};
@@ -142,12 +148,14 @@ TouchLayout touchLayout(Vector2 screen, const TouchContext &context, const Touch
     const float s = std::min(screen.x/640,screen.y/360);
     layout.scale=s;
     layout.movement={0,screen.y-150*s,158*s,150*s};
+    // Reserve the header even when empty so a change of identity cannot move a choice.
+    layout.identity={screen.x*.5f-124*s,screen.y*.5f+17*s,248*s,36*s};
     // Keep both rows between the stick and the leftmost right-hand control.
     for (unsigned i=0;i<target.count;++i) {
         const bool single=i%2==0 && i+1==target.count;
         const float width=single ? 244 : 120;
         const float left=single ? -122 : i%2 ? 4 : -124;
-        layout.prompts[i]={screen.x*.5f+left*s,screen.y*.5f+(19+48*(i/2))*s,width*s,42*s};
+        layout.prompts[i]={screen.x*.5f+left*s,screen.y*.5f+(56+48*(i/2))*s,width*s,42*s};
     }
     auto place=[&](A action,float x,float y,float radius) {
         layout.buttons[index(action)]={{x<0 ? screen.x+x*s : x*s,y<0 ? screen.y+y*s : y*s},radius*s};
@@ -160,6 +168,10 @@ TouchLayout touchLayout(Vector2 screen, const TouchContext &context, const Touch
     place(A::Camera,-167,76,22);
     place(A::Back,-121,76,22);
     place(A::Noclip,-75,76,22);
+    if (context.pushing) {
+        place(A::Use,-49,-48,38);
+        return layout;
+    }
     if (!context.lifting) place(A::Watch,-29,76,22);
 
     if (context.throne) place(A::Arrange,-61,-192,31);

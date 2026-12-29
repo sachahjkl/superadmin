@@ -1,5 +1,6 @@
 #pragma once
 #include "physics.hpp"
+#include "balance.hpp"
 #include "detour.hpp"
 #include "keyboard.hpp"
 #include "avatar.hpp"
@@ -7,6 +8,7 @@
 #include "hands.hpp"
 #include "lighting.hpp"
 #include "grumbo.hpp"
+#include "research.hpp"
 #include "skinning.hpp"
 #include "robot.hpp"
 #include "visibility.hpp"
@@ -46,6 +48,7 @@ public:
     void saveSettings(const Settings &settings);
     SavedFloor read(const string &key) const;
     void save(const SavedFloor &floor);
+    void saveAll(const std::unordered_map<string,SavedFloor> &floors);
     Safety safety(const string &building, int64_t now, bool training) const;
     void saveSafety(const Safety &record);
     string lastError() const;
@@ -75,6 +78,7 @@ struct Recovery {
 struct Employee {
     std::array<V,BoneCount> sizes;
     Skeleton bones;
+    std::unique_ptr<Balance> balance;
     RobotDamage damage;
     std::optional<Recovery> recovery;
     std::optional<Detour> detour;
@@ -95,7 +99,7 @@ struct Employee {
     bool observed = false, connected = false, wasRunning = false, delegated = false;
 
     bool typing() const {
-        return initialized && connected && last==Duty::Working && !wasFallen && !recovery &&
+        return initialized && connected && last==Duty::Working && !wasFallen && !recovery && !balance &&
                stand==0 && gesture==1 && flinch==0;
     }
 
@@ -151,6 +155,10 @@ struct Floor {
     bool staffOnline = false;
     void indexDesks();
     Grumbo grumbo;
+    int pushing = -1, incoming = -1, raceChair = -1;
+    research::Bench bench;
+    vector<string> guests;
+    void resumeVisit(Floor &previous);
     std::shared_ptr<Safety> safety;
     int incidents = 0;
     bool lights = true;
@@ -209,12 +217,18 @@ struct Resources {
     Equipment equipment;
 };
 
+struct Delivery {
+    vector<Change> cargo;
+    vector<string> guests;
+};
+
 struct Job {
     std::shared_ptr<const Snapshot> state;
     string target;
     bool force = false;
     uint64_t signature = 0;
     uint64_t ticket = 0;
+    Delivery delivery{};
 };
 
 struct Capture {
@@ -240,7 +254,7 @@ public:
     std::unique_ptr<Resources> resources();
     void prepare(Job job);
     std::unique_ptr<Prepared> ready();
-    void save(SavedFloor floor);
+    void save(SavedFloor floor, std::optional<SavedFloor> landing = {});
     void save(Settings settings);
     void capture(Capture image);
     void discard(std::unique_ptr<Floor> floor);

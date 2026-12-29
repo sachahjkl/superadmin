@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "cart.hpp"
 #include "life.hpp"
 #include "monitor_arm.hpp"
 #include "sip.hpp"
@@ -155,8 +156,8 @@ vector<Shot> tour(const Level &level,bool panorama) {
         {"68-clock",lookAt({4.97f,2.34f,37.46f},{9.62f,2.61f,wingCentre}),64,Tool::Hands,false},
         {"69-bunker",lookAt({10.71f,1.65f,38.52f},{17,1.46f,wingCentre}),64,Tool::Hands,false},
         {"70-trophies",lookAt({-11.79f,1.61f,38.43f},{-17.4f,1.74f,wingCentre}),58,Tool::Hands,false},
-        {"lift-cabin",gaze({lift::sill(false)},{0,1.47f,-1.34f},{0,1.22f,1.5f}),82,Tool::Hands,false,false,Page::Closed,{},Moment::Cabin},
-        {"lift-travel",gaze({lift::sill(false)},{.06f,1.6f,.46f},{0,1.36f,2.18f}),65,Tool::Hands,false,false,Page::Closed,{},Moment::Ride},
+        {"lift-cabin",gaze({lift::sill(lift::Deck::Staff)},{0,1.47f,-1.34f},{0,1.22f,1.5f}),82,Tool::Hands,false,false,Page::Closed,{},Moment::Cabin},
+        {"lift-travel",gaze({lift::sill(lift::Deck::Staff)},{.06f,1.6f,.46f},{0,1.36f,2.18f}),65,Tool::Hands,false,false,Page::Closed,{},Moment::Ride},
         {"shotgun-pump",office,65,Tool::Shotgun,true,false,Page::Closed,{},Moment::Pump},
         {"shotgun-sights",office,48,Tool::Shotgun,true,false,Page::Closed,{},Moment::Aim},
         {"cannon-third",lookAt({-1.6f,1.62f,4.63f},{.53f,1.04f,-4.68f}),69,Tool::Cannon,true,false,Page::Closed,{},Moment::Chase},
@@ -183,7 +184,91 @@ vector<Shot> tour(const Level &level,bool panorama) {
         shots.push_back({name,employee->seat,65,Tool::Pistol,true,true,Page::Closed,station->id,moment});
     for (auto [name,moment]:{std::pair{"rise-brace",Moment::Brace},{"rise-plant",Moment::Plant},{"rise-stand",Moment::Stand}})
         shots.push_back({name,employee->seat,52,Tool::Hands,false,false,Page::Closed,station->id,moment});
+    const auto trolley=std::ranges::find(level.objects,"amenities.cart",&Entity::key);
+    if (trolley==level.objects.end()) throw std::runtime_error("The tour cannot find Grumbo's cart.");
+    const auto at=trolley->bounds.pose;
+    const auto drive=gaze(at,{0,1.09f,1.14f},{0,.37f,.16f});
+    const auto hall=lookAt({1.34f,1.88f,81},{-.22f,1.91f,70.2f});
+    const auto screen=lookAt({-23.55f,2.1f,74.5f},{-29.46f,2.325f,74.5f});
+    const auto booth=lookAt({-2.95f,1.68f,77.59f},{-2.95f,1.64f,75.4f});
+    const auto printer=lookAt({4.77f,1.53f,69.57f},{5.11f,1.43f,66.1f});
+    const auto chair=lookAt({14.1f,1.24f,77.5f},{14.1f,1.45f,67});
+    const auto wallTest=lookAt({-3.49f,1.62f,66.15f},{-4.39f,1.31f,62.2f});
+    const auto floorShot=[&](string name,Pose eye,float lens,Moment moment=Moment::Rest,
+                             Tool tool=Tool::Hands,bool hud=false,bool hands=false) {
+        shots.push_back({std::move(name),eye,lens,tool,hands,hud,Page::Closed,{},moment});
+    };
+    floorShot("cart-bell",gaze(at,{.31f,1.10f,1.29f},cart::bell),59,Moment::Rest,Tool::Hands,true);
+    floorShot("cart-handle",drive,74,Moment::PushCart,Tool::Hands,true,true);
+    floorShot("cart-touch",drive,74,Moment::PushTouch,Tool::Hands,true,true);
+    floorShot("cart-driver",gaze(at,{0,1.09f,1.14f},{0,.4f,-1.92f}),57,Moment::PushChase,Tool::Hands,false,true);
+    floorShot("cart-grumbo",gaze(at,{-1.87f,1.02f,-1.47f},{0,.21f,.31f}),48,Moment::Delivery);
+    floorShot("cart-load",gaze(at,{1.27f,1.29f,-1.42f},{0,.17f,.33f}),54,Moment::Loaded);
+    floorShot("lift-cargo",gaze({lift::sill(lift::Deck::Staff)},{.36f,1.26f,-1.13f},{0,.88f,1.3f}),62,Moment::Cargo);
+    floorShot("balance-ready",{},49,Moment::Ready);
+    floorShot("balance-guard",{},49,Moment::Guard);
+    floorShot("balance-step",{},49,Moment::Catch);
+    floorShot("lab-entrance",hall,71,Moment::Laboratory);
+    floorShot("lab-controls",booth,54,Moment::Rest,Tool::Hands,true);
+    floorShot("lab-portals",lookAt({-5.8f,1.72f,72.23f},{-10.83f,1.38f,69}),61);
+    floorShot("lab-magnet",lookAt({-2,1.71f,74.1f},{0,2.92f,71}),58);
+    floorShot("lab-printer",printer,59,Moment::Print);
+    floorShot("lab-duck",lookAt({7.43f,1.16f,67.64f},{6.5f,.98f,66}),43,Moment::Printed);
+    floorShot("lab-drum",lookAt({6.28f,.61f,70.26f},{5.5f,.29f,68.65f}),44);
+    floorShot("race-grid",lookAt({12.22f,1.39f,80},{14.48f,1.08f,75.04f}),63);
+    floorShot("race-start",chair,72,Moment::Race,Tool::Hands,true,true);
+    floorShot("race-gate",lookAt({17.6f,1.235f,65.1f},{22,1.6f,65.1f}),74,Moment::RaceTouch,Tool::Hands,true,true);
+    floorShot("race-pit",lookAt({27.8f,2.9f,83.8f},{18,1.32f,80}),68);
+    floorShot("race-reset",lookAt({13.44f,1.62f,80.82f},{11.76f,.86f,80.6f}),62,Moment::Rest,Tool::Hands,true);
+    floorShot("games-fold",hall,67,Moment::Rest,Tool::Plane,true,true);
+    floorShot("games-plane",hall,57,Moment::Launch,Tool::Plane,true,true);
+    floorShot("games-foam",wallTest,65,Moment::Launch,Tool::Extinguisher,true,true);
+    floorShot("games-band",wallTest,65,Moment::Launch,Tool::Band,true,true);
+    floorShot("games-stapler",wallTest,65,Moment::Launch,Tool::Stapler,true,true);
+    for (auto [name,page]:{std::pair{"dispatch-touch",Page::Dispatch},{"inspector-touch",Page::Inspect},
+                           {"tools-touch",Page::Tools},{"help-touch",Page::Help},{"copier-touch",Page::Copy}})
+        shots.push_back({name,office,65,Tool::Hands,false,false,page,employee->id,Moment::TouchMenu});
+    shots.push_back({"help",office,65,Tool::Hands,false,false,Page::Help});
+    shots.push_back({"copier",office,65,Tool::Hands,false,false,Page::Copy,employee->id});
+    shots.push_back({"forks-source",screen,65,Tool::Hands,false,false,Page::ChooseSource,"ses_training02",Moment::TouchMenu});
+    shots.push_back({"forks-empty",screen,65,Tool::Hands,false,false,Page::Forks,"ses_training02"});
+    shots.push_back({"forks-compare",screen,65,Tool::Hands,false,false,Page::Forks,"ses_training02",Moment::Compare});
+    shots.push_back({"forks-touch",screen,65,Tool::Hands,false,false,Page::Forks,"ses_training02",Moment::TouchMenu});
+    floorShot("forks-screen",screen,45);
+    floorShot("forks-room",lookAt({-16.2f,1.78f,78.5f},{-29.46f,1.98f,74.5f}),62,Moment::Rest,Tool::Hands,true,true);
     return shots;
+}
+
+bool Game::prepareComparison(const string &id) {
+    // Capture only synthetic replies. Wait for the worker after each creation and each pair of prompts.
+    if (!state->training || !options.training || options.capture.empty()) return false;
+    const auto *source=state->find(id);
+    if (!source || clock>nextStamp+8)
+        throw std::runtime_error("The training comparison did not finish at step "+std::to_string(scenarioStep));
+    const auto group=state->forks.find(id);
+    const size_t count=group==state->forks.end() ? 0 : group->second.size();
+    if (scenarioStep<2) {
+        if (count!=size_t(scenarioStep)) return false;
+        auto create=Command::forPerson("fork",*state,*source,{},"compare");
+        create.option="capture"+std::to_string(++scenarioStep);
+        service->submit(std::move(create));
+        service->advanceWorkday(.2);
+        return false;
+    }
+    if (count!=2) return false;
+    constexpr const char *tasks[]{"Estimate the stopping distance of a loaded cart.","Design a brake for Grumbo’s cart."};
+    for (int i:{0,1}) {
+        const auto *p=state->find(group->second[i]);
+        if (!p || p->id==id || p->fork.source!=id) throw std::runtime_error("Wrong training fork.");
+        if (scenarioStep==2) service->submit(Command::forPerson("queue",*state,*p,tasks[i]));
+        else if (!p->answer || p->answer->prompt!=tasks[i] || p->answer->text.empty() || p->running) return false;
+    }
+    if (scenarioStep==2) {
+        ++scenarioStep;
+        service->advanceWorkday(30);
+        return false;
+    }
+    return true;
 }
 
 void Game::capture() {
@@ -207,7 +292,9 @@ void Game::capture() {
         std::swap(prefs.desk.mounts[7].feed,prefs.desk.mounts[2].feed);
     }
     moveDesk(0,true);
+    if (s.moment==Moment::Compare && !prepareComparison(s.id)) return;
     if (menu.page()!=s.menu) {
+        if (s.moment==Moment::Compare) menu.clearForks();
         menu.close();
         if (s.menu!=Page::Closed) menu.open(s.menu,*state,s.id);
     }
@@ -238,13 +325,81 @@ void Game::capture() {
         if (!worker.recovery || worker.recovery->progress<phase) throw std::runtime_error("Missing recovery pose.");
         eye=gaze(feet,{-1.85f,1.24f,-1.69f},{0,.78f,-.19f});
     }
+    const bool pushing=s.moment==Moment::PushCart || s.moment==Moment::PushTouch || s.moment==Moment::PushChase;
+    const bool delivery=s.moment==Moment::Delivery || s.moment==Moment::Loaded;
+    const bool racing=s.moment==Moment::Race || s.moment==Moment::RaceTouch;
+    auto &physics=floor->physics;
+    Pose trolley;
+    if (s.moment==Moment::Cargo) {
+        trolley={lift::sill(lift::Deck::Staff)+V{0,-cart::floor,1.31f},ry(PI)};
+        spawn(cart::name,trolley);
+        spawn("Cardboard box",trolley.at({0,cart::deck+.174f,.17f}));
+        spawn(string(springDuck),trolley.at({0,cart::deck+.666f,.17f},ry(.36f)));
+        lift::Freight cargo;
+        if (!cargo.board(*floor,lift::Deck::Staff) || cargo.load.objects.size()!=3)
+            throw std::runtime_error("The training load cannot board the lift.");
+    } else if (pushing || delivery) {
+        const auto &objects=floor->level.objects;
+        const int i=int(std::ranges::find(objects,"amenities.cart",&Entity::key)-objects.begin());
+        if (!physics.present(i)) throw std::runtime_error("Missing tour cart.");
+        trolley=physics.object(i);
+        if (pushing) floor->pushing=i;
+        if (s.moment==Moment::Loaded) {
+            for (float z:{-.31f,.14f}) spawn("Cardboard box",trolley.at({0,cart::deck+.174f,z}));
+            spawn(string(springDuck),trolley.at({0,cart::deck+.665f,-.08f},ry(1.84f)));
+        }
+    }
+    if (s.moment>=Moment::Ready && s.moment<=Moment::Catch) {
+        constexpr float tick=1.f/120;
+        const string id="ses_training14";
+        const int i=int(floor->stationIndex.at(id));
+        auto &body=floor->staff[i];
+        const Pose feet{{.24f,0,9.11f},ry(.12f)};
+        eye=gaze(feet,{-1.44f,1.32f,-2.16f},{0,.92f,0});
+        body.bones=standingPose(*state->find(id),feet,.66);
+        Balance balance;
+        balance.start=body.bones;
+        balance.hit(Head,rotate(feet.rot,{91,47,73}));
+        const int ticks=s.moment==Moment::Ready ? 0 : s.moment==Moment::Guard ? 21 : 47;
+        for (int n=0;n<ticks;++n)
+            balance.advance(physics,i,eye.pos,feet,1,body.sizes,body.bones,tick);
+        physics.staff(i,body.bones,body.sizes);
+    }
+    auto &bench=floor->bench;
+    if (s.moment==Moment::Laboratory) {
+        bench.cycleGravity();
+        bench.cycleMagnet();
+        bench.toggle();
+        spawn(string(cableDrum),Pose{{5.5f,.33f,68.65f}});
+        spawn(string(cableDrum),Pose{{.12f,2.4f,71.5f},rz(.61f)});
+        spawn("Soda can",Pose{{-.64f,2.79f,71.2f},rz(-.46f)});
+        spawn("Office chair",Pose{{1.82f,1.52f,70.22f},rz(.75f)});
+    } else if (s.moment==Moment::Print) {
+        bench.progress=.62f;
+        ++bench.revision;
+    } else if (s.moment==Moment::Printed) {
+        bench.progress=-1;
+        ++bench.revision;
+        spawn(bench.name,Pose{research::bed+up*(bench.size.y*.5f+.01f),ry(-.25f)});
+    }
+    if (racing) {
+        seatIndex=floor->raceChair;
+        seated=true;
+        physics.moveObject(seatIndex,{{eye.pos.x,.515f,eye.pos.z},ry(s.moment==Moment::Race ? 0.f : -PI*.5f)});
+        if (s.moment==Moment::RaceTouch) {
+            lap.running=true;
+            lap.next=1;
+            lap.elapsed=3.12f;
+        }
+    }
     player.warp(eye);
-    if (s.moment==Moment::Cabin || s.moment==Moment::Ride) {
+    const bool cabin=s.moment==Moment::Cabin || s.moment==Moment::Ride || s.moment==Moment::Cargo;
+    if (cabin) {
         car.selected={floor->level.projectID,floor->level.floor};
         car.open();
         car.step(1,true);
         if (s.moment==Moment::Ride) {
-            car.close(lift::index(state->landings,car.selected),int(state->landings.size()),true);
+            car.close(lift::index(state->landings,car.selected),int(state->landings.size()),lift::Deck::Executive);
             car.step(1,true);
             car.step(.41f*car.duration,true);
         }
@@ -276,7 +431,8 @@ void Game::capture() {
     }
     if (s.moment==Moment::Spill) cup.jolt(1);
     muzzle=s.moment==Moment::Recoil ? .96f : 0.f;
-    thirdPerson=s.moment==Moment::Chase || s.moment==Moment::OutsideFire || s.moment==Moment::TeleportThird;
+    thirdPerson=s.moment==Moment::Chase || s.moment==Moment::PushChase ||
+                s.moment==Moment::OutsideFire || s.moment==Moment::TeleportThird;
     const bool personHit=s.moment==Moment::BodyHit || s.moment==Moment::HeadHit;
     if (personHit || s.moment==Moment::HipFire || s.moment==Moment::OutsideFire || s.moment==Moment::Spall) {
         if (!personHit && hit.kind!=HitKind::Wall) throw std::runtime_error("Missing surface for a pistol shot.");
@@ -336,6 +492,18 @@ void Game::capture() {
         if (s.moment==Moment::ExpressOpening) { use(); tickObjects(.34f); }
         if (s.moment==Moment::ExpressOpen) tickObjects(.3f);
     }
+    toys.clear();
+    if (s.moment==Moment::Launch) {
+        constexpr float tick=1.f/120;
+        prepareFrame(0);
+        const int ticks=tool==Tool::Extinguisher ? 57 : tool==Tool::Plane ? 11 : 8;
+        for (int n=0;n<ticks;++n) {
+            if (!n || (tool==Tool::Extinguisher && n%8==0)) launchToy();
+            stepToys(tick);
+            effects.update(tick);
+            attack=std::max(0.f,attack-tick);
+        }
+    }
     prepareFrame(tool==Tool::Coffee ? 1.f/60.f : 0.f);
     if (thirdPerson && !frame.avatar) throw std::runtime_error("No room for the chase camera.");
     if (!frame.avatar && !adjusting) frame.eye=eye;
@@ -355,6 +523,11 @@ void Game::capture() {
     auto &bones=floor->staff[g.index].bones;
     const auto previousJob=g.job;
     const auto previousBones=bones;
+    if (delivery) {
+        g.pushingCart=true;
+        const Pose feet=trolley.at({0,cart::floor,cart::handle.z+.43f});
+        bones=animateGrumbo(feet,.47f,.18f,1,g.job,0,.32f,0,&trolley);
+    }
     if (s.moment>=Moment::Profile && s.moment<=Moment::Reach) {
         const bool carry=s.moment==Moment::Carry, turn=s.moment==Moment::Turn, laugh=s.moment==Moment::Laugh;
         const bool bend=s.moment==Moment::Bending, reach=s.moment==Moment::Reach;
@@ -403,19 +576,21 @@ void Game::capture() {
         floor->physics.moveObject(mug,floor->objects[mug].home);
         floor->objects[mug].fill=PropState{}.fill;
     }
-    if (s.moment==Moment::Cabin || s.moment==Moment::Ride) {
+    if (cabin) {
         car={};
         slideLift();
     }
     bones=previousBones;
     g.job=previousJob;
     repairTarget=-1;
-    if (s.moment==Moment::Touch || s.moment==Moment::Chair || s.moment==Moment::Damage ||
+    g.pushingCart=false;
+    if (s.moment==Moment::PushTouch || s.moment==Moment::RaceTouch ||
+        s.moment==Moment::Touch || s.moment==Moment::Chair || s.moment==Moment::Damage ||
         s.moment==Moment::CommandPage || s.moment==Moment::Stamp) {
         const auto original=prefs.layout;
         prefs.layout=Settings::Layout::Touch;
         touch.update({float(GetScreenWidth()),float(GetScreenHeight())},
-                     {.tool=tool,.approved=approved,.throne=s.moment==Moment::CommandPage},{});
+                     {.tool=tool,.approved=approved,.throne=s.moment==Moment::CommandPage,.pushing=pushing},{});
         hud();
         touch.draw(renderer->type());
         prefs.layout=original;
@@ -424,8 +599,15 @@ void Game::capture() {
         deskHud();
         arrange(false);
     } else if (s.overlay) hud();
+    floor->pushing=-1;
+    if (racing) {
+        seatIndex=-1;
+        seated=false;
+        lap.cancel();
+    }
     if (s.menu!=Page::Closed) {
-        if (s.moment==Moment::LcdTouch || s.moment==Moment::MixerTouch) settings.layout=Settings::Layout::Touch;
+        if (s.moment==Moment::LcdTouch || s.moment==Moment::MixerTouch || s.moment==Moment::TouchMenu)
+            settings.layout=Settings::Layout::Touch;
         if (s.moment==Moment::LcdSettings || s.moment==Moment::LcdTouch) menu.showLcdSettings(settings.layout);
         if (s.moment==Moment::Mixer || s.moment==Moment::MixerTouch) {
             settings.ambienceVolume=.72f;
@@ -453,6 +635,176 @@ void Game::capture() {
 }
 
 // This scenario uses the same actions as the player. It can only target the in-process training service.
+void Game::testLaboratory() {
+    auto &physics=floor->physics;
+    auto &bench=floor->bench;
+    auto &level=floor->level;
+    constexpr float tick=1.f/120;
+    const auto require=[](bool pass,const char *reason) {
+        if (!pass) throw std::runtime_error(string("Laboratory: ")+reason);
+    };
+    const auto run=[&](Motion motion={}) {
+        time+=tick;
+        step(motion,tick);
+    };
+    const auto operate=[&](const char *name) {
+        const auto button=std::ranges::find(level.objects,name,&Entity::key);
+        require(button!=level.objects.end(),"no control on the test stand");
+        const auto at=button->bounds.pose;
+        player.warp(lookAt(at.point({0,.42f,1.42f}),at.pos));
+        look();
+        const auto target=touchTarget();
+        require(target.use && target.object==button-level.objects.begin(),"cannot reach a test control");
+        fingers.actionTarget=target;
+        fingers.buttons[int(TouchAction::Use)].pressed=true;
+        touchAction();
+        fingers={};
+    };
+
+    operate("research.gravity");
+    require(bench.gravity==.16f,"missing lunar gravity");
+    operate("research.gravity");
+    player.warp({{0,1.62f,76}});
+    for (int n=0;n<100 && player.eye().pos.y<2.35f;++n) run({.jump=true});
+    require(bench.gravity==0 && player.eye().pos.y>=2.35f,"cannot rise in zero gravity");
+    for (int n=0;n<160 && player.eye().pos.y>1.76f;++n) run({.crouch=true});
+    require(player.eye().pos.y<=1.76f,"cannot descend in zero gravity");
+    operate("research.gravity");
+    require(bench.gravity==1.8f,"missing heavy gravity");
+    operate("research.gravity");
+    require(bench.gravity==1,"cannot restore normal gravity");
+
+    require(bench.name==springDuck,"the printer did not start with the spring duck");
+    operate("research.print");
+    require(bench.printing(),"cannot start printing");
+    operate("research.next");
+    require(bench.name==springDuck,"the model changed during printing");
+    operate("research.print");
+    require(!bench.printing(),"cannot cancel a print");
+    operate("research.next");
+    require(bench.name==cableDrum,"the cable drum is missing");
+    const int drum=int(level.objects.size());
+    operate("research.print");
+    for (int n=0;n<480 && bench.printing();++n) run();
+    require(level.objects.size()==size_t(drum+1) && level.objects[drum].model==cableDrum &&
+            physics.present(drum),"no physical drum on the bed");
+    operate("research.print");
+    require(!bench.printing(),"printer accepted an occupied bed");
+    physics.moveObject(drum,{{2,1.2f,71}});
+    operate("research.magnet");
+    for (int n=0;n<100 && physics.object(drum).pos.y<1.6f;++n) run();
+    require(bench.pull>0 && physics.object(drum).pos.x<1.8f && physics.object(drum).pos.y>=1.6f,
+            "magnet did not lift the drum");
+    operate("research.magnet");
+    require(bench.pull<0,"the magnet did not reverse");
+    operate("research.magnet");
+    require(bench.pull==0,"cannot switch off the magnet");
+    operate("research.portals");
+    require(bench.portals,"the portals are off");
+    physics.moveObject(drum,{research::west+V{1.25f,0,0}});
+    physics.push({HitKind::Object,drum,{},physics.object(drum).pos},{-100,0,0});
+    for (int n=0;n<80 && physics.object(drum).pos.x<0;++n) run();
+    require(physics.object(drum).pos.x>6 && physics.object(drum).pos.z>72,
+            "the printed drum did not cross the portal");
+    remove(drum);
+    player.warp({{research::west.x+1.6f,1.62f,research::west.z},ry(PI/2)});
+    for (int n=0;n<140 && player.eye().pos.x<0;++n) run({.forward=1});
+    require(player.eye().pos.x>9 && player.eye().pos.z>72,"the player did not cross the portal");
+    operate("research.portals");
+    require(!bench.portals,"the portals did not switch off");
+
+    const auto forkRoom=std::ranges::find(level.landmarks,"Fork room",&Destination::title);
+    require(forkRoom!=level.landmarks.end(),"the fork room is missing");
+    player.warp(forkRoom->eye);
+    look();
+    require(hit.kind==HitKind::Object && level.objects[hit.index].use==Use::Forks,
+            "the comparison screen is out of reach");
+    use();
+    require(menu.page()==Page::Forks && menu.forks(*state).source==focus,"screen did not open the active session");
+    menu.close();
+
+    const string note="Keep this note in my pocket.";
+    loadedNote=note;
+    for (auto item:{Tool::Stapler,Tool::Band,Tool::Plane,Tool::Extinguisher}) {
+        equip(Tool::Pistol);
+        aim.track(tool,*state,state->find("ses_training14"));
+        equip(item);
+        require(aim.id.empty() && !aligning,"a toy kept the pistol lock");
+        player.warp(lookAt({-6,1.62f,65.4f},{-6,1.35f,62.2f}));
+        look();
+        cooldown=equipTime=0;
+        primary();
+        require(!toys.flying().empty() && cooldown>0,"the office toy did not fire");
+        bool impact=false;
+        for (int n=0;n<460 && !toys.flying().empty();++n) {
+            run();
+            impact|=!toys.impacts().empty();
+        }
+        require(impact && toys.flying().empty() && loadedNote==note && menu.page()==Page::Closed,
+                "a toy lost its impact or delivered a note");
+    }
+    loadedNote.clear();
+    equip(Tool::Hands);
+
+    const int chair=floor->raceChair;
+    require(chair>=0 && physics.present(chair),"missing race chair");
+    const auto at=physics.object(chair);
+    player.warp(lookAt(at.pos+V{1.27f,1.1f,0},at.pos+up*.07f));
+    look();
+    use();
+    require(drivingChair() && seatIndex==chair,"cannot sit on the race chair");
+    equip(Tool::Grab);
+    cooldown=equipTime=0;
+    const auto view=player.eye();
+    player.warp(lookAt(view.pos,physics.object(chair).pos));
+    look();
+    require(hit.kind==HitKind::Object && hit.index==chair,"cannot aim down at the occupied chair");
+    primary();
+    require(!physics.holding() && drivingChair(),"the winch lifted its driver");
+    secondary();
+    require(!physics.holding() && drivingChair(),"the winch launched its driver");
+    player.warp(view);
+    equip(Tool::Hands);
+    const auto laps=[&](V target) {
+        for (int n=0;n<540;++n) {
+            V to=target-physics.object(chair).pos;
+            to.y=0;
+            if (Vector3LengthSqr(to)<.86f) return;
+            const float turn=std::remainder(std::atan2(-to.x,-to.z)-player.heading(),2*PI);
+            run({.forward=std::abs(turn)>.85f ? 0.f : 1.f,.right=-std::clamp(turn*4,-1.f,1.f)});
+        }
+        throw std::runtime_error("Laboratory: missed a turn on the chair circuit");
+    };
+    for (auto corner:{V{14.1f,0,66.1f},V{28.8f,0,65.1f},V{29.9f,0,80.8f},V{15.1f,0,81.9f},V{14.1f,0,72}})
+        laps(corner);
+    require(lap.finished && lap.best>0 && lap.best==lap.elapsed,"lap did not finish in gate order");
+    std::printf("Caster Cup: %.2f seconds.\n",lap.best);
+    run({.jump=true});
+    require(!seated && lap.best>0 && !lap.running,"leaving the chair lost the best time");
+    operate("race.reset");
+    require(Vector3Distance(physics.object(chair).pos,floor->objects[chair].home.pos)<.01f,
+            "the chair did not return to the grid");
+
+    operate("research.previous");
+    operate("research.print");
+    const int duck=int(level.objects.size());
+    for (int n=0;n<480 && bench.printing();++n) run();
+    require(physics.present(duck) && level.objects[duck].model==springDuck,"the spring duck did not print");
+    player.warp(lookAt(research::bed+V{0,.92f,2},physics.object(duck).pos));
+    equip(Tool::Grab);
+    cooldown=equipTime=0;
+    look();
+    primary();
+    require(physics.holding() && held.kind==HitKind::Object && held.index==duck,"winch missed the printed duck");
+    release(false);
+    equip(Tool::Hands);
+    const int trolley=int(std::ranges::find(level.objects,"amenities.cart",&Entity::key)-level.objects.begin());
+    require(physics.present(trolley),"cart vanished during the lap");
+    physics.moveObject(duck,physics.object(trolley).at({0,cart::deck+bench.size.y*.5f+.01f,0}));
+    for (int n=0;n<160;++n) run();
+    scenarioID=level.objects[duck].key;
+}
+
 void Game::scenario() {
     if (!state->training || !options.training || options.scenario!="workday")
         throw std::runtime_error("Unknown training scenario. Use --scenario=workday.");
@@ -511,7 +863,7 @@ void Game::scenario() {
     };
     if (arriving) return;
     auto liftButton=[&](string key) {
-        const auto id=(car.executive ? "executive.lift." : "amenities.lift.")+key;
+        const auto id=lift::prefix(car.deck)+key;
         auto button=std::ranges::find(level.objects,id,&Entity::key);
         expect(button!=level.objects.end(),"missing cabin control");
         player.warp(lookAt(player.eye().pos,button->bounds.pose.pos));
@@ -538,7 +890,9 @@ void Game::scenario() {
             const auto &desk=level.stations[walker];
             const auto *person=state->find(desk.id);
             auto &worker=floor->staff[walker];
-            const auto seatedWorker=worker;
+            auto seatedWorker=std::move(worker);
+            worker={};
+            worker.sizes=seatedWorker.sizes;
             worker.route=WalkPhase::Aisle;
             worker.offset={.79f,0,1.42f};
             worker.bones=animate(*person,desk.seat.at(worker.offset,ry(PI)),time,1,0,0,.24f,1);
@@ -558,7 +912,7 @@ void Game::scenario() {
             fingers={};
             expect(menu.page()==Page::Inspect && worker.greeting>0,"walking employee did not greet the player");
             menu.close();
-            worker=seatedWorker;
+            worker=std::move(seatedWorker);
             floor->physics.staff(walker,worker.bones,worker.sizes);
             player.warp(lookAt(g.feet+V{-.55f,1.37f,1.26f},floor->staff[g.index].bones[Chest].pos));
             look();
@@ -927,8 +1281,9 @@ void Game::scenario() {
             const Pose movedChair{exit.pos-up*1.10f};
             physics.moveObject(chair,movedChair);
             expect(!clear(exit.pos),"chair did not block the seat exit");
+            const Pose dismount{exit.pos,player.eye().rot};
             use();
-            recovered(exit,"standing did not recover from a blocked seat exit");
+            recovered(dismount,"standing did not recover from a blocked seat exit");
             jump(destination);
             back();
             recovered(exit,"seated history did not recover the standing view");
@@ -1131,7 +1486,7 @@ void Game::scenario() {
         }
         case 15: {
             equip(Tool::Hands);
-            const V at=lift::sill(false);
+            const V at=lift::sill(lift::Deck::Staff);
             player.warp(lookAt(at+V{0,1.62f,-1.47f},at+V{1.14f,1.22f,-.21f}));
             look();
             expect(interaction().use && level.objects[hit.index].key=="amenities.lift.call","missing lift call");
@@ -1176,10 +1531,11 @@ void Game::scenario() {
                 return;
             }
             const bool office=scenarioStep==17;
-            const V at=lift::sill(office);
-            expect(car.phase==lift::Phase::Open && car.executive==office && level.floor==(scenarioStep==19 ? 0 : 1)
+            const auto deck=office ? lift::Deck::Executive : lift::Deck::Staff;
+            const V at=lift::sill(deck);
+            expect(car.phase==lift::Phase::Open && car.deck==deck && level.floor==(scenarioStep==19 ? 0 : 1)
                    && lift::inside(player.eye().pos-at),"wrong physical lift arrival");
-            expect(Vector3Distance(player.eye().pos-at,scenarioOrigin.pos-lift::sill(false))<.035f,
+            expect(Vector3Distance(player.eye().pos-at,scenarioOrigin.pos-lift::sill(lift::Deck::Staff))<.035f,
                    "cabin position changed during travel");
             expect(teleportStart<0,"a physical lift ride started a teleport");
             if (scenarioStep==16) liftButton("office");
@@ -1194,7 +1550,7 @@ void Game::scenario() {
                         player.step(floor->physics,{.forward=1},1.f/120);
                     liftButton("go");
                     scenarioOrigin=player.eye();
-                    scenarioOrigin.pos+=lift::sill(false)-at;
+                    scenarioOrigin.pos+=lift::sill(lift::Deck::Staff)-at;
                 }
             }
             if (scenarioStep==18) {
@@ -1204,11 +1560,208 @@ void Game::scenario() {
             advance();
             break;
         }
-        case 20:
+        case 20: {
+            if (!builder.flushed()) return;
+            const int index=int(floor->stationIndex.at("ses_training14"));
+            expect(aimAt(index),"cannot reach employee for a slap");
+            auto &worker=floor->staff[index];
+            equip(Tool::Hands);
+            loadedNote.clear();
+            combo=2;
+            cooldown=0;
+            primary();
+            expect(worker.balance && !floor->physics.fallen(index),"first slap released the joints");
+            for (int i=0;i<25;++i) tickGame();
+            expect(worker.balance && worker.balance->guard>.5f && !floor->physics.fallen(index),
+                   "employee did not guard the first slap");
+            for (int i=0;i<180 && worker.balance;++i) tickGame();
+            expect(!worker.balance && !floor->physics.fallen(index),"employee did not recover balance");
+
+            auto &physics=floor->physics;
+            const int cartIndex=int(std::ranges::find(level.objects,"amenities.cart",&Entity::key)-level.objects.begin());
+            expect(physics.present(cartIndex),"cart missing from atrium");
+            auto at=physics.object(cartIndex);
+            const int box=int(level.objects.size());
+            spawn("Cardboard box",at.at({0,cart::deck+.18f,0}));
+            player.warp(gaze(at,{.31f,1.10f,1.29f},cart::bell));
+            look();
+            expect(interaction().bell,"the red service bell is not selectable");
+            use();
+            auto &g=floor->grumbo;
+            expect(g.cartIndex==cartIndex,"Grumbo did not answer the bell");
+            player.warp({{6,1.62f,6}});
+            bool pushed=false;
+            for (int i=0;i<5000 && g.cartIndex>=0;++i) {
+                time+=tick;
+                step({},tick);
+                pushed|=g.pushingCart;
+            }
+            const auto sill=lift::sill(lift::Deck::Staff);
+            at=physics.object(cartIndex);
+            expect(pushed && std::abs(at.pos.x-sill.x)<.28f && std::abs(at.pos.z-sill.z+1.30f)<.24f &&
+                   physics.object(box).pos.y>.35f,"cart did not reach the lift with the box");
+            for (int i=0;i<320 && Vector3Distance(g.feet,at.pos)<2.2f;++i) {
+                time+=tick;
+                step({},tick);
+            }
+            player.warp({sill+V{1,1.62f,-1.45f}});
+            liftButton("call");
+            tickLift(1);
+            at=physics.object(cartIndex);
+            player.warp(gaze(at,{0,1.09f,1.47f},cart::handle+V{.24f,0,0}));
+            look();
+            use();
+            expect(floor->pushing==cartIndex,"cannot take the cart handle");
+            player.steer(std::remainder(PI-player.heading(),2*PI));
+            for (int i=0;i<500 && physics.object(cartIndex).pos.z<sill.z+1.40f;++i) {
+                time+=tick;
+                step({.forward=1,.walk=physics.object(cartIndex).pos.z>sill.z+.85f},tick);
+            }
+            for (int i=0;i<75;++i) { time+=tick; step({.crouch=true},tick); }
+            expect(floor->pushing==cartIndex && physics.object(cartIndex).pos.z>sill.z+1.35f,
+                   "the driver lost the handle at the lift threshold");
+            use();
+            expect(floor->pushing<0,"the driver kept the handle");
+            player.warp({sill+V{-.84f,1.62f,1.28f}});
+            liftButton("research");
+            expect(car.busy() && freight.load.objects.size()==2,"the loaded cart cannot board the lift");
+            tickLift(.32f);
+            liftButton("open");
+            expect(!car.busy() && freight.load.empty() && physics.present(box),"cancelled ride lost the load");
+            tickLift(1);
+            scenarioOrigin=physics.object(box);
+            scenarioID=level.objects[box].key;
+            liftButton("research");
+            expect(car.busy(),"the lift refused the second trip");
+            advance();
+            break;
+        }
+        case 21: case 22: case 23: {
+            if (car.busy() || car.phase==lift::Phase::Opening) {
+                for (int i=0;i<90 && car.phase!=lift::Phase::Loading && car.phase!=lift::Phase::Open;++i)
+                    tickLift(1.f/60);
+                return;
+            }
+            auto &physics=floor->physics;
+            const auto main=lift::sill(lift::Deck::Staff);
+            const auto basement=lift::sill(lift::Deck::Research);
+            const auto object=[&](const string &key) {
+                return int(std::ranges::find(level.objects,key,&Entity::key)-level.objects.begin());
+            };
+            expect(car.phase==lift::Phase::Open,"no open door at the landing");
+            if (scenarioStep==21) {
+                const int box=object(scenarioID);
+                expect(car.deck==lift::Deck::Research && physics.present(box) &&
+                       Vector3Distance(physics.object(box).pos,scenarioOrigin.pos+basement-main)<.08f,
+                       "box missed the research landing");
+                remove(box);
+                testLaboratory();
+                player.warp({basement+V{-.84f,1.62f,1.28f}});
+                liftButton("go");
+                expect(car.busy() && freight.load.objects.size()==2,"the printed duck could not ride upstairs");
+            } else if (scenarioStep==22) {
+                expect(car.deck==lift::Deck::Staff && level.floor==0,"missed home floor");
+                const int duck=object(scenarioID);
+                expect(physics.present(duck) && level.objects[duck].model==springDuck &&
+                       Vector3Distance(physics.object(duck).pos,main)<2,"the printed duck missed its landing");
+                physics.moveObject(duck,{{-7,.35f,12}});
+                disturbance(duck);
+                // Load the employee lengthwise, then let all eleven bodies settle on the mat.
+                const int cartIndex=object("amenities.cart");
+                const V centre=main+V{.11f,0,1.26f};
+                physics.moveObject(cartIndex,{centre-up*cart::floor});
+                const int i=int(floor->stationIndex.at("ses_training14"));
+                const auto *person=state->find("ses_training14");
+                auto pose=standingPose(*person,{},time);
+                const auto hips=pose[Hips].pos;
+                const Q lying=rx(-PI*.5f);
+                for (auto &part:pose) {
+                    part={centre+V{0,cart::deck-cart::floor+.37f,-.1f}+rotate(lying,part.pos-hips),
+                          compose(lying,part.rot)};
+                }
+                auto &rider=floor->staff[i];
+                physics.staff(i,pose,rider.sizes);
+                physics.topple(i,Hips,{});
+                rider.down=1;
+                for (int n=0;n<240;++n) { time+=tick; step({},tick); }
+                expect(physics.onCart(i) && physics.fallen(i),"passenger stood up on the cart");
+                liftButton("next");
+                liftButton("go");
+                expect(car.busy() && freight.load.people==vector<int>{i},"the lift refused the passenger");
+                scenarioOrigin=physics.pose(i)[Chest];
+            } else {
+                const auto *guest=floor->station("ses_training14");
+                expect(level.floor==1 && guest && guest->guest && floor->guests.size()==1,"visitor lost the original session");
+                const int i=int(floor->stationIndex.at(guest->id));
+                expect(physics.fallen(i) && physics.onCart(i) &&
+                       Vector3Distance(physics.pose(i)[Chest].pos,scenarioOrigin.pos)<.08f,
+                       "the passenger moved during handover");
+                scenarioID=focus;
+                const auto *source=state->find(scenarioID);
+                expect(source && state->forks.empty(),"missing comparison source");
+                floor->bench.cycleGravity();
+                auto copy=Command::forPerson("fork",*state,*source,{},"compare");
+                copy.option="workday";
+                service->submit(std::move(copy));
+            }
+            advance();
+            break;
+        }
+        case 24: {
+            const auto group=state->forks.find(scenarioID);
+            if (group==state->forks.end() || group->second.empty()) return;
+            const auto &copy=group->second.front();
+            if (!floor->station(copy)) return;
+            expect(group->second.size()==1 && focus==scenarioID && floor->bench.gravity==.16f,
+                   "opening a suite ended the visit or reset the laboratory");
+            const auto *guest=floor->station("ses_training14");
+            expect(guest && guest->guest && floor->guests.size()==1,"a new suite removed the guest");
+            auto &physics=floor->physics;
+            const int i=int(floor->stationIndex.at(guest->id));
+            expect(physics.fallen(i) && physics.onCart(i) &&
+                   Vector3Distance(physics.pose(i)[Chest].pos,scenarioOrigin.pos)<.16f,
+                   "the new suite moved the passenger off the cart");
+            physics.translatePerson(i,{0,.2f,-4.5f});
+            player.warp({lift::sill(lift::Deck::Staff)+V{2.1f,1.62f,-2}});
+            for (int n=0;n<900 && (physics.fallen(i) || floor->staff[i].recovery);++n) {
+                time+=tick;
+                step({},tick);
+            }
+            expect(!physics.fallen(i) && !floor->staff[i].recovery,"guest could not stand off the cart");
+            go("ses_training14",false);
+            advance();
+            break;
+        }
+        case 25: {
+            const auto *home=floor->station("ses_training14");
+            expect(level.floor==0 && home && !home->guest,"the guest did not return home");
+            int carts=0;
+            for (int i:floor->movable)
+                carts+=level.objects[i].use==Use::Cart && floor->physics.present(i);
+            expect(!carts,"returning to the source duplicated the cart");
+            const auto duck=std::ranges::find(level.objects,springDuck,&Entity::model);
+            expect(duck!=level.objects.end() && floor->physics.present(int(duck-level.objects.begin())),
+                   "the saved floor lost the printed prototype");
+            go(scenarioID,false);
+            advance();
+            break;
+        }
+        case 26: {
+            expect(level.floor==1 && floor->guests.empty() && !floor->station("ses_training14"),
+                   "a guest kept a second office");
+            int carts=0;
+            for (int i:floor->movable)
+                carts+=level.objects[i].use==Use::Cart && floor->physics.present(i);
+            expect(carts==2,"reloading the destination lost the delivered cart");
+            advance();
+            break;
+        }
+        case 27:
             if (!builder.flushed()) return;
             std::puts("Training workday passed: Grumbo, prop, grab, throw, note, cosmetic impact, repair, chair, "
                       "interrupt, lift, return, glass, washroom, both screens, stamps, pin, saved layout, express door, "
-                      "return view, safe arrivals, throne, monitor arms, sip and spill, passenger lift round trip.");
+                      "return view, safe arrivals, throne, monitor arms, sip and spill, passenger lift round trip, "
+                      "balance, cart delivery, visiting employee, R&D, fork room, office games and Caster Cup.");
             quit=true;
             break;
     }

@@ -1,6 +1,7 @@
 #pragma once
 #include "text.hpp"
 #include "desk.hpp"
+#include "forks.hpp"
 #include <array>
 #include <deque>
 
@@ -9,7 +10,7 @@ namespace office {
 namespace web { bool coarsePointer(); }
 #endif
 
-enum class Page { Closed, Dispatch, Inspect, Spawn, Note, Queue, Coffee, Tools, ChooseDoor, Copy, Help, Settings };
+enum class Page { Closed, Dispatch, Inspect, Spawn, Note, Queue, Coffee, Tools, ChooseDoor, Copy, Forks, ChooseSource, Help, Settings };
 enum class Action { None, Visit, Landmark, Equip, DoorTarget, Prop, Note, Quit, Reset, Rebuild, Training };
 struct Decision {
     Action action = Action::None;
@@ -128,6 +129,9 @@ public:
     Page page() const;
     bool ready() const;
     void open(Page page, const Snapshot &snapshot, const string &id);
+    ForkView forks(const Snapshot &snapshot) const;
+    void forkResult(const Snapshot &snapshot,const Notice &notice);
+    void clearForks();
     void showLcdSettings(Settings::Layout layout);
     void showAudioSettings(Settings::Layout layout);
     void close();

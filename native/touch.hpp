@@ -37,11 +37,11 @@ struct TouchContext {
     bool doorTarget = false;
     bool attention = false;
     bool thirdPerson=false, approved=false;
-    bool throne=false;
+    bool throne=false, pushing=false;
 };
 
 // Only local actions and opening a menu are valid prompt shortcuts.
-enum class PromptAction { None, Use, Pickup, Inspect, Coffee, Stamp, Recall, ChooseDoor, PlaceDoor, RemoveDoor };
+enum class PromptAction { None, Use, Pickup, Inspect, Coffee, Stamp, Recall, ChooseDoor, PlaceDoor, RemoveDoor, Ring };
 
 struct TouchPrompt {
     PromptAction action = PromptAction::None;
@@ -50,6 +50,11 @@ struct TouchPrompt {
 };
 
 inline constexpr unsigned maxPrompts=4;
+
+struct TargetLabel {
+    std::string name, detail, duty;
+    bool operator==(const TargetLabel &) const = default;
+};
 
 // Keep contextual actions bound to the target shown when the finger landed.
 struct TouchTarget {
@@ -60,15 +65,16 @@ struct TouchTarget {
     bool recall = false;
     bool deliver = false;
     bool sit=false, revive=false;
-    bool command=false;
+    bool command=false, bell=false, pushing=false;
     int assignment=-1;
     std::string floor, server, session, destination;
-    std::uint64_t ticket=0;
+    std::uint64_t ticket=0, experiment=0;
     std::int64_t epoch=0, run=0;
     bool online=false, switched=false, approved=false;
     Tool tool{};
     int seat=-1;
     std::array<int,3> wall{};
+    TargetLabel identity{};
     std::array<TouchPrompt,maxPrompts> prompts{};
     unsigned count=0;
     void add(PromptAction action,std::string label);
@@ -84,6 +90,7 @@ struct TouchButton {
 struct TouchLayout {
     float scale = 0;
     Rectangle movement{};
+    Rectangle identity{};
     std::array<Rectangle,maxPrompts> prompts{};
     std::array<TouchButton, touchActionCount> buttons{};
     const TouchButton &button(TouchAction action) const { return buttons[static_cast<unsigned>(action)]; }

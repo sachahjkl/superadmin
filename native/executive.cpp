@@ -517,7 +517,7 @@ void bunker(Level &level) {
     Parts console;
     console.box({0,1.81f,.08f},{4.28f,2.02f,.16f},steel,Finish::Metal);
     console.box({0,1.81f,.17f},{4.03f,1.8f,.04f},rgb(0x0d3032),Finish::Enamel);
-    console.mark({{0,2.49f,.2f}},{3.6f,.197f},"BUNKER   /   OPERATIONS",mint,true);
+    console.mark({{0,2.49f,.2f}},{3.6f,.197f},"BUNKER OPERATIONS",mint,true);
     for (int i=-8;i<=8;++i)
         console.box({i*.22f,1.74f,.195f},{.009f,1.21f,.01f},green,Finish::Ink);
     for (int i=-3;i<=3;++i)
@@ -609,7 +609,7 @@ void royalLift(Level &level) {
         level.solids.push_back({bay.at({0,3,.32f}),{4.48f,6,.64f}});
     }
 
-    lift::cabin(level,true);
+    lift::cabin(level,lift::Deck::Executive);
     Entity link;
     link.key="executive/lift";
     link.use=Use::Executive;

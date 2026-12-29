@@ -1,4 +1,5 @@
 #include "grumbo_model.hpp"
+#include "cart.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -148,6 +149,19 @@ void stance(const std::array<MeshData,BoneCount> &meshes) {
     }
 }
 
+void pushCart(const Staff &model) {
+    for (int i=0;i<80;++i) {
+        const Pose feet{{2,0,-1},ry(i*.09f)};
+        const Pose trolley=feet.at({.012f,-cart::floor,-cart::handle.z-.43f},ry(.03f));
+        const auto bones=animateGrumbo(feet,i*.01f,i*.011f,1,Errand::Mop,0,.2f,0,&trolley);
+        for (Bone bone : {LForearm,RForearm}) {
+            const V grip=bones[bone].point({0,-model.sizes[bone].y/2-.048f,0});
+            const V target=trolley.point(cart::handle+V{bone==LForearm ? -.22f : .22f,0,0});
+            require(near(grip,target),"glove missed cart handle");
+        }
+    }
+}
+
 void task(const Staff &model, Errand job) {
     const auto parts = makeBurden(job);
     const auto mesh = geometry(parts);
@@ -232,6 +246,7 @@ int main() {
     for (Bone leg : {LShin,RShin})
         require(std::abs(extent(meshes[leg],neutral[leg],down)) < .008f,"standing boot misses floor");
     stance(meshes);
+    pushCart(model);
     for (auto job : {Errand::Mop,Errand::Collect,Errand::Deliver,Errand::Coffee})
         task(model,job);
     std::cout << '\n';

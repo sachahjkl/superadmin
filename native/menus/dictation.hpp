@@ -35,7 +35,7 @@ struct Dictation {
     bool matches(const string &id, const Edit &edit, size_t bytes, const Binding &binding, bool session) const {
         return field == id && original == edit.text && limit == bytes && targeted == session &&
             owner.server == binding.server && owner.epoch == binding.epoch &&
-            owner.id == binding.id && owner.run == binding.run;
+            owner.id == binding.id && owner.run == binding.run && owner.directory == binding.directory;
     }
 
     bool append(Edit &edit) {

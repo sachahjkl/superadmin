@@ -73,7 +73,8 @@ void checkPlacement(Tool tool) {
         const auto mesh=tessellate(model);
         const int count=mesh.opaque.triangles()+mesh.glass.triangles();
         const int limit = tool == Tool::Hands ? 40000 : 100000;
-        const int minimum = tool == Tool::Hands ? 100 : 1500;
+        // A folded sheet needs only flat faces, creases and printed bars.
+        const int minimum = tool == Tool::Hands ? 100 : tool == Tool::Plane ? 400 : 1500;
         check(count>minimum && count<=limit,tool,"unexpected model complexity");
         for (auto *surface:{&mesh.opaque,&mesh.glass}) {
             for (size_t i=0;i<surface->vertices.size();i+=3) {
@@ -136,8 +137,35 @@ void checkPlacement(Tool tool) {
 void checkMuzzle(Tool tool) {
     const V expected=toolTip(tool);
     const Parts held = makeTool(tool,true);
+    if (officeToy(tool)) {
+        const Pose model=equipment::viewFrame(tool);
+        const auto distance=[](V v) { return std::hypot(v.x,v.y)/-v.z; };
+        check(expected.z<model.pos.z && distance(expected)<distance(model.pos)*.6f,
+              tool,"the release point does not approach the crosshair");
+        if (tool==Tool::Band) {
+            for (float side:{-1.f,1.f}) {
+                const V fork=expected+rotate(model.rot,{side*.075f,0,0});
+                check(std::ranges::any_of(held.pieces,[&](const Piece &p) {
+                    return p.finish==Finish::Tape && near(p.pose.pos,fork);
+                }),tool,"the band must exit between the forks");
+            }
+            return;
+        }
+        if (tool==Tool::Plane) {
+            check(held.surfaces.size()==1,tool,"missing folded paper");
+            for (const auto &vertex:held.surfaces.front().vertices)
+                if (Vector3Distance(vertex.point,expected)<.0002f) return;
+            check(false,tool,"the release point must touch the nose");
+        }
+        if (tool==Tool::Extinguisher) {
+            for (const Loft &part:held.lofts)
+                if (part.open==Loft::Bottom && near(part.pose.pos,expected)) return;
+            check(false,tool,"the spray must start at the open end of the horn");
+        }
+    }
     for (const Piece &part : held.pieces) {
-        if (tool==Tool::Door && part.shape==Shape::Box && near(part.pose.point({0,0,-part.size.z*.5f}),expected)) return;
+        if ((tool==Tool::Door || tool==Tool::Stapler) && part.shape==Shape::Box &&
+            near(part.pose.point({0,0,-part.size.z*.5f}),expected)) return;
         if (part.shape!=Shape::Cylinder) continue;
         for (float end:{-.5f,.5f})
             if (near(part.pose.point({0,part.size.y*end,0}),expected)) return;
@@ -186,7 +214,13 @@ void checkHands() {
             Tool tool=Tool(i);
             auto hands=placeHands(screen,tool,{},0);
             check(hands.right.photo!=Photo::None && inside(hands.right.position),tool,"missing grip");
-            check((hands.left.photo==Photo::LeftGrip)==(tool==Tool::Grab || sandboxWeapon(tool)),tool,"missing support hand");
+            const bool support=tool==Tool::Grab || sandboxWeapon(tool) || tool==Tool::Extinguisher;
+            check((hands.left.photo==Photo::LeftGrip)==support,tool,"missing support hand");
+            if (officeToy(tool)) {
+                check(hands.right.photo==(tool==Tool::Plane ? Photo::Pinch : Photo::RightGrip),
+                      tool,"incorrect grip for the toy");
+                if (support) check(inside(hands.left.position),tool,"support hand outside the screen");
+            }
             if (tool==Tool::Shotgun) {
                 auto pump=placeHands(screen,tool,{},0,Photo::Fist,.065f);
                 check(Vector2Distance(hands.left.position,pump.left.position)>1 &&
@@ -204,7 +238,8 @@ void checkHands() {
 
 int main() {
     for (int i=0;i<int(Tool::Count);++i) checkPlacement(Tool(i));
-    for (auto tool:{Tool::Pistol,Tool::Grab,Tool::Door,Tool::Shotgun,Tool::Cannon}) checkMuzzle(tool);
+    for (auto tool:{Tool::Pistol,Tool::Grab,Tool::Door,Tool::Shotgun,Tool::Cannon,
+                    Tool::Stapler,Tool::Band,Tool::Plane,Tool::Extinguisher}) checkMuzzle(tool);
     checkPrints();
     checkHands();
     check(makeTool(Tool::Count,true).pieces.empty(),Tool::Count,"invalid tool has geometry");

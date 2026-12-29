@@ -49,6 +49,7 @@ public:
     }
     int number() const { return page+1; }
     int count() const { return pages; }
+    string pageLabel() const { return "Page "+std::to_string(number())+" of "+std::to_string(pages); }
 private:
     std::array<Screen,size> screens{};
     int page=0, pages=1, next=1;

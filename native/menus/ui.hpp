@@ -158,9 +158,10 @@ struct UI {
         text(type.mono, value, left, top, size, color);
     }
     string fit(Font font, string_view value, float size, float available) const {
-        value = value.substr(0, value.find_first_of("\r\n"));
         if (value.empty() || available < 12) return {};
         const size_t maxBytes = size_t(std::max(12.f, available * 20 / size));
+        const auto newline = value.substr(0, maxBytes).find_first_of("\r\n");
+        if (newline != string_view::npos) value = value.substr(0, newline);
         auto bytes = std::min(maxBytes, value.size());
         while (bytes < value.size() && (static_cast<unsigned char>(value[bytes]) & 0xc0) == 0x80) --bytes;
         string shown(value.substr(0, bytes));
@@ -181,6 +182,17 @@ struct UI {
     void one(Font font, string_view value, Rect r, float size, Color color = paper) const {
         size = legible(size);
         text(font, fit(font, value, size, r.width), r.x, r.y + (r.height - size) / 2, size, color);
+    }
+    void path(string_view value, Rect r, float size, Color tint) const {
+        // Keep the project name visible even when two worktrees share a long prefix.
+        const int cells = columns(r.width, size);
+        size_t start = value.size();
+        for (int i = 0; i < cells && start; ++i) start = previousCodepoint(value, start);
+        if (!start) one(type.mono, value, r, size, tint);
+        else {
+            start = nextCodepoint(value, start);
+            one(type.mono, "…" + string(value.substr(start)), r, size, tint);
+        }
     }
     // Work in screen pixels from here. Each rim consumes exactly one pixel per side.
     static void rim(Rect p, Color upper, Color lower) {
@@ -214,6 +226,18 @@ struct UI {
         surface(pixels(screen(r)), face, insetEdge);
     }
     void panel(Rect r) const { bevel(r, well, true); }
+    void badge(Rect r, const string &value, Color tint = paper, float size = 16) const {
+        bevel(r, deep, true);
+        center(type.bold, value, inset(r, 3), size, tint);
+    }
+    void lamp(Rect r, Color color) const {
+        const auto bounds = pixels(screen(r));
+        const int x = int(bounds.x + bounds.width * .5f), y = int(bounds.y + bounds.height * .5f);
+        const float radius = std::max(3.f, std::round((touchLayout ? 6 : 5) * scale));
+        DrawCircle(x, y, radius + 1, deep);
+        DrawCircle(x, y, radius, color);
+        DrawCircle(x - int(radius * .3f), y - int(radius * .3f), radius * .35f, rgb(0xffffff, 160));
+    }
     void groove(float left, float top, float width) const {
         const Rect p = pixels(screen({left, top, width, 0}));
         DrawRectangleRec({p.x, p.y, p.width, 1}, rgb(0x202020));
@@ -268,7 +292,7 @@ struct UI {
                            pointerDown && focus.id == id);
     }
     bool button(Rect r, const string &name, const string &id = {}, bool enabled = true, bool primary = false,
-                bool selected = false, Icon icon = Icon::Count) {
+                bool selected = false, Icon icon = Icon::Count, std::optional<size_t> count = {}) {
         const string &key = id.empty() ? name : id;
         const bool action = target(r, id, enabled, true, key);
         const bool focused = enabled && !id.empty() && focus.id == id;
@@ -285,6 +309,16 @@ struct UI {
             type.icons.draw(icon, screen({label.x, label.y, size, r.height}), enabled ? WHITE : rgb(0xaaaaaa));
             label.x += size + 5;
             label.width -= size + 5;
+        }
+        if (count) {
+            const string number = std::to_string(*count);
+            const float size = std::max(27.f, measure(type.bold, number, 15) + 12);
+            const float height = legible(15) + 9;
+            if (size + 5 + measure(type.bold, name, 17) <= label.width) {
+                badge({label.x + label.width - size, label.y + (label.height - height) * .5f, size, height},
+                      number, selected ? amber : muted, 15);
+                label.width -= size + 5;
+            }
         }
         one(type.bold, name, label, 17, !enabled ? rgb(0xa6a6a6) : selected ? amber : paper);
         return action;

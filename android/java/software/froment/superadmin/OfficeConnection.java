@@ -593,7 +593,7 @@ public final class OfficeConnection {
         ExecutorService pool = Executors.newFixedThreadPool(workers, job -> new Thread(job, "office-location"));
         ExecutorCompletionService<Void> reads = new ExecutorCompletionService<>(pool);
         Iterator<String> folders = locations.iterator();
-        progress(expected, "Checking requests   0 / " + count);
+        progress(expected, "Checking requests: 0 of " + count);
         try {
             int submitted = 0;
             for (int completed = 0; completed < count; ++completed) {
@@ -609,7 +609,7 @@ public final class OfficeConnection {
                 reads.take().get();
                 int done = completed + 1;
                 if (done == count || done % ((count + 9) / 10) == 0)
-                    progress(expected, "Checking requests   " + done + " / " + count);
+                    progress(expected, "Checking requests: " + done + " of " + count);
             }
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();

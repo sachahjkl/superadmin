@@ -90,9 +90,11 @@ struct Request {
 };
 struct Item { string id, label; };
 
+inline constexpr int suitesPerFloor = 6;
 inline string suiteAddress(int slot) {
     if (slot < 0) return "No suite";
-    return (slot < 54 ? "0" : "") + std::to_string(1 + slot / 6) + "-" + char('A' + slot % 6);
+    const int number = 1 + slot / suitesPerFloor;
+    return (number < 10 ? "0" : "") + std::to_string(number) + "-" + char('A' + slot % suitesPerFloor);
 }
 
 struct Image {
@@ -102,6 +104,17 @@ struct Image {
 
 struct ContextWindow {
     int64_t measured = 0, limit = 0;
+};
+
+struct Fork {
+    string source, boundary;
+    bool before = false;
+    size_t position = 0;
+};
+
+struct Answer {
+    string prompt, text;
+    bool operator==(const Answer &) const = default;
 };
 
 struct Person {
@@ -117,7 +130,15 @@ struct Person {
     int64_t created = 0, updated = 0, run = 0, tokens = 0;
     double cost = 0;
     std::optional<ContextWindow> context;
+    Fork fork;
+    std::shared_ptr<const Answer> answer;
+    bool queuedInstruction = false;
     bool needsYou() const { return !requests.empty() || duty == Duty::Failed; }
+    string_view department() const {
+        if (!projectID.empty()) return projectID;
+        return directory.empty() ? "/" : string_view(directory);
+    }
+    int floorIndex() const { return slot < 0 ? -1 : slot / suitesPerFloor; }
 };
 
 struct LiftStop {
@@ -127,7 +148,7 @@ struct LiftStop {
 };
 struct Landing {
     LiftStop stop;
-    string session, label;
+    string session, department;
 };
 
 struct Snapshot {
@@ -138,6 +159,8 @@ struct Snapshot {
     vector<Person> people;
     std::unordered_map<string, size_t> byId;
     vector<string> order, attention, working, standby, history;
+    std::unordered_map<string, vector<string>> forks;
+    vector<string> forkSources;
     vector<Landing> landings;
     vector<Item> agents, models, projects;
     string agentsDirectory, modelsDirectory;
@@ -148,11 +171,14 @@ struct Snapshot {
     }
 };
 
+inline bool checksDirectory(string_view type) { return type == "fork" || type == "queue" || type == "steer"; }
+
 struct Command {
     string type, id, data, arg, extra, option;
     int64_t epoch = 0, run = 0;
     static Command forPerson(string verb, const Snapshot &state, const Person &p, string value = {}, string parameter = {}) {
         Command command{std::move(verb),p.id,std::move(value),std::move(parameter),{},{},state.epoch,p.run};
+        if (checksDirectory(command.type)) command.extra = p.directory;
         if (command.type == "permission" || command.type == "answer") {
             const auto request = std::ranges::find(p.requests, command.arg, &Request::id);
             if (request != p.requests.end()) command.extra = std::to_string(request->formVersion);
@@ -165,6 +191,9 @@ struct Notice {
     string text, visit;
     bool error = false;
     string passage{};
+    string fork{}, source{};
+    int64_t epoch = 0;
+    string forkTag{};
 };
 
 struct Packet {

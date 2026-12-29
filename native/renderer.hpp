@@ -7,6 +7,8 @@
 #include "coffee.hpp"
 #include "defibrillator.hpp"
 #include "lift.hpp"
+#include "toys.hpp"
+#include "forks.hpp"
 
 namespace office {
 
@@ -52,10 +54,15 @@ struct Frame {
     }
     CommandWall wall;
     lift::Car car;
+    std::optional<Pose> cart;
+    research::Bench bench;
+    ForkView forks;
     std::optional<avatar::Frame> avatar;
     V surface{0,0,.042f};
     float wave = 0;
     std::span<const Drop> drops;
+    std::span<const Missile> missiles;
+    bool thrown=false;
 
     V heldPoint(V point) const {
         if (avatar) return avatar->tool.point(point);

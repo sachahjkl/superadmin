@@ -1,6 +1,8 @@
 #include "game.hpp"
 #include "sip.hpp"
 #include "shot.hpp"
+#include "life.hpp"
+#include "cart.hpp"
 #include "equipment.hpp"
 #include <cmath>
 #include <stdexcept>
@@ -25,7 +27,7 @@ bool Game::targetingGrumbo() const {
 void Game::inspectCurrent() {
     if (targetingGrumbo()) {
         const auto &g=floor->grumbo;
-        notify(string("Grumbo   /   ")+g.task()+"   /   "+std::to_string(g.completed)+" chores done");
+        notify("Grumbo finished "+std::to_string(g.completed)+(g.completed==1 ? " chore." : " chores."));
     } else if (hit.kind==HitKind::Person) {
         const auto *person=target();
         if (!person) return;
@@ -36,7 +38,7 @@ void Game::inspectCurrent() {
             employee.probe=0;
             const char *line=employee.route!=WalkPhase::Desk ? "Hi! Just stretching my legs." :
                 (stableHash(person->id)&1 ? "Hello! Good to see you." : "Hi! How's the coffee today?");
-            notify(person->name+"   /   "+line);
+            notify(person->name+" says, “"+line+"”");
         }
         open(Page::Inspect,person->id);
     } else if (auto p=current()) open(Page::Inspect,p->id);
@@ -70,6 +72,16 @@ TouchTarget Game::interaction() const {
     if (!floor || floor->physics.holding() || repairTarget>=0) return result;
     const auto *object=hit.kind==HitKind::Object && valid(floor->level,hit.index) && floor->physics.present(hit.index)
                        ? &floor->level.objects[hit.index] : nullptr;
+    if (floor->pushing>=0) {
+        result.use=result.pushing=true;
+        result.object=floor->pushing;
+        return result;
+    }
+    if (object && object->use==Use::Forks && hit.distance<16) {
+        result.use=true;
+        result.object=hit.index;
+        return result;
+    }
     if (object && object->use==Use::Command && hit.distance<26) {
         result.command=true;
         result.object=hit.index;
@@ -102,6 +114,10 @@ TouchTarget Game::interaction() const {
         if (hit.distance>3.45f) return result;
         result.pickup=object->mass>0;
         switch (object->use) {
+            case Use::Cart:
+                result.bell=Vector3DistanceSqr(floor->physics.object(hit.index).local(hit.point),cart::bell)<.011f;
+                result.use=true;
+                break;
             case Use::Seat: case Use::Throne:
                 result.use=result.sit=!reserved(*floor,*object,hit.index);
                 break;
@@ -120,7 +136,7 @@ void Game::turnPage(int delta) {
     frame.wall.update(*state,delta,prefs.desk);
     touch.cancel();
     audio.sound(Sound::Page,.64f);
-    notify("Monitors   /   "+std::to_string(frame.wall.number())+" of "+std::to_string(frame.wall.count()));
+    notify("Monitor page "+std::to_string(frame.wall.number())+" of "+std::to_string(frame.wall.count()));
 }
 
 void Game::executive(bool enter) {
@@ -155,6 +171,7 @@ void Game::touchAction() {
     switch (action) {
         case P::Use: if (now.use) use(); break;
         case P::Pickup: if (now.pickup) pickUp(); break;
+        case P::Ring: if (now.object>=0 && now.use && !now.pushing) ringBell(now.object); break;
         case P::Inspect: inspectCurrent(); break;
         case P::Coffee: if (tool==Tool::Coffee) primary(); break;
         case P::Stamp: if (tool==Tool::Baton) primary(); break;
@@ -207,6 +224,7 @@ void Game::inspectNearby() {
 }
 
 void Game::equip(Tool value) {
+    letGo();
     if (tool==value || repairTarget>=0) return;
     cup.stop();
     release(false);
@@ -220,6 +238,7 @@ void Game::equip(Tool value) {
 }
 
 void Game::release(bool launch) {
+    letGo();
     if (!floor || !floor->physics.holding()) { held={}; slotHeld=-1; return; }
     float mass=16;
     if (held.kind==HitKind::Object && valid(floor->level,held.index)) {
@@ -251,6 +270,8 @@ void Game::remove(int i) {
     if (i==passage.index) closePassage();
     if (held.kind==HitKind::Object && held.index==i) release(false);
     if (seatIndex==i) unseat();
+    if (floor->pushing==i) letGo();
+    if (floor->grumbo.cartIndex==i) floor->grumbo.cancelCart();
     floor->physics.removeObject(i);
     if (!floor->objects[i].target.empty()) std::erase(floor->shortcuts,i);
     disturbance(i);
@@ -322,7 +343,7 @@ void Game::placeDoor() {
     }
     V n=Vector3Normalize({hit.normal.x,0,hit.normal.z});
     V centre{hit.point.x,1.202f,hit.point.z};
-    if (lift::inside(centre+n*.15f-lift::sill(centre.z>26))) {
+    if (lift::inside(centre+n*.15f-lift::sill(lift::deckAt(centre)))) {
         notify("Place express doors outside the lift.");
         return;
     }
@@ -342,7 +363,7 @@ void Game::placeDoor() {
     attack=.25f;
     effects.emit(Effect::DoorFit,pose.point({0,.52f,.13f}),n,1.f);
     audio.at(Sound::DoorFit,pose.pos);
-    notify("New door  /  "+p->address);
+    notify("The new door leads to "+p->address+".");
 }
 
 V Game::weaponPoint(V point) const {
@@ -404,7 +425,7 @@ void Game::shoot() {
         } else if (p && p->running && aim.matches(*state,*p) && aligning) {
             aim.interrupted=true;
             service->submit(Command::forPerson("interrupt",*state,*p));
-            notify("Interrupt requested  /  "+p->title);
+            notify("Asked OpenCode to stop "+p->title);
         } else if (p && p->running) {
             notify(aligning ? "Target changed. Release aim to select this execution." : "Office incident only. Aim first to interrupt.");
         }
@@ -452,16 +473,18 @@ void Game::strike() {
             service->submit(std::move(c));
             effects.emit(Effect::Paper,hit.point,up,.77f);
             audio.at(Sound::Paper,hit.point,.75f);
-            notify("Delivering note  /  "+p->name);
+            notify("Delivering the note to "+p->name);
             return;
         } else {
             const V forward=Vector3Normalize(V{d.x,std::max(-.12f,d.y),d.z});
             V impulse=stamp ? d*34.f+up*11.f : forward*(heavy ? 137.f : 109.f)+up*(heavy ? 53.f : 43.f);
             if (slap) impulse=forward*91.f-right*73.f+up*47.f;
             const bool grumbo=targetingGrumbo();
-            floor->physics.topple(hit.index,hit.bone,impulse*(grumbo ? .79f : 1.f));
+            if (stamp || !brace(*floor,hit.index,hit.bone,impulse)) {
+                floor->physics.topple(hit.index,hit.bone,impulse*(grumbo ? .79f : 1.f));
+                staff.down=grumbo ? 2.7f : 4.4f;
+            }
             if (!stamp) hitMarker.record(hit,clock);
-            staff.down=grumbo ? 2.7f : 4.4f;
             builder.incident(*floor);
             changed=true;
             if (stamp) effects.emit(Effect::Confetti,hit.point,up,.68f,approved ? rgb(0x54b784) : rgb(0xfe623f));
@@ -486,10 +509,13 @@ void Game::strike() {
 }
 
 void Game::primary() {
-    if (!floor || cooldown>0 || menu.page()!=Page::Closed || repairTarget>=0) return;
+    if (!floor || cooldown>0 || menu.page()!=Page::Closed || repairTarget>=0 || floor->pushing>=0) return;
     switch (tool) {
         case Tool::Hands: case Tool::Baton: strike(); break;
         case Tool::Pistol: shoot(); break;
+        case Tool::Stapler: case Tool::Band: case Tool::Plane: case Tool::Extinguisher:
+            launchToy();
+            break;
         case Tool::Shotgun:
             attack=.68f;
             cooldown=.74f;
@@ -503,6 +529,10 @@ void Game::primary() {
         case Tool::Door: placeDoor(); break;
         case Tool::Grab: {
             if (floor->physics.holding()) { release(false); break; }
+            if (seated && hit.kind==HitKind::Object && hit.index==seatIndex) {
+                notify("Get off the chair before you lift it.");
+                break;
+            }
             if (hit.distance>19 || !floor->physics.grab(hit)) {
                 audio.sound(Sound::Error,.28f);
                 notify("Aim at a person or a loose object.");
@@ -543,6 +573,7 @@ void Game::primary() {
 }
 
 void Game::secondary() {
+    if (officeToy(tool)) { equip(Tool::Hands); return; }
     if (tool==Tool::Door) {
         if (hit.kind==HitKind::Object && floor->level.objects[hit.index].use==Use::Shortcut && hit.distance<7) {
             effects.emit(Effect::DoorFit,hit.point,hit.normal,.66f);
@@ -552,6 +583,7 @@ void Game::secondary() {
         } else open(Page::ChooseDoor);
     } else if (tool==Tool::Grab) {
         if (floor->physics.holding()) release(true);
+        else if (seated && hit.kind==HitKind::Object && hit.index==seatIndex) return;
         else if (hit.kind==HitKind::Person || hit.kind==HitKind::Object) {
             V impulse=direction(player.eye())+up*.18f;
             if (hit.kind==HitKind::Person) {
@@ -581,6 +613,15 @@ void Game::secondary() {
 
 void Game::unseat() {
     if (!seated) return;
+    if (drivingChair()) {
+        lap.cancel();
+        if (floor->physics.present(seatIndex)) {
+            const auto eye=player.eye();
+            standUp={floor->physics.object(seatIndex).pos+up*1.105f,eye.rot};
+            flightBeforeSeat=false;
+            disturbance(seatIndex);
+        }
+    }
     arrange(false);
     player.warp(flightBeforeSeat ? standUp : player.arrival(floor->physics,standUp,floor->level.spawn));
     player.fly(flightBeforeSeat);
@@ -590,8 +631,14 @@ void Game::unseat() {
 
 void Game::use() {
     if (repairTarget>=0 || floor->physics.holding()) return;
+    if (floor->pushing>=0) { letGo(); return; }
     if (hit.kind==HitKind::Object && valid(floor->level,hit.index) && floor->physics.present(hit.index)) {
         const auto &object=floor->level.objects[hit.index];
+        if (object.use==Use::Forks && hit.distance<16) {
+            const auto view=menu.forks(*state);
+            open(Page::Forks,view.source.empty() ? focus : view.source);
+            return;
+        }
         if (object.use==Use::Command && hit.distance<26) {
             if (const auto *person=target()) open(Page::Inspect,person->id);
             return;
@@ -636,6 +683,11 @@ void Game::use() {
         case Use::Tray: open(Page::Queue,e.person); break;
         case Use::Directory: case Use::Board: open(Page::Dispatch); break;
         case Use::Lift: useLift(e); break;
+        case Use::Research: experiment(e.value); break;
+        case Use::Cart:
+            if (interaction().bell) ringBell(i);
+            else takeHandle(i);
+            break;
         case Use::Executive: executive(e.value>0); break;
         case Use::Equipment: equip(Tool(std::clamp(e.value,0,int(Tool::Count)-1))); break;
         case Use::HR: open(Page::Tools); break;
@@ -720,6 +772,10 @@ void Game::use() {
                 notify("Seat reserved. Try a visitor chair.");
                 break;
             }
+            if (rollingChair(e) && !cart::upright(at)) {
+                notify("Set the chair upright first.");
+                break;
+            }
             seated=true;
             seatIndex=i;
             standUp=player.eye();
@@ -727,6 +783,10 @@ void Game::use() {
             if (e.use==Use::Throne) {
                 player.warp({at.pos+up*.79f,rx(std::atan2(1.76f-at.pos.y-.79f,1.89f))});
                 frame.wall.update(*state,0,prefs.desk);
+            } else if (drivingChair()) {
+                player.fly(false);
+                player.warp({at.pos+up*.72f,ry(cart::yaw(at))});
+                lap.cancel();
             } else player.warp({at.pos+up*.72f,standUp.rot});
             audio.at(Sound::Drop,at.pos,.3f);
             break;

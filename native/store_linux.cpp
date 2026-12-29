@@ -428,58 +428,67 @@ SavedFloor Store::read(const string &key) const {
 }
 
 void Store::save(const SavedFloor &floor) {
+    saveAll({{floor.key,floor}});
+}
+
+void Store::saveAll(const std::unordered_map<string,SavedFloor> &floors) {
+    if (floors.empty()) return;
     impl->run("Save floor", [&](sqlite3 *db) {
-        require(validText(floor.key, maxKey), "Invalid floor key");
-        require(floor.incidents >= 0, "Negative incident count");
-        require(floor.changes.size() <= maxChanges, "Too many changes on one floor");
-        for (const auto &change : floor.changes) {
-            require(validText(change.key, maxKey), "Invalid object key");
-            require(validText(change.prop, maxProp, true), "Invalid prop name");
-            require(validText(change.target, maxKey, true), "Invalid shortcut target");
-            validatePose(change.pose);
-        }
-
         Transaction transaction(db);
-        Statement metadata(db, R"sql(
-            INSERT INTO floors (key, incidents, lights) SELECT ?1, ?2, ?3
-            WHERE EXISTS (SELECT 1 FROM floors WHERE key = ?1)
-               OR NOT EXISTS (SELECT 1 FROM floors LIMIT 1 OFFSET ?4)
-            ON CONFLICT (key) DO UPDATE SET incidents = excluded.incidents, lights = excluded.lights
-        )sql");
-        metadata.bind(1, floor.key);
-        metadata.bind(2, floor.incidents);
-        metadata.bind(3, int(floor.lights));
-        metadata.bind(4, maxFloors - 1);
-        metadata.run();
-        require(sqlite3_changes(db) == 1, "Too many saved floors");
+        const auto write = [&](const SavedFloor &floor) {
+            require(validText(floor.key, maxKey), "Invalid floor key");
+            require(floor.incidents >= 0, "Negative incident count");
+            require(floor.changes.size() <= maxChanges, "Too many changes on one floor");
+            for (const auto &change : floor.changes) {
+                require(validText(change.key, maxKey), "Invalid object key");
+                require(validText(change.prop, maxProp, true), "Invalid prop name");
+                require(validText(change.target, maxKey, true), "Invalid shortcut target");
+                validatePose(change.pose);
+            }
 
-        Statement clear(db, "DELETE FROM changes WHERE floor = ?");
-        clear.bind(1, floor.key);
-        clear.run();
+            Statement metadata(db, R"sql(
+                INSERT INTO floors (key, incidents, lights) SELECT ?1, ?2, ?3
+                WHERE EXISTS (SELECT 1 FROM floors WHERE key = ?1)
+                   OR NOT EXISTS (SELECT 1 FROM floors LIMIT 1 OFFSET ?4)
+                ON CONFLICT (key) DO UPDATE SET incidents = excluded.incidents, lights = excluded.lights
+            )sql");
+            metadata.bind(1, floor.key);
+            metadata.bind(2, floor.incidents);
+            metadata.bind(3, int(floor.lights));
+            metadata.bind(4, maxFloors - 1);
+            metadata.run();
+            require(sqlite3_changes(db) == 1, "Too many saved floors");
 
-        Statement insert(db, R"sql(
-            INSERT INTO changes (floor, ordinal, key, prop, target, x, y, z, qx, qy, qz, qw, removed, switched)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        )sql");
-        insert.bind(1, floor.key);
-        int ordinal = 0;
-        for (const auto &change : floor.changes) {
-            insert.bind(2, ordinal++);
-            insert.bind(3, change.key);
-            insert.bind(4, change.prop);
-            insert.bind(5, change.target);
-            insert.bind(6, double(change.pose.pos.x));
-            insert.bind(7, double(change.pose.pos.y));
-            insert.bind(8, double(change.pose.pos.z));
-            insert.bind(9, double(change.pose.rot.x));
-            insert.bind(10, double(change.pose.rot.y));
-            insert.bind(11, double(change.pose.rot.z));
-            insert.bind(12, double(change.pose.rot.w));
-            insert.bind(13, int(change.removed));
-            insert.bind(14, int(change.switched));
-            insert.run();
-            insert.reset();
-        }
+            Statement clear(db, "DELETE FROM changes WHERE floor = ?");
+            clear.bind(1, floor.key);
+            clear.run();
+
+            Statement insert(db, R"sql(
+                INSERT INTO changes (floor, ordinal, key, prop, target, x, y, z, qx, qy, qz, qw, removed, switched)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            )sql");
+            insert.bind(1, floor.key);
+            int ordinal = 0;
+            for (const auto &change : floor.changes) {
+                insert.bind(2, ordinal++);
+                insert.bind(3, change.key);
+                insert.bind(4, change.prop);
+                insert.bind(5, change.target);
+                insert.bind(6, double(change.pose.pos.x));
+                insert.bind(7, double(change.pose.pos.y));
+                insert.bind(8, double(change.pose.pos.z));
+                insert.bind(9, double(change.pose.rot.x));
+                insert.bind(10, double(change.pose.rot.y));
+                insert.bind(11, double(change.pose.rot.z));
+                insert.bind(12, double(change.pose.rot.w));
+                insert.bind(13, int(change.removed));
+                insert.bind(14, int(change.switched));
+                insert.run();
+                insert.reset();
+            }
+        };
+        // One ride removes cargo from the departure floor and adds it to the landing.
+        for (const auto &[key, floor] : floors) write(floor);
         transaction.commit();
 #ifdef __EMSCRIPTEN__
         if (impl->persistent) web::publish(db, web::Furnishings);

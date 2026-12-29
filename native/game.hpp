@@ -9,6 +9,9 @@
 #include "coffee.hpp"
 #include "sandbox.hpp"
 #include "hit_marker.hpp"
+#include "freight.hpp"
+#include "race.hpp"
+#include "portals.hpp"
 #include <deque>
 
 namespace office {
@@ -66,7 +69,9 @@ enum class Moment {
     Stamp, Damage, Repair, Shock, HipFire, OutsideFire, Spall, LcdOff, LcdColour, LcdMotion, LcdSettings, LcdTouch,
     TeleportFirst, TeleportThird, Cabin, Ride, ExpressClosed, ExpressOpening, ExpressOpen,
     Lean, PushOff, Present, Pump, Charging, Wave, Mixer, MixerTouch,
-    Peripherals, Typing, Pour, BodyHit, HeadHit, Brace, Plant, Stand
+    Peripherals, Typing, Pour, BodyHit, HeadHit, Brace, Plant, Stand,
+    PushCart, PushTouch, PushChase, Delivery, Loaded, Cargo, Ready, Guard, Catch,
+    Laboratory, Print, Printed, Race, RaceTouch, Launch, TouchMenu, Compare
 };
 struct Shot {
     string name;
@@ -114,12 +119,18 @@ private:
     Player player;
     Chase chase;
     SandboxShot pressureWave;
+    Toys toys;
+    double nextSpray=0;
     HitMarker hitMarker;
     Coffee cup;
     std::unique_ptr<Signs> signs;
     std::unique_ptr<Renderer> renderer;
     std::unique_ptr<Floor> floor;
     lift::Car car;
+    lift::Freight freight;
+    race::Lap lap;
+    research::Portals portals;
+    const vector<string> printModels=printNames();
     std::unique_ptr<Floor> landing;
     string liftSession;
     std::unordered_map<string,Entity> catalog;
@@ -217,6 +228,9 @@ private:
     V weaponPoint(V point) const;
     void shoot();
     void impactAudio(const Hit &contact);
+    void launchToy();
+    void toyImpact(const ToyImpact &impact);
+    void stepToys(float dt);
     void fireSandbox();
     void advanceSandbox(float dt,float previousAttack);
     void sandboxImpact(const Hit &contact,V direction,bool pressure);
@@ -232,6 +246,16 @@ private:
     void tickLift(float dt);
     void slideLift();
     void unseat();
+    bool drivingChair() const;
+    void drive(Motion &motion,float dt);
+    void followVehicle(V before,float dt);
+    void ringBell(int index);
+    void takeHandle(int index);
+    void letGo();
+    void raceHud(const Type &type) const;
+    void experiment(int control);
+    void stepExperiments(float dt);
+    bool clearBed() const;
     bool onThrone() const;
     void adjustSeat(int delta);
     void moveDesk(float dt,bool snap=false);
@@ -249,8 +273,10 @@ private:
     bool trainingShortcut();
     void welcome();
     void overlay();
+    bool prepareComparison(const string &id);
     void capture();
     void scenario();
+    void testLaboratory();
     void measure();
 };
 

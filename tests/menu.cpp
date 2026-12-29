@@ -1,5 +1,6 @@
 #include "menu.hpp"
 #include "menus/drafts.hpp"
+#include "menus/comparison.hpp"
 #include "menus/ui.hpp"
 
 #include <cassert>
@@ -185,14 +186,15 @@ void equipmentSelection() {
     focus.start(true, false);
     assert(focus.id == "tool.0");
     focus.start(true, true);
-    assert(focus.id == "tool.8");
+    assert(focus.id == "tool.12");
     grid.move(-1, tools);
     assert(grid.selected == 0);
     static_assert(EquipmentGrid::toolColumns * 2 == int(Tool::Count) + 1);
+    static_assert(EquipmentGrid::touchColumns * 3 == int(Tool::Count) + 2);
     grid.move(EquipmentGrid::toolColumns, tools);
-    assert(grid.selected == int(Tool::Coffee));
+    assert(grid.selected == int(Tool::Shotgun));
     grid.move(EquipmentGrid::toolColumns, tools);
-    assert(grid.selected == int(Tool::Cannon));
+    assert(grid.selected == int(Tool::Extinguisher));
     assert(focus.activate(grid.id(false), false, true));
 
     // A mouse click selects the card. Only the matching control can accept Enter.
@@ -202,7 +204,7 @@ void equipmentSelection() {
     assert(focus.activate("prop.1", false, true));
     assert(!focus.activate("", false, true));
 
-    constexpr int count = 22;
+    constexpr int count = 23;
     grid = {};
     grid.page(1, count);
     assert(grid.first() == 8 && grid.id(true) == "prop.8");
@@ -217,7 +219,7 @@ void equipmentSelection() {
     assert(!touch.target(grid.id(true)));
     grid.move(7, count);
     grid.page(1, count);
-    assert(grid.id(true) == "prop.21");
+    assert(grid.id(true) == "prop.22");
 
     // A page change during a tap invalidates the original Place button.
     touch.update(1, 2, 900, 535);
@@ -242,6 +244,10 @@ void conversationRows() {
     conversation(wrapped, "Tool: Inspect\n\nNote: aé中β🙂γ", 4);
     assert((wrapped.roles == vector<Role>{Role::Tool, Role::Body, Role::Body, Role::Gap, Role::Note, Role::Body, Role::Body}));
     assert(wrapped.document[5] == "aé中β" && wrapped.document[6] == "🙂γ");
+    Projection report;
+    conversation(report, "Subagent: Exit signs passed.\n\nNote: Send the plan.", 80);
+    assert((report.roles == vector<Role>{Role::Subagent, Role::Body, Role::Gap, Role::Note, Role::Body}));
+    assert(report.document[1] == "Exit signs passed." && report.document[4] == "Send the plan.");
 }
 
 void values() {
@@ -319,6 +325,7 @@ void visibleAnswers() {
     selected.custom = true;
     selected.minItems = 1;
     selected.maxItems = 2;
+    assert(forms::constraints(selected) == "Minimum selections: 1\nMaximum selections: 2");
     matches.key = "matches";
     matches.type = "boolean";
     matches.conditions = {{"selected", "eq", string("a")}, {"selected", "neq", string("b")}};
@@ -574,6 +581,171 @@ std::shared_ptr<const Projection> run(Worker &worker, const Query &query) {
     return {};
 }
 
+void compareForks() {
+    auto state=fixture();
+    auto &s=*state;
+    for (const string id:{"a","b","c","d"}) {
+        s.byId[id]=s.people.size();
+        auto &p=s.people.emplace_back();
+        p.id=id;
+        p.title="Survey (fork #1)";
+        p.directory="/sites/facilities";
+        p.fork.source="north";
+        p.fork.position=s.forks["north"].size();
+        p.answer=std::make_shared<Answer>("Task "+id,"Reply "+id);
+        s.forks["north"].push_back(id);
+    }
+    Comparison panel;
+    panel.choose(s,"north","c");
+    assert(panel.view.ids[0]=="c" && panel.view.ids[1]=="a");
+    assert(panel.alternatives(s));
+    auto example=*panel.view.member(s,0);
+    example.inbox.push_back({"fork_notice","Fork notice"});
+    assert(string_view(replyState(example))=="Answered");
+    example.queuedInstruction=true;
+    assert(string_view(replyState(example))=="Queued");
+    panel.picking=0;
+    assert(!panel.pick(s,"a") && !panel.pick(s,"north"));
+    Touch tap;
+    tap.update(0,-1,0,0);
+    tap.update(1,2,200,300);
+    assert(!tap.target("fork.pick.A.b"));
+    std::ranges::reverse(s.forks["north"]);
+    for (size_t i=0;i<4;++i) s.people[s.byId.at(s.forks.at("north")[i])].fork.position=i;
+    tap.update(0,-1,0,0);
+    assert(!tap.target("fork.pick.A.d"));
+    auto archived=s;
+    archived.people[archived.byId.at("b")].archived=true;
+    assert(!panel.pick(archived,"b") && panel.view.ids[0]=="c");
+    assert(panel.pick(s,"d") && panel.view.ids[0]=="d" && panel.idle());
+    panel.picking=0;
+    assert(panel.pick(s,"c") && panel.view.ids[0]=="c");
+    assert(panel.read(s,0)->id=="c" && !panel.read(s,0));
+    assert(panel.read(s,1)->id=="a" && !panel.read(s,1));
+    panel.reload(s);
+    auto readA=panel.read(s,0),readB=panel.read(s,1);
+    assert(readA && readB && readA->type=="messages" && readB->type=="messages");
+    assert(readA->arg=="compare" && readA->option=="A" && readB->arg=="compare" && readB->option=="B");
+    assert(!panel.create(s));
+    assert(panel.ask(s,1) && !panel.write(s,0));
+    auto command=panel.create(s);
+    assert(command && command->type=="fork" && command->arg=="compare");
+    assert(command->id=="north" && command->run==7 && !command->option.empty());
+    assert(command->extra==s.find("north")->directory);
+    assert(!panel.ask(s,0) && !panel.create(s));
+    Notice done{"Session ready",{},false,{},"b","north",s.epoch,"wrong"};
+    assert(!panel.confirm(s,done) && panel.creating==1);
+    done.forkTag=command->option;
+    done.epoch++;
+    assert(!panel.confirm(s,done) && panel.creating==1);
+    done.epoch--;
+    assert(panel.confirm(s,done) && panel.idle());
+    assert(panel.view.ids[0]=="c" && panel.view.ids[1]=="b");
+    assert(!panel.confirm(s,done));
+    assert(panel.ask(s,0));
+    command=panel.create(s);
+    assert(!panel.confirm(s,done));
+    done.forkTag=command->option;
+    done.error=true;
+    assert(!panel.confirm(s,done) && panel.idle() && panel.view.ids[0]=="c");
+
+    assert(panel.write(s,0) && !panel.write(s,1) && !panel.ask(s,1));
+    assert(!panel.submit(s));
+    panel.details=true;
+    panel.columns[0].draft.set("First approach");
+    auto moved=s;
+    moved.people[moved.byId.at("c")].directory="/other/worktree";
+    assert(!panel.editable(moved) && !panel.submit(moved));
+    assert(!Dictation::valid(panel.columns[0].binding,true,moved));
+    auto &copy=s.people[s.byId.at("c")];
+    copy.run++;
+    assert(!panel.editable(s) && !panel.submit(s));
+    panel.closeEditor();
+    assert(!panel.details && panel.columns[0].draft.text.empty());
+    for (int side:{0,1}) {
+        assert(panel.write(s,side));
+        panel.columns[side].draft.set(side ? "Other task" : "First approach");
+        command=panel.submit(s);
+        assert(command && command->type=="queue" && command->id==(side ? "b" : "c"));
+        assert(command->data==(side ? "Other task" : "First approach") && command->epoch==s.epoch);
+        assert(command->extra=="/sites/facilities");
+        assert(!panel.submit(s) && panel.idle());
+    }
+    assert(panel.write(s,0));
+    panel.columns[0].draft.set("Never send");
+    auto stale=s;
+    ++stale.epoch;
+    assert(!panel.submit(stale) && !panel.connected(stale));
+    stale=s;
+    stale.serverKey="other";
+    assert(!panel.submit(stale));
+    stale=s;
+    stale.people[stale.byId.at("c")].archived=true;
+    assert(!panel.submit(stale));
+    stale=s;
+    stale.people[stale.byId.at("c")].fork.source="south";
+    assert(!panel.submit(stale) && !panel.view.member(stale,0));
+
+    Query query;
+    query.state=state;
+    query.id=panel.view.source;
+    query.compared=panel.view.ids;
+    query.columns=72;
+    Worker worker;
+    auto reply=run(worker,query);
+    for (int i=0;i<2;++i) {
+        const auto &rows=reply->replies[i].rows;
+        assert(rows.size()==4 && rows[0].role==Role::You && rows[2].role==Role::Employee);
+        assert(rows[1].role==Role::Body && rows[1].value==(i ? "Task b" : "Task c"));
+        assert(rows[3].role==Role::Body && rows[3].value==(i ? "Reply b" : "Reply c"));
+    }
+    auto wrapped=std::make_shared<Snapshot>(*state);
+    wrapped->people[wrapped->byId.at("c")].answer=std::make_shared<Answer>("Cart\nDistance","Stopping");
+    query.state=wrapped;
+    auto aligned=run(worker,query);
+    assert(aligned->replies[0].rows[3].role==Role::Employee && aligned->replies[1].rows[2].role==Role::Gap &&
+           aligned->replies[1].rows[3].role==Role::Employee);
+    auto longText=std::make_shared<Snapshot>(*state);
+    longText->people[longText->byId.at("c")].answer=std::make_shared<Answer>(string(2000,'x'),"Long task");
+    query.state=longText;
+    auto independent=run(worker,query);
+    assert(independent->replies[0].rows.size()>20 && independent->replies[1].rows[2].role==Role::Employee);
+    query.state=std::make_shared<Snapshot>(stale);
+    assert(run(worker,query)->replies[0].rows.empty());
+
+    auto destination=std::make_shared<Snapshot>(*state);
+    auto &target=destination->people[destination->byId.at("c")];
+    target.title="Frein du chariot de Grumbo";
+    target.directory="/équipe " + string(500,'x') + "/département/mécanique/essais";
+    Query details;
+    details.state=destination;
+    details.id=target.id;
+    details.columns=13;
+    details.document=Document::Destination;
+    const auto review=run(worker,details);
+    assert(review->documentFound && review->document.size()==review->roles.size());
+    string title,path;
+    int sections=0;
+    for (size_t i=0;i<review->document.size();++i) {
+        if (review->roles[i]==Role::Heading) { ++sections; continue; }
+        assert(review->roles[i]==Role::Body);
+        (sections==1 ? title : path)+=review->document[i];
+    }
+    assert(sections==2 && title==target.title && path==target.directory);
+    assert(review->document[1]=="Frein du ");
+    panel.clear();
+    assert(!panel.connected(s) && !panel.submit(s));
+    panel.choose(s,"north");
+    assert(panel.ask(s,0));
+    ++s.people[s.byId.at("north")].run;
+    assert(!panel.create(s));
+    panel.closeEditor();
+    panel.reload(s);
+    assert(panel.ask(s,0) && panel.create(s));
+    panel.clear();
+    assert(!panel.confirm(s,done));
+}
+
 void workerProjection() {
     Worker worker;
     auto state = fixture();
@@ -673,4 +845,5 @@ int main() {
     inspectorTitles();
     inspectorDrafts();
     workerProjection();
+    compareForks();
 }

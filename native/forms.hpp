@@ -448,15 +448,15 @@ inline Evaluation evaluate(const vector<Field> &fields, const Json &values, bool
 inline string constraints(const Field &field) {
     string text;
     const auto append = [&](const string &item) {
-        if (!text.empty()) text += "   |   ";
+        if (!text.empty()) text += '\n';
         text += item;
     };
-    if (field.minimum) append("Min " + numberLabel(*field.minimum));
-    if (field.maximum) append("Max " + numberLabel(*field.maximum));
-    if (field.minLength) append("Min " + std::to_string(*field.minLength) + " UTF-16 units");
-    if (field.maxLength) append("Max " + std::to_string(*field.maxLength) + " UTF-16 units");
-    if (field.minItems) append("Min " + std::to_string(*field.minItems) + " selections");
-    if (field.maxItems) append("Max " + std::to_string(*field.maxItems) + " selections");
+    if (field.minimum) append("Minimum: " + numberLabel(*field.minimum));
+    if (field.maximum) append("Maximum: " + numberLabel(*field.maximum));
+    if (field.minLength) append("Minimum length (UTF-16 units): " + std::to_string(*field.minLength));
+    if (field.maxLength) append("Maximum length (UTF-16 units): " + std::to_string(*field.maxLength));
+    if (field.minItems) append("Minimum selections: " + std::to_string(*field.minItems));
+    if (field.maxItems) append("Maximum selections: " + std::to_string(*field.maxItems));
     if (!field.format.empty()) append("Format: " + field.format);
     return text;
 }

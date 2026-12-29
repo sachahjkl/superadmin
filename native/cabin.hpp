@@ -31,13 +31,14 @@ inline void executivePlaque(Entity &button) {
     p.ball({0,.006f,-.051f},{.021f,.021f,.016f},gold,Finish::Metal);
 }
 
-inline void cabin(Level &level,bool executive) {
+inline void cabin(Level &level,Deck deck) {
     constexpr Color brass=rgb(0xd5a659), dark=rgb(0x19282b), lamp=rgb(0xffedbf), wood=rgb(0x85482d);
-    const Pose base{sill(executive)};
-    const string prefix=executive ? "executive.lift." : "amenities.lift.";
+    const Pose base{sill(deck)};
+    const bool executive=deck==Deck::Executive;
+    const string keyPrefix=prefix(deck);
     auto button=[&](Button code,string key,string text,V at,V size)->Entity& {
         Entity e;
-        e.key=prefix+key;
+        e.key=keyPrefix+key;
         e.label=text;
         e.use=Use::Lift;
         e.value=code;
@@ -49,7 +50,7 @@ inline void cabin(Level &level,bool executive) {
     const auto wall=[&](V at,V size,Color color,Finish finish) {
         level.wall(base,at,size,color,finish);
     };
-    if (executive) wall({0,-.08f,1.48f},{2.8f,.16f,3},dark,Finish::Stone);
+    if (deck!=Deck::Staff) wall({0,-.08f,1.48f},{2.8f,.16f,3},dark,Finish::Stone);
     wall({0,2.52f,1.2f},{2.8f,.12f,2.8f},dark,Finish::Metal);
     wall({0,1.24f,2.43f},{2.8f,2.48f,.16f},dark,Finish::Metal);
     wall({0,2.47f,0},{2.8f,.34f,.34f},dark,Finish::Metal);
@@ -60,9 +61,9 @@ inline void cabin(Level &level,bool executive) {
         wall({side*1.27f,1.23f,1.3f},{.2f,2.46f,2.4f},wood,Finish::Wood);
         for (float z:{-.108f,.108f})
             wall({side*1.045f,1.15f,z},{.71f,2.3f,.11f},executive ? brass : dark,Finish::Brushed);
-        auto &door=button(Call,side<0 ? "doors" : "right","Call / open lift",
+        auto &door=button(Call,side<0 ? "doors" : "right","Call lift",
                           {side*.345f,1.15f,0},{.69f,2.30f,.092f});
-        level.liftDoors[executive][side>0]=int(level.objects.size())-1;
+        level.liftDoors[int(deck)][side>0]=int(level.objects.size())-1;
         door.parts.box({},{.689f,2.30f,.088f},executive ? brass : rgb(0xb7bfbc),Finish::Brushed,.009f);
         for (float face:{-.046f,.046f}) {
             door.parts.box({-side*.324f,0,face},{.033f,2.29f,.004f},dark,Finish::Rubber);
@@ -94,7 +95,13 @@ inline void cabin(Level &level,bool executive) {
         auto &e=button(code,key,text,{x,y,2.17f},{width,.215f,.064f});
         e.parts.box({},{width,.215f,.064f},brass,Finish::Brushed,.02f);
         e.parts.box({0,0,-.034f},{width-.026f,.189f,.012f},code==Go ? rgb(0x117464) : dark,Finish::Enamel,.008f);
-        e.parts.mark({{0,0,-.042f},ry(PI)},{width-.046f,.085f},mark,lamp);
+        if (code==Research) {
+            e.parts.box({.196f,0,-.044f},{.145f,.14f,.008f},brass,Finish::Brushed);
+            e.parts.mark({{.196f,0,-.05f},ry(PI)},{.121f,.079f},"-1",dark);
+            e.parts.mark({{-.083f,0,-.042f},ry(PI)},{.34f,.085f},mark,lamp);
+        } else {
+            e.parts.mark({{0,0,-.042f},ry(PI)},{width-.046f,.085f},mark,lamp);
+        }
     };
     control(Previous,"previous","Previous floor","-",-.417f,1.47f,.37f);
     control(Next,"next","Next floor","+",-.823f,1.47f,.37f);
@@ -102,6 +109,10 @@ inline void cabin(Level &level,bool executive) {
     control(Open,"open","Open doors","OPEN",-.823f,1.21f,.37f);
     auto &royal=button(Office,"office","Ride to executive office",{-.62f,.838f,2.148f},{.78f,.44f,.12f});
     executivePlaque(royal);
+    control(Research,"research","Ride to the research floor","R&D",-.62f,.47f,.77f);
+    auto &service=level.objects.back().parts;
+    for (float side:{-1.f,1.f})
+        service.box({side*.314f,0,-.046f},{.029f,.137f,.005f},rgb(0xff8a36),Finish::Light,0,rz(-.28f));
     auto &call=button(Call,"call","Call lift",{1.14f,1.22f,-.214f},{.19f,.38f,.085f});
     call.parts.box({},{.19f,.38f,.08f},brass,Finish::Brushed,.016f);
     call.parts.cylinder({0,-.041f,-.046f},.066f,.024f,lamp,Finish::Light,rx(PI*.5f),24);

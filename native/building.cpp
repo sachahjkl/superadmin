@@ -3,6 +3,7 @@
 #include "equipment.hpp"
 #include "defibrillator.hpp"
 #include "liquid.hpp"
+#include "lift.hpp"
 #include "sip.hpp"
 #include "staff_props.hpp"
 #include <atomic>
@@ -71,6 +72,7 @@ static void foldingDoor(Equipment &equipment) {
 
 void Floor::track(int index) {
     const auto &e=level.objects[index];
+    if (e.key=="race.chair") raceChair=index;
     if (e.mass>0) {
         movable.push_back(index);
         visibility.movingRadius=std::max(visibility.movingRadius,objectRadius(e));
@@ -83,6 +85,28 @@ void Floor::track(int index) {
             break;
         default: break;
     }
+}
+
+void Floor::resumeVisit(Floor &previous) {
+    // The builder can insert desks before a visitor. Only the session ID survives that change.
+    const auto resume=[&](int from,int to) {
+        auto &body=staff[to];
+        body=std::move(previous.staff[from]);
+        body.detour.reset();
+        body.bones=previous.physics.pose(from);
+        physics.staff(to,body.bones,body.sizes);
+        if (previous.physics.fallen(from)) physics.topple(to,Chest,{});
+    };
+    for (const auto &id:guests) {
+        const auto *source=previous.station(id);
+        if (source && source->guest) resume(int(previous.stationIndex.at(id)),int(stationIndex.at(id)));
+    }
+    bench=std::move(previous.bench);
+    const int next=grumbo.index;
+    grumbo=previous.grumbo;
+    grumbo.index=next;
+    grumbo.cancelCart();
+    resume(previous.grumbo.index,next);
 }
 
 SavedFloor Floor::save() const {
@@ -114,12 +138,12 @@ uint64_t layout(const Snapshot &s, const string &focus) {
     if (p && !p->parent.empty() && s.find(p->root)) p=s.find(p->root);
     uint64_t value=stableHash(s.serverKey);
     auto mix=[&](uint64_t v) { value=(value^v)*1099511628211ull; };
-    if (p) { mix(stableHash(p->projectID)); mix(p->slot/6); }
+    if (p) { mix(stableHash(p->department())); mix(p->floorIndex()); }
     // Addresses supply the order. Event arrival and activity timestamps cannot rebuild the room.
     vector<const Person*> placed;
     for (const auto &row:s.people) {
         if (!row.parent.empty() && (row.desk<1 || row.archived)) continue;
-        if (p && (p->projectID!=row.projectID || p->slot/6!=row.slot/6)) continue;
+        if (p && (p->department()!=row.department() || p->floorIndex()!=row.floorIndex())) continue;
         placed.push_back(&row);
     }
     std::sort(placed.begin(),placed.end(),[](auto a,auto b) { return a->id<b->id; });
@@ -192,6 +216,14 @@ std::unique_ptr<Prepared> prepareLevel(const Job &job, Store &store, uint64_t si
     floor.signature=signature;
     auto &level=floor.level;
     level=buildLevel(*job.state,job.target);
+    for (const string &id:job.delivery.guests) {
+        if (std::ranges::find(level.stations,id,&Station::id)!=level.stations.end()) continue;
+        const auto *guest=job.state->find(id);
+        if (!guest || guest->archived) throw std::runtime_error("A passenger left the office.");
+        const Pose lobby{lift::sill(lift::Deck::Staff)+V{.81f,0,-1.34f},ry(.54f)};
+        level.stations.push_back({id,lobby,-1,lobby.at({0,1.62f,1.38f}),true});
+        floor.guests.push_back(id);
+    }
     floor.indexDesks();
     p->lighting=bakeLighting(level);
     auto stored=store.read(level.key);
@@ -205,15 +237,18 @@ std::unique_ptr<Prepared> prepareLevel(const Job &job, Store &store, uint64_t si
     }
     vector<size_t> removals;
     vector<std::pair<size_t,Pose>> moved;
-    const auto names=propNames();
+    const size_t fixtures=level.objects.size();
     for (auto &c:stored.changes) {
         if (c.key.empty()) continue;
         auto it=keys.find(c.key);
         if (it==keys.end()) {
             if (c.removed) continue;
             if (!c.target.empty()) level.add(shortcut(c.pose,c.key,c.target));
-            else if (std::find(names.begin(),names.end(),c.prop)!=names.end()) level.add(makeProp(c.prop,c.key,c.pose));
-            else continue;
+            else {
+                auto item=makeFurniture(c.prop,c.key,c.pose);
+                if (item.mass<=0) continue;
+                level.add(std::move(item));
+            }
             floor.objects.push_back({c.prop,c.target,c.target.empty() && c.switched,true,c.pose});
             keys[c.key]=floor.objects.size()-1;
         } else {
@@ -224,6 +259,20 @@ std::unique_ptr<Prepared> prepareLevel(const Job &job, Store &store, uint64_t si
             else if (object.mass>0) moved.emplace_back(it->second,c.pose);
             state.changed=true;
             state.switched=c.switched;
+        }
+    }
+    if (!job.delivery.cargo.empty()) {
+        if (level.objects.size()-fixtures+job.delivery.cargo.size()>384)
+            throw std::runtime_error("The destination floor has reached its furniture allowance.");
+        floor.incoming=int(level.objects.size());
+        int serial=0;
+        for (const auto &c:job.delivery.cargo) {
+            string key;
+            do { key="added/"+std::to_string(++serial); } while (keys.contains(key));
+            auto item=makeFurniture(c.prop,key,c.pose);
+            if (item.mass<=0) throw std::runtime_error("Unknown cargo in the lift.");
+            level.add(std::move(item));
+            floor.objects.push_back({c.prop,{},c.switched,true,c.pose});
         }
     }
     floor.physics.reset(level);
@@ -384,7 +433,7 @@ std::unique_ptr<Resources> loadResources(Store &store) {
     equipment.tools[int(Tool::Coffee)]=tessellate(cup);
     equipment.approved=tessellate(stamp);
     equipment.liquid=liquid::mesh();
-    for (const auto &name:propNames()) {
+    for (const auto &name:printNames()) {
         auto e=makeProp(name,"",{});
         equipment.props[name]=tessellate(e.parts);
         if (e.use!=Use::Seat) e.parts={};
@@ -479,7 +528,7 @@ struct Builder::Impl {
                 try {
                     if (prefs) { store.saveSettings(*prefs); check(); }
                     for (auto &[key,record]:resets) { store.saveSafety(record); check(); }
-                    for (auto &[key,floor]:toSave) { store.save(floor); check(); }
+                    if (!toSave.empty()) { store.saveAll(toSave); check(); }
                     for (auto &c:output) saveCapture(c);
                     if (job) {
                         const auto signature=layout(*job->state,job->target);
@@ -541,9 +590,10 @@ void Builder::prepare(Job job) {
     impl->next=std::move(job);
     impl->cv.notify_one();
 }
-void Builder::save(SavedFloor floor) {
+void Builder::save(SavedFloor floor,std::optional<SavedFloor> landing) {
     std::lock_guard lock(impl->mutex);
     impl->saves.insert_or_assign(floor.key,std::move(floor));
+    if (landing) impl->saves.insert_or_assign(landing->key,std::move(*landing));
     impl->cv.notify_one();
 }
 void Builder::save(Settings settings) {

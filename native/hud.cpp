@@ -86,6 +86,73 @@ void lamp(float x,float y,float radius,Color colour) {
     DrawCircle(cx-int(radius*.25f),cy-int(radius*.36f),std::max(1.f,radius*.29f),paper);
 }
 
+void keycap(Font font,const string &key,float x,float mid,float size) {
+    const float w=width(font,key,size)+size;
+    menus::UI::surface(menus::pixels({x,mid-.79f*size,w,1.58f*size}),rgb(0x515356),false);
+    centre(font,key,x+w*.5f,mid-.55f*size,size,paper);
+}
+
+struct Controls {
+    struct Cell {
+        string key, second, label;
+        Color colour;
+    };
+    vector<Cell> cells;
+    void add(string key,string label,string second={}) {
+        cells.push_back({std::move(key),std::move(second),std::move(label),paper});
+    }
+    void field(string text,Color colour=amber) {
+        cells.push_back({{},{},std::move(text),colour});
+    }
+    void draw(const Type &type,float x,float y,float size,float anchor=0) const {
+        if (cells.empty()) return;
+        auto cap=[&](const string &key) { return key.empty() ? 0.f : width(type.bold,key,size)+1.35f*size; };
+        float length=0;
+        for (const auto &cell:cells)
+            length+=cap(cell.key)+cap(cell.second)+width(type.bold,cell.label,size)+1.48f*size;
+        x-=length*anchor;
+        const float mid=y+1.1f*size;
+        graphite(x,y,length,2.2f*size);
+        for (const auto &cell:cells) {
+            if (&cell!=&cells.front()) {
+                box(x,y+.34f*size,1,1.52f*size,rgb(0x111214));
+                box(x+1,y+.34f*size,1,1.52f*size,rgb(0x656669));
+            }
+            x+=.74f*size;
+            for (const auto *key:{&cell.key,&cell.second}) {
+                if (key->empty()) continue;
+                keycap(type.bold,*key,x,mid,size);
+                x+=cap(*key);
+            }
+            const float length=width(type.bold,cell.label,size);
+            if (cell.key.empty())
+                menus::UI::surface(menus::pixels({x-.4f*size,mid-.8f*size,length+.8f*size,1.6f*size}),menus::deep,true);
+            write(type.bold,cell.label,x,mid-.55f*size,size,cell.colour);
+            x+=length+.74f*size;
+        }
+    }
+};
+
+TargetLabel employee(const Person &p) { return {p.name,p.title,status(p.duty)}; }
+
+void drawIdentity(const Type &type,const TargetLabel &label,Rectangle r,float size) {
+    if (label.name.empty() && label.detail.empty() && label.duty.empty()) return;
+    graphite(r.x,r.y,r.width,r.height);
+    const float pad=.65f*size;
+    const float line=r.height*.5f;
+    const float duty=label.duty.empty() ? 0 : width(type.bold,label.duty,size)+2*pad;
+    const float left=r.x+pad;
+    if (duty) {
+        const float x=r.x+r.width-duty-pad*.5f;
+        menus::UI::surface(menus::pixels({x,r.y+2,duty,line}),menus::deep,true);
+        centre(type.bold,label.duty,x+duty*.5f,r.y+2+line*.5f-.55f*size,size,mint);
+    }
+    const auto name=fit(type.bold,label.name,size,r.width-2*pad-duty);
+    write(type.bold,name,left,r.y+(label.detail.empty() ? line : line*.5f)-.5f*size,size,paper);
+    if (!label.detail.empty())
+        write(type.regular,fit(type.regular,label.detail,size,r.width-2*pad),left,r.y+1.5f*line-.56f*size,size,faded);
+}
+
 void statusPanel(const Type &type,const Snapshot &state,const string &project,const string &address,
                  bool mobile,bool hints) {
     const float w=GetScreenWidth();
@@ -100,7 +167,7 @@ void statusPanel(const Type &type,const Snapshot &state,const string &project,co
     const bool counts=state.online && hints;
     const bool waiting=!state.attention.empty();
     const string running=counts ? std::to_string(state.working.size())+" running" : "";
-    const string requests=counts ? std::to_string(state.attention.size())+" waiting"+(waiting && !mobile ? "  F" : "") : "";
+    const string requests=counts ? std::to_string(state.attention.size())+" waiting" : "";
 
     // Reserve the lamp, grooves and address before fitting the variable project name.
     const float size=(mobile ? 12 : 18)*unit;
@@ -108,8 +175,9 @@ void statusPanel(const Type &type,const Snapshot &state,const string &project,co
     const float modeWidth=width(type.bold,mode,size);
     const float slot=width(type.mono,address,size)+1.4f*gap;
     const float workWidth=width(type.bold,running,size);
+    const float shortcut=waiting && !mobile ? width(type.bold,"F",size)+size+gap : 0;
     const float fixed=5*gap+.76f*size+modeWidth+slot+
-                      (counts ? 4*gap+workWidth+width(type.bold,requests,size) : 0);
+                      (counts ? 4*gap+workWidth+width(type.bold,requests,size)+shortcut : 0);
     const float ratio=std::min(1.f,available/(fixed+3*size));
     const string title=fit(type.bold,project,size,std::min(15*size,available/ratio-fixed));
     const float titleWidth=width(type.bold,title,size);
@@ -144,6 +212,10 @@ void statusPanel(const Type &type,const Snapshot &state,const string &project,co
         write(type.bold,running,x,y,fontSize,mint);
         x+=workWidth*ratio;
         groove();
+        if (shortcut) {
+            keycap(type.bold,"F",x,middle,fontSize);
+            x+=shortcut*ratio;
+        }
         write(type.bold,requests,x,y,fontSize,waiting ? amber : faded);
     }
     if (detail) {
@@ -166,7 +238,9 @@ void hint(Font font,const string &text,float y,Color color,int maxWidth=690) {
 
 string action(const Entity &e,const PropState &prop) {
     switch (e.use) {
-        case Use::Seat: return "Sit down";
+        case Use::Forks: return "Compare forks";
+        case Use::Seat: return rollingChair(e) ? "Ride chair" : "Sit down";
+        case Use::Cart: return "Push cart";
         case Use::Throne: return "Take the throne";
         case Use::Executive: return e.value>0 ? "Executive office" : "Return to the atrium";
         case Use::Lamp: return prop.switched ? "Turn lamp on" : "Turn lamp off";
@@ -267,40 +341,65 @@ void Game::welcome() {
             menus::UI::surface(button,rgb(0x4e5053),pressed);
             signs->fonts.icons.draw(Icon::Tools,{button.x+15*s,button.y+9*s,60*s,60*s});
             write(large,"Training office",button.x+90*s,button.y+21*s,31*s,paper);
-        } else write(small,"T  Open training office     Esc  Quit",x,y+210*s,23*s,paper);
+        } else {
+            Controls choices;
+            choices.add("T","Open training office");
+            choices.add("Esc","Quit");
+            choices.draw(signs->fonts,x,y+210*s,21*s);
+        }
     }
 }
 
 void TouchControls::drawPrompts(const Type &type) const {
     if (!visible) return;
     const float s=layout.scale;
+    drawIdentity(type,target.identity,layout.identity,12*s);
     for (unsigned i=0;i<target.count;++i) {
         const auto bounds=layout.prompts[i];
         const auto &label=target.prompts[i].label;
         const float available=bounds.width-8*s;
-        const float size=label.size()>240 || width(type.bold,label,13*s)>available ? 11*s : 13*s;
-        const auto text=fit(type.bold,label,size,available);
         const bool down=std::ranges::any_of(fingers,[&](const Finger &finger) {
             return finger.role==Role::Prompt && finger.prompt==i;
         });
-        const float x=bounds.x+(bounds.width-width(type.bold,text,size))*.5f;
-        const float y=bounds.y+(bounds.height-size)*.5f+(down ? 2*s : 0);
-        const float edge=std::max(1.f,s);
-        for (Vector2 offset:{Vector2{-edge,0},{edge,0},{0,-edge},{0,edge}})
-            write(type.bold,text,x+offset.x,y+offset.y,size,rgb(0x080a0c,235));
-        write(type.bold,text,x,y,size,down ? rgb(0xffc460) : WHITE);
+        const float mid=bounds.y+bounds.height*.5f+(down ? 2*s : 0);
+        const float size=width(type.bold,label,13*s)>available ? 11*s : 13*s;
+        auto line=[&](const string &text,float centreY) {
+            const float x=bounds.x+(bounds.width-width(type.bold,text,size))*.5f;
+            const float y=centreY-size*.5f;
+            const float edge=std::max(1.f,s);
+            for (Vector2 offset:{Vector2{-edge,0},{edge,0},{0,-edge},{0,edge}})
+                write(type.bold,text,x+offset.x,y+offset.y,size,rgb(0x080a0c,235));
+            write(type.bold,text,x,y,size,down ? amber : paper);
+        };
+        if (width(type.bold,label,size)<=available) {
+            line(label,mid);
+            continue;
+        }
+        auto split=label.rfind(' ');
+        while (split!=string::npos && split && width(type.bold,label.substr(0,split),size)>available)
+            split=label.rfind(' ',split-1);
+        if (split==string::npos || !split) line(fit(type.bold,label,size,available),mid);
+        else {
+            line(label.substr(0,split),mid-.65f*size);
+            line(fit(type.bold,label.substr(split+1),size,available),mid+.65f*size);
+        }
     }
 }
 
 void TouchTarget::addObject(const Entity &item,const PropState &prop,const Person *subject,bool nearby) {
     using P=PromptAction;
-    if (item.use==Use::Screen && subject && nearby)
-        add(P::Inspect,"Inspect   /   "+subject->name+"   /   "+subject->title);
-    else if (item.use==Use::Shortcut && use && subject)
-        add(P::Use,(prop.switched ? "Close door   /   " : "Open door   /   ")+subject->title);
-    else if (use) add(P::Use,action(item,prop));
-    else if (item.use==Use::Tray && subject && nearby) add(P::Inspect,"Inspect "+subject->name);
-    if (pickup) add(P::Pickup,use ? "Pick up" : "Pick up "+item.label);
+    if ((item.use==Use::Screen || item.use==Use::Tray) && subject && nearby) {
+        identity=employee(*subject);
+        if (item.use==Use::Tray && use) add(P::Use,action(item,prop));
+        add(P::Inspect,"Inspect");
+    } else if (item.use==Use::Shortcut) {
+        if (subject && (use || recall)) identity={"Express door",subject->title,{}};
+        if (use) add(P::Use,prop.switched ? "Close door" : "Open door");
+    } else if (use) add(P::Use,action(item,prop));
+    if (pickup) {
+        if (!use && identity.name.empty()) identity={item.label,{},{}};
+        add(P::Pickup,"Pick up");
+    }
 }
 
 TouchTarget Game::touchTarget() const {
@@ -325,24 +424,43 @@ TouchTarget Game::touchTarget() const {
         const auto &prop=floor->objects[result.object];
         result.switched=prop.switched;
         result.destination=prop.target;
+        if (object->use==Use::Research) result.experiment=floor->bench.revision;
+    }
+    if (result.pushing) {
+        result.add(P::Use,"Let go");
+        return result;
     }
     if (!prefs.hints && loadedNote.empty()) return result;
     if (aligning) return result;
     if (result.command) {
-        if (result.use && person) result.add(P::Use,"Inspect   /   "+person->name+"   /   "+person->title);
+        if (result.use && person) {
+            result.identity=employee(*person);
+            result.add(P::Use,"Inspect");
+        }
+        return result;
+    }
+    if (object && object->use==Use::Cart && result.use) {
+        if (result.bell) result.add(P::Use,"Ring for Grumbo");
+        else {
+            result.add(P::Use,"Push cart");
+            result.add(P::Ring,floor->grumbo.cartIndex==result.object ? "Cancel delivery" : "Call Grumbo");
+        }
+        result.add(P::Pickup,"Pick up");
         return result;
     }
     if (seated && !object) {
-        result.add(P::Use,"Stand up");
+        result.add(P::Use,drivingChair() ? "Get off" : "Stand up");
         return result;
     }
     const bool nearby=hit.distance<(tool==Tool::Clipboard ? 15 : 4.2f);
     if (result.person>=0 && targetingGrumbo()) {
-        if (result.use) result.add(P::Use,floor->physics.fallen(hit.index) ? "Help Grumbo up" : "Tease Grumbo");
-        else if (nearby) result.add(P::Inspect,"Grumbo   /   "+string(floor->grumbo.task()));
+        if (nearby) result.identity={"Grumbo",floor->grumbo.task(),{}};
+        if (result.use) result.add(P::Use,floor->physics.fallen(hit.index) ? "Help up" : "Tease");
+        else if (nearby) result.add(P::Inspect,"Inspect");
     } else if (result.person>=0 && person && nearby) {
+        result.identity=employee(*person);
         if (result.revive) result.add(P::Use,"Revive");
-        result.add(P::Inspect,"Inspect   /   "+person->name+"   /   "+person->title);
+        result.add(P::Inspect,"Inspect");
     } else if (object) {
         const auto *subject=object->use==Use::Shortcut ? state->find(result.destination) : person;
         result.addObject(*object,floor->objects[result.object],subject,nearby);
@@ -360,7 +478,8 @@ TouchTarget Game::touchTarget() const {
         if (tool==Tool::Baton) result.add(P::Stamp,"Stamp");
         else if (const auto *dest=state->find(doorTarget);dest && !dest->archived) {
             result.destination=dest->id;
-            result.add(P::PlaceDoor,"Door to "+dest->title);
+            result.identity={"Express door",dest->title,{}};
+            result.add(P::PlaceDoor,"Place door");
         }
     }
     if (tool==Tool::Door) {
@@ -368,10 +487,39 @@ TouchTarget Game::touchTarget() const {
         else if (!result.count) {
             const auto *dest=state->find(doorTarget);
             result.destination=doorTarget;
-            result.add(P::ChooseDoor,dest ? "Change destination   /   "+dest->title : "Choose a destination");
+            if (dest) result.identity={"Express door",dest->title,{}};
+            result.add(P::ChooseDoor,dest ? "Change destination" : "Choose destination");
         }
     }
     return result;
+}
+
+void Game::raceHud(const Type &type) const {
+    const auto at=player.eye();
+    if (!drivingChair() || at.pos.x<10 || at.pos.z<59) return;
+    const bool mobile=prefs.touchLayout();
+    const float w=GetScreenWidth(),u=mobile ? std::min(w/640,GetScreenHeight()/360.f) : scale();
+    const float x=w*.5f, y=(mobile ? 41 : 78)*u;
+    char elapsed[32],best[32];
+    std::snprintf(elapsed,sizeof elapsed,"%05.2f s",lap.elapsed);
+    std::snprintf(best,sizeof best,"%05.2f s",lap.best);
+    const auto label=lap.finished ? "Finish" : !lap.running ? "Start" :
+                     lap.next==0 ? "Finish line" : "Gate "+std::to_string(lap.next);
+    const float s=mobile ? .72f*u : u;
+    graphite(x-157*s,y,344*s,41*s);
+    centre(type.bold,label,x-91*s,y+10*s,18*s,lap.finished ? mint : amber);
+    menus::UI::surface(menus::pixels({x-34*s,y+5*s,106*s,31*s}),menus::deep,true);
+    centre(type.mono,elapsed,x+19*s,y+9*s,20*s,paper);
+    if (lap.best>0) {
+        write(type.bold,"Best",x+78*s,y+12*s,15*s,faded);
+        centre(type.mono,best,x+148*s,y+11*s,16*s,paper);
+    } else centre(type.bold,"First lap",x+128*s,y+11*s,16*s,faded);
+    // Keep the pointer tied to the next physical gate, including when it is behind the driver.
+    const V d=at.local(race::gates[lap.next]);
+    const Vector2 dir=Vector2Normalize({d.x,d.z});
+    const Vector2 p{x-138*s,y+20*s};
+    const Vector2 wing{-dir.y,dir.x};
+    DrawTriangle(p+dir*(10*s),p-dir*(7*s)-wing*(7*s),p-dir*(7*s)+wing*(7*s),amber);
 }
 
 void Game::hud() {
@@ -384,6 +532,7 @@ void Game::hud() {
     float w=GetScreenWidth(),h=GetScreenHeight(),s=scale(),x=w*.5f,y=h*.5f;
     if (!arriving && !car.busy() && !frame.teleport.active() && menu.page()==Page::Closed)
         drawHitMarker(hitMarker,clock,x,y,mobile ? std::max(s,std::min(w/960.f,h/540.f)) : s);
+    raceHud(type);
     if (tool==Tool::Cannon && frame.travel>0) {
         const float charge=frame.travel/.113f;
         DrawRing({x,y},14*s,17*s,-90,-90+360*charge,40,rgb(0x58faff));
@@ -408,12 +557,14 @@ void Game::hud() {
     const bool alarmed=!state->online || state->training;
     const auto eye=player.eye().pos;
     const bool executive=inExecutiveOffice(eye);
-    const string building=executive ? "Executive office" : floor->level.project;
+    const bool lab=lift::deckAt(eye)==lift::Deck::Research;
+    const string building=lab ? (eye.x<-11 ? "Fork room" : eye.x>11 ? "Chair racing" : "Research lab") :
+                          executive ? "Executive office" : floor->level.project;
     if (alarmed || prefs.hints) {
         string address=std::to_string(floor->level.floor+1);
         if (address.size()==1) address.insert(address.begin(),'0');
-        if (executive) address=std::to_string(frame.wall.number())+" / "+std::to_string(frame.wall.count());
-        statusPanel(type,*state,building,address,mobile,prefs.hints);
+        if (executive) address=frame.wall.pageLabel();
+        statusPanel(type,*state,building,lab ? "-1" : address,mobile,prefs.hints);
     }
     if (mobile) {
         const float u=std::min(w/640,h/360);
@@ -421,93 +572,147 @@ void Game::hud() {
         touch.setTarget(target);
         touch.drawPrompts(type);
         if (!target.count && ((tool==Tool::Pistol && aligning) || !loadedNote.empty())) {
-            const string status=tool==Tool::Pistol && aligning ? (lock ? "Locked   /   "+p->name : aim.id.empty() ?
-                "No execution selected" : "Target changed") : "Note   /   "+loadedNote;
-            const auto text=fit(type.bold,status,12*u,244*u);
-            centre(type.bold,text,x+u,y+27*u,12*u,BLACK);
-            centre(type.bold,text,x,y+26*u,12*u,lock ? red : amber);
+            TargetLabel label{"Note ready",loadedNote,{}};
+            if (tool==Tool::Pistol && aligning) {
+                if (lock) label=employee(*p);
+                else label={aim.id.empty() ? "No execution selected" : "Target changed",{},{}};
+            }
+            drawIdentity(type,label,{x-124*u,y+17*u,248*u,36*u},12*u);
+            if (lock) hint(type.bold,"Locked",y+56*u,red);
         }
         return;
     }
     const float margin=26*s;
-    string prompt;
     const auto context=interaction();
-    if (context.command) {
-        if (p) prompt="E   Inspect   /   "+fit(type.bold,p->title,20*s,w*.46f);
-    } else if (context.object>=0 && floor->level.objects[context.object].use==Use::Page && context.use)
-        prompt="E   "+floor->level.objects[context.object].label;
-    else if (seated) prompt="E   Stand up";
-    else if (floor->physics.holding()) prompt="G   Drop      RMB   Throw      Hold E   Rotate      Wheel   Distance";
-    else if (targetingGrumbo() && hit.distance<4.2f) {
-        prompt=string("Grumbo   /   ")+floor->grumbo.task();
-        if (hit.distance<3.3f) prompt+=floor->physics.fallen(hit.index) ? "     E   Help up" : "     E   Tease";
-    } else if (p && hit.distance<(tool==Tool::Clipboard ? 15 : 4.2f)) {
-        string name=fit(type.bold,p->name+"   /   "+p->title,20*s,w*.47f);
-        hint(type.bold,name,y+42*s,ink(p->duty));
-        bool person=hit.kind==HitKind::Person;
-        if (context.revive) prompt="E   Revive with the defibrillator";
-        else if (person && tool==Tool::Coffee && hit.distance<3.7f && !p->running) prompt="LMB   Offer work over coffee";
-        else if (!person && hit.distance<=3.45f && floor->level.objects[hit.index].use==Use::Tray) prompt="E   Queue an instruction";
-        else if (person && hit.distance<=2.2f && tool==Tool::Hands && !loadedNote.empty()) prompt="LMB   Deliver prepared note";
-        else if (person && tool==Tool::Grab) prompt="Hold LMB   Pick up     RMB   Push";
-        else if (person && tool==Tool::Pistol && p->running)
-            prompt=lock ? "LMB   Interrupt execution" : "Hold RMB   Aim to interrupt";
-        else if (person && context.use) prompt="E   Talk to "+p->name+"     T   Inspect";
-        else prompt=string(status(p->duty))+"     T   Inspect";
-    } else if (hit.kind==HitKind::Object && hit.distance<3.45f) {
-        auto &e=floor->level.objects[hit.index];
-        auto &prop=floor->objects[hit.index];
-        if (e.use==Use::Shortcut) {
-            prompt=!passage.request.empty() ? "Travelling" : !context.use ? "Office closed" :
-                   !prop.switched ? "E   Open express door" : prop.time<1 ? "E   Close express door" :
-                   passage.distance<=.49f ? "Step back, then walk through     E   Close" : "Walk through     E   Close";
-        } else {
-            string label=action(e,prop);
-            if (context.pickup) prompt="G   Pick up";
-            if (!label.empty() && (context.use || !context.pickup))
-                prompt+=(prompt.empty() ? "E   " : "      E   ")+label;
+    const auto *object=context.object>=0 ? &floor->level.objects[context.object] : nullptr;
+    Controls actions;
+    TargetLabel identity;
+    const bool door=object && object->use==Use::Shortcut;
+    if (context.pushing || (drivingChair() && !object)) {
+        actions.add("W","Roll","S");
+        actions.add("A","Turn","D");
+        if (!context.pushing) actions.add("Shift","Sprint");
+        actions.add("E",context.pushing ? "Let go" : "Get off");
+    } else if (context.command) {
+        if (p) {
+            identity=employee(*p);
+            actions.add("E","Inspect");
         }
-    } else if (lock) prompt="LMB   Interrupt "+p->title;
-    if (!prompt.empty() && (prefs.hints || lock || !loadedNote.empty()))
-        hint(type.bold,prompt,y+(p ? 79.f : 44.f)*s,lock ? red : paper);
-    string item=std::to_string(int(tool)+1)+"   "+toolName(tool);
-    if (player.flying()) item+="   /   NOCLIP";
-    if (coffee>0) item+="   /   CAFFEINATED";
+    } else if (object && (object->use==Use::Forks || object->use==Use::Page) && context.use)
+        actions.add("E",action(*object,floor->objects[context.object]));
+    else if (seated) actions.add("E","Stand up");
+    else if (floor->physics.holding()) {
+        actions.add("G","Drop");
+        actions.add("RMB","Throw");
+        actions.add("E","Hold to rotate");
+        actions.add("Wheel","Distance");
+    } else if (targetingGrumbo() && hit.distance<4.2f) {
+        identity={"Grumbo",floor->grumbo.task(),{}};
+        if (context.use) actions.add("E",floor->physics.fallen(hit.index) ? "Help up" : "Tease");
+        if (context.pickup) actions.add("G","Pick up");
+        if (tool==Tool::Coffee && hit.distance<3.7f) actions.add("LMB","Give coffee");
+    } else if (p && (lock || hit.distance<(tool==Tool::Clipboard ? 15 : 4.2f))) {
+        identity=employee(*p);
+        const bool person=hit.kind==HitKind::Person;
+        if (context.revive) actions.add("E","Revive with defibrillator");
+        else if (person && tool==Tool::Coffee && hit.distance<3.7f && !p->running) actions.add("LMB","Offer work over coffee");
+        else if (object && object->use==Use::Tray && context.use) actions.add("E","Queue an instruction");
+        else if (context.deliver) actions.add("LMB","Deliver prepared note");
+        else if (person && tool==Tool::Grab) {
+            actions.add("LMB","Hold to pick up");
+            actions.add("RMB","Push");
+        } else if (person && tool==Tool::Pistol && p->running) {
+            if (lock) actions.add("LMB","Interrupt execution");
+            else actions.add("RMB","Hold to aim");
+        } else if (person && context.use) actions.add("E","Talk");
+        actions.add("T","Inspect");
+    } else if (object && (hit.distance<=3.45f || (door && context.recall))) {
+        const auto &prop=floor->objects[context.object];
+        if (object->use==Use::Cart) {
+            const string call=floor->grumbo.cartIndex==context.object ? "Cancel delivery" : "Call Grumbo";
+            if (!context.bell) actions.add("E","Push cart");
+            actions.add(context.bell ? "E" : "B",call);
+        } else if (door) {
+            const auto *dest=state->find(prop.target);
+            identity={"Express door",dest ? dest->title : "",{}};
+            if (!passage.request.empty()) actions.field("Travelling");
+            else if (context.use) {
+                if (prop.switched && prop.time>=1)
+                    actions.field(passage.distance<=.49f ? "Step back, then walk through" : "Walk through");
+                actions.add("E",prop.switched ? "Close" : "Open");
+            } else if (hit.distance<=3.45f) actions.field("Office closed");
+            if (context.recall) actions.add("RMB","Remove door");
+        } else if (context.use) {
+            const auto label=action(*object,prop);
+            if (!label.empty()) actions.add("E",label);
+        } else if (context.pickup) identity={object->label,{},{}};
+        if (context.pickup) actions.add("G","Pick up");
+    }
+    if (prefs.hints || lock || !loadedNote.empty()) {
+        const float top=y+42*s;
+        const bool named=!identity.name.empty() || !identity.detail.empty() || !identity.duty.empty();
+        if (named) drawIdentity(type,identity,{x-250*s,top,500*s,58*s},19*s);
+        actions.draw(type,x,top+(named ? 62*s : 0),18*s,.5f);
+    }
+
     if (prefs.hints) {
-        float base=h-margin-38*s;
-        float len=width(type.bold,item,21*s);
-        box(margin,base,len+31*s,38*s,background);
-        write(type.bold,item,margin+15*s,base+7.5f*s,21*s,paper);
-        string tip=executive ? "PgUp / PgDn  Change page     F6  Atrium" : "Tab  Dispatch     Q  Equipment     F1  Help";
-        if (onThrone()) tip="M  Arrange     Up / Down  Seat     PgUp / PgDn  Page";
-        float tipWidth=width(type.mono,tip,15*s)+24*s;
-        box(w-margin-tipWidth,h-margin-30*s,tipWidth,30*s,background);
-        write(type.mono,tip,w-margin-tipWidth+12*s,h-margin-22.5f*s,15*s,paper);
+        Controls equipment, shortcuts;
+        if (!officeToy(tool)) equipment.add(std::to_string(int(tool)+1),{});
+        equipment.field(toolName(tool),paper);
+        if (player.flying()) equipment.field("Noclip");
+        if (coffee>0) equipment.field("Caffeinated");
+        equipment.draw(type,margin,h-margin-42*s,19*s);
+        if (onThrone()) {
+            shortcuts.add("M","Arrange");
+            shortcuts.add("Up","Seat","Down");
+            shortcuts.add("PgUp","Page","PgDn");
+        } else if (executive) {
+            shortcuts.add("PgUp","Change page","PgDn");
+            shortcuts.add("F6","Atrium");
+        } else {
+            shortcuts.add("Tab","Dispatch");
+            shortcuts.add("Q","Equipment");
+            shortcuts.add("F1","Help");
+        }
+        shortcuts.draw(type,w-margin,h-margin-38*s,17*s,1);
     }
-    string extra;
-    if (!loadedNote.empty()) extra="NOTE READY   /   "+loadedNote+"      Del   Clear";
-    else if (tool==Tool::Door) {
-        if (hit.kind==HitKind::Object && hit.distance<7 && floor->level.objects[hit.index].use==Use::Shortcut)
-            extra="RMB   Remove door";
-        else if (auto *dest=state->find(doorTarget)) extra="LINK   /   "+dest->title+"      RMB   Change";
-        else extra="RMB   Choose a destination";
+    Controls extra;
+    if (!loadedNote.empty()) {
+        extra.field("Note ready");
+        extra.field(fit(type.bold,loadedNote,17*s,w*.47f),paper);
+        extra.add("Del","Clear");
+    } else if (tool==Tool::Door && !(door && context.recall)) {
+        if (auto *dest=state->find(doorTarget)) {
+            extra.field("Destination");
+            extra.field(fit(type.bold,dest->title,17*s,w*.47f),paper);
+            extra.add("RMB","Change");
+        } else extra.add("RMB","Choose a destination");
     } else if (tool==Tool::Pistol && aligning) {
-        extra=aim.id.empty() ? "Aim at a running employee" : (lock ? "LOCKED   /   "+p->address : "Release aim to change target");
-    } else if (tool==Tool::Grab && !floor->physics.holding() && !p) extra="Hold LMB   Pick up      RMB   Push";
-    else if (tool==Tool::Shotgun) extra="LMB   Spread shot      RMB   Aim";
-    else if (tool==Tool::Cannon) extra="LMB   Charge and fire      RMB   Aim";
-    else if (tool==Tool::Baton) {
-        extra=approved ? "ACCEPTÉ" : "REFUSÉ";
-        extra+="      LMB   Stamp      RMB   Change ink";
-        if (context.recall) extra+="      X   Remove prop";
+        if (lock) {
+            extra.field("Locked",red);
+            extra.field(p->address,paper);
+        } else extra.field(aim.id.empty() ? "Aim at a running employee" : "Release aim to change target");
+    } else if (tool==Tool::Grab && !floor->physics.holding() && !p) {
+        extra.add("LMB","Hold to pick up");
+        extra.add("RMB","Push");
+    } else if (tool==Tool::Shotgun || tool==Tool::Cannon) {
+        extra.add("LMB",tool==Tool::Shotgun ? "Spread shot" : "Charge and fire");
+        extra.add("RMB","Aim");
+    } else if (officeToy(tool)) {
+        extra.add("LMB",tool==Tool::Plane ? "Throw" : tool==Tool::Extinguisher ? "Spray" : "Fire");
+        extra.add("RMB","Stow");
+    } else if (tool==Tool::Baton) {
+        extra.field(approved ? "ACCEPTÉ" : "REFUSÉ");
+        extra.add("LMB","Stamp");
+        extra.add("RMB","Change ink");
+        if (context.recall) extra.add("X","Remove prop");
+    } else if (tool==Tool::Hands && clock<12) {
+        extra.add("R","Prepare a note");
+        if (actions.cells.empty()) extra.add("E","Use");
+        extra.add("C","Hold to watch");
     }
-    else if (tool==Tool::Hands && clock<12) extra="R   Prepare a note      E   Use      Hold C   Watch";
-    if (!extra.empty() && (prefs.hints || !loadedNote.empty() || aligning)) {
-        float base=h-margin-76*s;
-        extra=fit(type.mono,extra,16*s,w*.57f);
-        box(margin,base,width(type.mono,extra,16*s)+28*s,32*s,background);
-        write(type.mono,extra,margin+14*s,base+7*s,16*s,lock ? red : amber);
-    }
+    if (prefs.hints || !loadedNote.empty() || aligning)
+        extra.draw(type,margin,h-margin-84*s,17*s);
 }
 
 void Game::overlay() {

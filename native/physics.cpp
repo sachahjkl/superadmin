@@ -24,6 +24,7 @@
 #include <Jolt/RegisterTypes.h>
 
 #include "physics.hpp"
+#include "cart.hpp"
 #include "monitor_arm.hpp"
 
 #include <limits>
@@ -92,7 +93,47 @@ J::RefConst<J::Shape> box(V size) {
     return new J::BoxShape(jv(size) * 0.5f, radius);
 }
 
+constexpr J::uint64 wheelTag = 1;
+
+J::RefConst<J::Shape> cartShape(J::TempAllocator &scratch) {
+    J::StaticCompoundShapeSettings frame;
+    const auto straight = J::Quat::sIdentity();
+    frame.AddShape({0,cart::deck-.049f,0},straight,box({cart::size.x,.098f,cart::size.z}));
+    frame.AddShape({0,cart::deck+.045f,cart::handle.z},straight,box({.736f,.09f,.07f}));
+    const float height = cart::handle.y-cart::deck;
+    J::Ref<J::SphereShape> wheel = new J::SphereShape(cart::wheelRadius);
+    wheel->SetUserData(wheelTag);
+    for (float side : {-1.f,1.f}) {
+        const float x = side*cart::rail;
+        frame.AddShape({x,cart::deck+.035f,0},straight,box({.05f,.07f,1.289f}));
+        frame.AddShape({side*.365f,cart::deck+height*.5f,cart::handle.z},straight,box({.048f,height,.048f}));
+        for (float end : {-1.f,1.f})
+            frame.AddShape({side*cart::wheel.x,cart::wheel.y,end*cart::wheel.z},straight,wheel);
+    }
+    frame.AddShape(jv(cart::handle),straight,box({.79f,.058f,.058f}));
+    frame.AddShape(jv(cart::handle-up*.166f),straight,box({.746f,.162f,.048f}));
+    frame.AddShape(jv(cart::bell),straight,new J::SphereShape(.055f));
+    const auto result = frame.Create(scratch);
+    if (result.HasError()) throw std::runtime_error("Cannot build the cart collider");
+    return result.Get();
+}
+
 J::RefConst<J::Shape> propShape(const Entity &entity, J::TempAllocator &scratch) {
+    if (entity.use == Use::Cart) return cartShape(scratch);
+    if (entity.model == cableDrum) {
+        const V size = entity.bounds.size;
+        return new J::RotatedTranslatedShape(J::Vec3::sZero(),jq(rz(PI/2)),
+            new J::CylinderShape(size.x*.5f,size.y*.5f,.012f));
+    }
+    if (entity.model == springDuck) {
+        // A flat foot keeps the spring upright. Round shoulders let a sideways impact tumble.
+        J::StaticCompoundShapeSettings duck;
+        const auto straight = J::Quat::sIdentity();
+        duck.AddShape({0,-.238f,0},straight,new J::CylinderShape(.082f,.184f,.016f));
+        duck.AddShape({0,-.044f,-.044f},straight,new J::CylinderShape(.128f,.227f,.085f));
+        duck.AddShape({0,.165f,.102f},straight,new J::SphereShape(.155f));
+        return duck.Create(scratch).Get();
+    }
     if (entity.use==Use::Throne) {
         J::StaticCompoundShapeSettings throne;
         throne.AddShape(J::Vec3::sZero(),J::Quat::sIdentity(),box(entity.bounds.size));
@@ -155,6 +196,7 @@ struct ImpactListener final : J::ContactListener {
     vector<Impact> recent;
     vector<Contact> impacts;
     vector<Seat> seats;
+    vector<J::BodyID> drivers;
 
     ImpactListener() {
         recent.reserve(maxImpacts);
@@ -219,8 +261,22 @@ struct ImpactListener final : J::ContactListener {
         it->peak = contact.speed;
     }
 
+    void OnContactPersisted(const J::Body &a, const J::Body &b, const J::ContactManifold &m,
+                            J::ContactSettings &settings) override {
+        // The casters roll freely. The mat and rails retain the usual grip.
+        if (a.GetShape()->GetSubShapeUserData(m.mSubShapeID1) == wheelTag ||
+            b.GetShape()->GetSubShapeUserData(m.mSubShapeID2) == wheelTag)
+            settings.mCombinedFriction = .025f;
+        // A driven chair rolls on the floor but still grips walls and obstacles.
+        for (auto id : drivers)
+            if ((a.GetID() == id && m.mWorldSpaceNormal.GetY() < -.85f) ||
+                (b.GetID() == id && m.mWorldSpaceNormal.GetY() > .85f))
+                settings.mCombinedFriction = .035f;
+    }
+
     void OnContactAdded(const J::Body &a, const J::Body &b, const J::ContactManifold &m,
-                        J::ContactSettings &) override {
+                        J::ContactSettings &settings) override {
+        OnContactPersisted(a,b,m,settings);
         if (m.mRelativeContactPointsOn1.empty()) return;
         const auto point = (m.GetWorldSpaceContactPointOn1(0) + m.GetWorldSpaceContactPointOn2(0)) * 0.5f;
         const float speed = (a.GetPointVelocity(point) - b.GetPointVelocity(point)).Dot(m.mWorldSpaceNormal);
@@ -245,6 +301,9 @@ struct PropBody {
     bool present = true;
     bool monitor = false;
     bool mug = false;
+    bool cart = false;
+    bool chair = false;
+    bool magnetic = false;
     size_t slot = 0;
 };
 
@@ -414,6 +473,13 @@ struct Physics::Impl final : J::BodyActivationListener {
     J::PhysicsSystem world;
     vector<WorkerBody> workers;
     vector<int> ragdolls;
+    struct Field {
+        J::AABox bounds;
+        float gravity;
+        V magnet;
+        float pull;
+    };
+    vector<Field> fields, previousFields;
     uint64_t falls = 0;
     HeldBody held;
     std::unique_ptr<J::CharacterVirtual> player;
@@ -498,12 +564,19 @@ struct Physics::Impl final : J::BodyActivationListener {
         auto &prop = props.back();
         prop.monitor=entity.use==Use::Command;
         prop.mug=entity.use==Use::Coffee && prop.mass>0;
+        prop.cart=entity.use==Use::Cart && prop.mass>0;
+        prop.chair=rollingChair(entity);
+        // The default seat impact sound is metallic even for a fabric sofa.
+        const auto finish = entity.use == Use::Seat && !prop.chair ? entity.material : entity.contactFinish();
+        prop.magnetic = entity.model == springDuck || finish == Finish::Metal || finish == Finish::Gunmetal ||
+            finish == Finish::Brushed || finish == Finish::Chrome || finish == Finish::Patina;
         if (!boxSize(entity.bounds.size)) return index;
         const bool dynamic = prop.mass > 0;
         const auto layer = entity.solid ? (dynamic ? moving : fixed) : pickOnly;
         const auto motion = dynamic ? J::EMotionType::Dynamic : J::EMotionType::Static;
         try {
             prop.id = create(entity.bounds.pose, propShape(entity, scratch), layer, motion, prop.mass, objectTag(index));
+            if (entity.model == springDuck) bodies().SetRestitution(prop.id,.78f);
         } catch (...) {
             props.pop_back();
             throw;
@@ -519,6 +592,34 @@ struct Physics::Impl final : J::BodyActivationListener {
         bodies().DestroyBody(id);
     }
 
+    J::AABox bodyBounds(J::BodyID id) const {
+        const J::BodyLockRead lock(world.GetBodyLockInterfaceNoLock(),id);
+        return lock.GetBody().GetWorldSpaceBounds();
+    }
+
+    template<class Visit>
+    void visitMobile(const J::AABox &bounds, Visit visit) const {
+        struct Layers final : J::BroadPhaseLayerFilter {
+            bool ShouldCollide(J::BroadPhaseLayer layer) const override {
+                return layer != J::BroadPhaseLayer(fixed);
+            }
+        } layers;
+        struct Bodies final : J::CollideShapeBodyCollector {
+            const Impl &scene;
+            const J::AABox &bounds;
+            Visit &visit;
+            Bodies(const Impl &s, const J::AABox &b, Visit &v) : scene(s), bounds(b), visit(v) {}
+            void AddHit(const J::BodyID &id) override {
+                // The broad phase can retain the previous bounds until the next physics step.
+                const J::BodyLockRead lock(scene.world.GetBodyLockInterfaceNoLock(),id);
+                if (!lock.Succeeded() || !bounds.Overlaps(lock.GetBody().GetWorldSpaceBounds())) return;
+                const auto tag = lock.GetBody().GetUserData();
+                if (tag && (!isObject(tag) || scene.props[tagIndex(tag)].mass > 0)) visit(lock.GetBody());
+            }
+        } bodies(*this,bounds,visit);
+        world.GetBroadPhaseQuery().CollideAABox(bounds,bodies,layers);
+    }
+
     void wakeNeighbours(J::BodyID id) {
         J::AABox bounds;
         {
@@ -530,6 +631,61 @@ struct Physics::Impl final : J::BodyActivationListener {
         bounds.ExpandBy(J::Vec3::sReplicate(world.GetPhysicsSettings().mSpeculativeContactDistance));
         bodies().ActivateBodiesInAABox(bounds, J::SpecifiedBroadPhaseLayerFilter(J::BroadPhaseLayer(moving)),
                                       J::SpecifiedObjectLayerFilter(moving));
+    }
+
+    void translate(J::BodyID id, V delta) {
+        wakeNeighbours(id);
+        bodies().InvalidateContactCache(id);
+        bodies().SetPosition(id,bodies().GetPosition(id)+jv(delta),J::EActivation::Activate);
+        if (held.id == id) held.goal += delta;
+        wakeNeighbours(id);
+    }
+
+    void wakeField(const J::AABox &bounds) {
+        visitMobile(bounds,[&](const J::Body &body) {
+            // Reset the sleep timer even if the body has not gone to sleep yet.
+            if (body.IsDynamic() && bounds.Contains(body.GetCenterOfMassPosition()))
+                bodies().ActivateBody(body.GetID());
+        });
+    }
+
+    void wakeOnGravityChange() {
+        // Only a previous gravity field can leave bodies asleep in midair.
+        for (const auto &before : previousFields) {
+            if (before.gravity != 1 && std::ranges::none_of(fields,[&](const Field &after) {
+                return after.bounds == before.bounds && after.gravity == before.gravity;
+            })) wakeField(before.bounds);
+        }
+    }
+
+    void applyField(const Field &field) {
+        visitMobile(field.bounds,[&](const J::Body &body) {
+            if (!body.IsDynamic() || !field.bounds.Contains(body.GetCenterOfMassPosition())) return;
+            const auto tag = body.GetUserData();
+            const int index = tagIndex(tag);
+            // The final worker slot belongs to Grumbo. Only the other workers are robots.
+            const bool magnetic = isObject(tag) ? props[index].magnetic : size_t(index) < workers.size()-1;
+            const bool magnetized = magnetic && field.pull != 0;
+            if (!magnetized && (!body.IsActive() || field.gravity == 1)) return;
+            V acceleration = ov(world.GetGravity())*(field.gravity-1);
+            if (magnetized) {
+                const V offset = field.magnet-ov(body.GetCenterOfMassPosition());
+                const V direction = Vector3Normalize(offset);
+                if (field.pull > 0) {
+                    // Brake before the pole. Bound both attraction and braking by the same acceleration.
+                    const float distance = Vector3Length(offset);
+                    const float speed = std::min(std::sqrt(distance*field.pull),distance*4);
+                    const V change = direction*speed-ov(body.GetLinearVelocity());
+                    acceleration += Vector3ClampValue(change*8,0,field.pull);
+                } else {
+                    acceleration += direction*field.pull;
+                }
+            }
+            const float mass = 1.f/body.GetMotionProperties()->GetInverseMass();
+            // Gravity correction must not reset the sleep timer every tick.
+            bodies().AddForce(body.GetID(),jv(acceleration)*mass,
+                              magnetized ? J::EActivation::Activate : J::EActivation::DontActivate);
+        });
     }
 
     Pose transform(J::BodyID id) const {
@@ -637,35 +793,135 @@ void Physics::nearby(V centre, V halfExtent, vector<int> &objects, vector<int> &
     objects.clear();
     people.clear();
     if (!finite(centre) || !boxSize(halfExtent)) return;
-    struct Layers final : J::BroadPhaseLayerFilter {
-        bool ShouldCollide(J::BroadPhaseLayer layer) const override {
-            return layer != J::BroadPhaseLayer(fixed);
+    impl->visitMobile({jv(centre-halfExtent),jv(centre+halfExtent)},[&](const J::Body &body) {
+        const auto tag = body.GetUserData();
+        const int index = tagIndex(tag);
+        if (isObject(tag)) objects.push_back(index);
+        else if (tag == personTag(index,Hips)) people.push_back(index);
+    });
+}
+
+void Physics::occupants(V centre, V halfExtent, vector<Occupant> &out) const {
+    out.clear();
+    if (!finite(centre) || !boxSize(halfExtent)) return;
+    impl->visitMobile({jv(centre-halfExtent),jv(centre+halfExtent)},[&](const J::Body &body) {
+        const auto tag = body.GetUserData();
+        const int index = tagIndex(tag);
+        if (isObject(tag)) {
+            const auto &bounds = body.GetWorldSpaceBounds();
+            out.push_back({HitKind::Object,index,ov(bounds.mMin),ov(bounds.mMax)});
+            return;
         }
-    } layers;
-    struct Bodies final : J::CollideShapeBodyCollector {
-        const Impl &scene;
-        const J::AABox &bounds;
-        vector<int> &objects, &people;
-        Bodies(const Impl &scene, const J::AABox &bounds, vector<int> &objects, vector<int> &people)
-            : scene(scene), bounds(bounds), objects(objects), people(people) {}
-        void AddHit(const J::BodyID &id) override {
-            // The broad phase can retain the previous bounds until the next physics step.
-            const J::BodyLockRead body(scene.world.GetBodyLockInterfaceNoLock(), id);
-            if (!body.Succeeded() || !bounds.Overlaps(body.GetBody().GetWorldSpaceBounds())) return;
-            const auto tag = body.GetBody().GetUserData();
-            if (!tag) return;
-            const int index = tagIndex(tag);
-            if (isObject(tag)) {
-                if (scene.props[index].mass > 0) objects.push_back(index);
-            } else if (tag == personTag(index, Hips)) {
-                // A worker can stand up far outside the original desk bounds.
-                people.push_back(index);
+        // Even a single hand in the doorway requires clearance for the entire passenger.
+        for (const auto &entry : out)
+            if (entry.kind == HitKind::Person && entry.index == index) return;
+        J::AABox bounds;
+        for (auto id : impl->workers[index].ids) bounds.Encapsulate(impl->bodyBounds(id));
+        out.push_back({HitKind::Person,index,ov(bounds.mMin),ov(bounds.mMax)});
+    });
+}
+
+bool Physics::onCart(int employee) const {
+    if (!fallen(employee)) return false;
+    const auto &ids = impl->workers[employee].ids;
+    J::AABox torso = impl->bodyBounds(ids[Hips]);
+    torso.Encapsulate(impl->bodyBounds(ids[Chest]));
+    torso.ExpandBy(J::Vec3::sReplicate(.04f));
+    bool supported = false;
+    impl->visitMobile(torso,[&](const J::Body &body) {
+        const auto tag = body.GetUserData();
+        if (supported || !isObject(tag) || !impl->props[tagIndex(tag)].cart) return;
+        if (!cart::upright({{},oq(body.GetRotation())})) return;
+        const auto local = body.GetWorldTransform().InversedRotationTranslation();
+        // A dangling hand or a worker beside the wheels does not make a passenger.
+        for (Bone bone : {Hips,Chest}) {
+            const J::BodyLockRead lock(impl->world.GetBodyLockInterfaceNoLock(),ids[bone]);
+            const auto &part = lock.GetBody();
+            const auto bounds = part.GetShape()->GetWorldSpaceBounds(
+                local * part.GetCenterOfMassTransform(),J::Vec3::sReplicate(1));
+            const V centre = ov(bounds.GetCenter());
+            if (std::abs(centre.x) < cart::rail && std::abs(centre.z) < cart::size.z*.5f &&
+                std::abs(bounds.mMin.GetY()-cart::deck) < .04f) {
+                supported = true;
+                return;
             }
         }
-    };
-    const J::AABox bounds(jv(centre-halfExtent), jv(centre+halfExtent));
-    Bodies bodies(*impl, bounds, objects, people);
-    impl->world.GetBroadPhaseQuery().CollideAABox(bounds, bodies, layers);
+    });
+    return supported;
+}
+
+void Physics::translateObject(int index, V delta) {
+    if (!present(index) || !finite(delta)) return;
+    const auto &prop = impl->props[index];
+    if (prop.mass > 0 && !prop.id.IsInvalid()) impl->translate(prop.id,delta);
+}
+
+void Physics::translatePerson(int index, V delta) {
+    if (!fallen(index) || !finite(delta)) return;
+    // Joint anchors are local. Move every body before the next constraint solve.
+    for (auto id : impl->workers[index].ids) impl->translate(id,delta);
+}
+
+void Physics::field(V centre, V halfExtent, float gravity, V magnet, float pull) {
+    if (!finite(centre) || !boxSize(halfExtent) || !finite(magnet) ||
+        !std::isfinite(gravity) || gravity < 0 || !std::isfinite(pull)) return;
+    if (gravity != 1 || pull != 0)
+        impl->fields.push_back({{jv(centre-halfExtent),jv(centre+halfExtent)},gravity,magnet,pull});
+}
+
+void Physics::driveChair(int index, V velocity, float yaw, float dt) {
+    if (!present(index) || !finite(velocity) || !std::isfinite(yaw) || !std::isfinite(dt) || dt <= 0) return;
+    const auto &prop = impl->props[index];
+    if (!prop.chair || prop.id.IsInvalid() || prop.id == impl->held.id) return;
+    const Pose pose = object(index);
+    const V vertical = rotate(pose.rot,up);
+    if (vertical.y < .5f) return;
+    dt = std::min(dt,4*collisionStep);
+    impl->impacts.drivers.push_back(prop.id);
+    auto &bodies = impl->bodies();
+    J::Vec3 linear, angular;
+    bodies.GetLinearAndAngularVelocity(prop.id,linear,angular);
+    // Limit the change of direction as well as acceleration so fast turns carry momentum.
+    velocity.y = 0;
+    const V target = Vector3ClampValue(velocity,0,6.5f);
+    V current = ov(linear);
+    current.y = 0;
+    const float acceleration = Vector3LengthSqr(target) < .01f ? 10.f : 8.f;
+    const V change = Vector3ClampValue(target-current,0,acceleration*dt);
+    const V next = Vector3ClampValue(current+change,0,6.5f);
+
+    const V nose = rotate(pose.rot,front);
+    const float error = std::remainder(yaw-std::atan2(-nose.x,-nose.z),2*PI);
+    const float turn = std::clamp(error*9.f,-4.f,4.f);
+    // A damped restoring torque lets the chair lean under an impact.
+    V balance = Vector3CrossProduct(vertical,up)*16.f-ov(angular);
+    balance.y = 0;
+    V spin = Vector3ClampValue(balance,0,55.f*dt);
+    spin.y = std::clamp(turn-angular.GetY(),-22.f*dt,22.f*dt);
+    bodies.AddLinearAndAngularVelocity(prop.id,jv(next-current),jv(spin));
+}
+
+void Physics::driveCart(int index, V velocity, float yaw, float dt) {
+    if (!present(index) || !finite(velocity) || !std::isfinite(yaw) || !std::isfinite(dt) || dt <= 0) return;
+    const auto &prop = impl->props[index];
+    if (!prop.cart || prop.id.IsInvalid() || prop.id == impl->held.id) return;
+    const Pose pose = object(index);
+    if (!cart::upright(pose)) return;
+    dt = std::min(dt,4*collisionStep);
+    auto &bodies = impl->bodies();
+    J::Vec3 linear, angular;
+    bodies.GetLinearAndAngularVelocity(prop.id,linear,angular);
+    // Limit the push at the centre of mass. Contacts transfer it to the load.
+    V delta = velocity-ov(linear);
+    delta.y = 0;
+    delta = Vector3ClampValue(delta,0,4.f*dt);
+    bodies.AddImpulse(prop.id,jv(delta)*prop.mass);
+
+    const float error = std::remainder(yaw-cart::yaw(pose),2*PI);
+    const float target = std::clamp(5.f*error,-1.6f,1.6f);
+    const float change = std::clamp(target-angular.GetY(),-5.f*dt,5.f*dt);
+    const float inverse = bodies.GetInverseInertia(prop.id).GetAxisY().GetY();
+    bodies.AddAngularImpulse(prop.id,{0,change/inverse,0});
 }
 
 bool Physics::occupied(V centre,V halfExtent) const {
@@ -686,6 +942,17 @@ bool Physics::occupied(V centre,V halfExtent) const {
     impl->world.GetBroadPhaseQuery().CollideAABox(bounds,sensor,
         J::SpecifiedBroadPhaseLayerFilter(J::BroadPhaseLayer(moving)));
     return sensor.blocked;
+}
+
+bool Physics::fixedOccupied(V centre,V halfExtent) const {
+    if (!finite(centre) || !boxSize(halfExtent)) return true;
+    const J::BoxShape box(jv(halfExtent),0);
+    const auto at = jv(centre);
+    J::AnyHitCollisionCollector<J::CollideShapeCollector> overlap;
+    const J::SpecifiedBroadPhaseLayerFilter architecture{J::BroadPhaseLayer(fixed)};
+    impl->world.GetNarrowPhaseQuery().CollideShape(&box,J::Vec3::sReplicate(1),
+        J::RMat44::sTranslation(at),{},at,overlap,architecture);
+    return overlap.HadHit();
 }
 
 void Physics::moveObject(int index, Pose pose) {
@@ -714,8 +981,12 @@ bool Physics::slideChair(int chair, int employee, Pose pose) {
 
 bool Physics::canRestoreChair(int chair, int employee, Pose home) const {
     const auto &seats = impl->impacts.seats;
-    if (!valid(home) || !present(chair) || !inRange(employee, seats.size()) ||
-        seats[employee].chair != chair) return false;
+    if (!inRange(employee, seats.size()) || seats[employee].chair != chair) return false;
+    return clearChair(chair,home,employee);
+}
+
+bool Physics::clearChair(int chair, Pose home, int employee) const {
+    if (!valid(home) || !present(chair) || (employee<0 && !impl->props[chair].chair)) return false;
     const auto id = impl->props[chair].id;
     if (id.IsInvalid() || id == impl->held.id) return false;
 
@@ -729,7 +1000,7 @@ bool Physics::canRestoreChair(int chair, int employee, Pose home) const {
             if (body.GetObjectLayer() == pickOnly && body.GetID() != held) return false;
             const auto tag = body.GetUserData();
             // Limbs can rest on the armrests. Keep the backrest clear of the upper body.
-            return !tag || isObject(tag) || tagIndex(tag) != employee ||
+            return employee<0 || !tag || isObject(tag) || tagIndex(tag) != employee ||
                    tag == personTag(employee,Chest) || tag == personTag(employee,Head);
         }
     } obstacles(id, impl->held.id, employee);
@@ -762,14 +1033,19 @@ void Physics::step(float dt) {
     // The caller schedules fixed ticks. Bound even an accidental long tick.
     dt = std::min(dt, 4 * collisionStep);
     const int steps = static_cast<int>(std::ceil(dt / collisionStep));
+    impl->wakeOnGravityChange();
     for (int i = 0; i < steps; ++i) {
         impl->impacts.advance(dt / steps);
+        for (const auto &field : impl->fields) impl->applyField(field);
         impl->pull();
         for (int index : impl->ragdolls) resist(impl->workers[index],dt/steps);
         const auto error = impl->world.Update(dt / steps, 1, &impl->scratch, &impl->jobs);
         if (error != J::EPhysicsUpdateError::None)
             throw std::runtime_error("Office physics collision capacity exhausted");
     }
+    impl->fields.swap(impl->previousFields);
+    impl->fields.clear();
+    impl->impacts.drivers.clear();
 }
 
 vector<Contact> Physics::contacts() { return impl->impacts.drain(); }

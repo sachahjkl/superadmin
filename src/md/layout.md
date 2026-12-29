@@ -9,6 +9,7 @@ Reserve amber text for an active selection. Do not use coloured edge accents.
 Reserve space for the icon as well as the full action label. Truncate variable session titles only
 when they exceed the available space.
 
+At touch size, use fewer columns to leave room for every tool name. Keep the same order and the full preview.
 Show the shape and finish of each tool and each office prop before a player
 chooses one. Use the office models for props and tools. Use a clenched hand for the unarmed slot.
 Render these small 3D images in advance. Share the resulting two sheets between menus and actions.
@@ -19,6 +20,23 @@ Use the three preview lines to distinguish lifting a chair from sitting, drinkin
 and the two stamp impressions. Fit the full description at touch size. Both sandbox weapons keep
 sessions running. Leave this distinction visible before a player equips one.
 
+## Reading order
+
+A slash, a run of spaces or a change of colour cannot explain what a value means.
+Use position and shape first. Align fields across rows. Separate an address from a project,
+a speaker from their message and an action from its shortcut. Give a changing status a fixed place.
+Use labelled sections when the same object has several kinds of information. Use a short sentence
+for an alert with one fact. Give each form constraint its own line.
+Keep literal paths, URLs, source text and keyboard input intact.
+A completed subagent report arrives inside a synthetic message. Show its author role and the report body.
+Keep the envelope if it is incomplete. Never interpret markup from a user or an assistant as a report.
+If the execution changes while the inspector is open, keep the same confirmation in the title bar on every tab.
+Bind it to the displayed execution. Preserve the draft and clear any pending action. A folder change requires a fresh inspector.
+
+The same rules apply to the touch hints, signs and monitors. A player must recognise a target
+before choosing an action. Show the useful name first. Keep identifiers for binding and for
+places where the player needs to copy them. Keep text readable without a colour distinction.
+
 ## Status display
 
 Use one compact graphite panel for the connection, project, floor and activity counts.
@@ -26,6 +44,7 @@ Match the Settings title bar. Draw the highlight, lower edge and separator groov
 resolution. Each line stays one pixel wide. A lamp shows the connection state beside its name.
 Recess the floor number and keep it visible when the project name is long.
 Keep the touch controls clear of the panel. Separate live counts from the last known offline state.
+Use the same page label in the office and between the page buttons at the throne.
 
 ## Connection and action notices
 

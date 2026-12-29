@@ -98,6 +98,10 @@ Pose equipment::viewFrame(Tool tool) {
         case Tool::Pistol: return {{.237f,-.174f,-.462f},compose(ry(.407f),rx(.084f))};
         case Tool::Shotgun: return {{.221f,-.17f,-.522f},compose(ry(.38f),rx(.105f))};
         case Tool::Cannon: return {{.238f,-.19f,-.546f},compose(ry(.407f),rx(.124f))};
+        case Tool::Stapler: return {{.184f,-.145f,-.386f},compose(ry(.55f),rx(.26f))};
+        case Tool::Band: return {{.202f,-.183f,-.505f},compose(ry(.42f),rx(.17f))};
+        case Tool::Plane: return {{.178f,-.121f,-.436f},compose(ry(.44f),compose(rx(.21f),rz(-.14f)))};
+        case Tool::Extinguisher: return {{.248f,-.133f,-.622f},compose(ry(.45f),rx(.19f))};
         case Tool::Grab: return {{.297f,-.251f,-.619f},compose(ry(.428f),rx(.122f))};
         case Tool::Door: return {{.248f,-.211f,-.541f},compose(ry(.404f),rx(.115f))};
         case Tool::Clipboard: return {{.288f,-.191f,-.585f},compose(ry(-.29f),compose(rx(-.40f),rz(-.12f)))};
@@ -165,6 +169,10 @@ V toolTip(Tool tool) {
         case Tool::Pistol: point={0,.030f,-.100f}; break;
         case Tool::Shotgun: point=equipment::shotgunTip; break;
         case Tool::Cannon: point=equipment::cannonTip; break;
+        case Tool::Stapler: point=equipment::stapleSlot; break;
+        case Tool::Band: point=equipment::forkCentre; break;
+        case Tool::Plane: point=equipment::planeNose; break;
+        case Tool::Extinguisher: point=equipment::hornMouth; break;
         case Tool::Grab: point={0,.048f,-.310f}; break;
         case Tool::Door: point={0,.048f,-.200f}; break;
         case Tool::Coffee: point={0,.052f,0}; break;
@@ -198,6 +206,10 @@ Parts makeTool(Tool tool, bool held) {
         case Tool::Baton:
             item=stamp();
             break;
+        case Tool::Stapler: item=stapler(); break;
+        case Tool::Band: item=bandLauncher(); break;
+        case Tool::Plane: item=paperPlane(); break;
+        case Tool::Extinguisher: item=extinguisher(); break;
         case Tool::Shotgun: case Tool::Cannon:
             item=sandboxBody(tool);
             item.add(sandboxSlide(tool),{});

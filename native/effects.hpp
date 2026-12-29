@@ -25,6 +25,7 @@ public:
     void reset();
     void stamp(const Hit &hit, const Floor &floor, bool approved, V right);
     void stain(const Hit &hit, const Floor &floor, float size);
+    void toyMark(const Hit &hit, const Floor &floor, Tool tool);
     void impact(const Hit &hit, const Floor &floor, float scale = 1);
     void collision(const Entity &object, V point, V normal, float speed);
     void follow(const Floor &floor);

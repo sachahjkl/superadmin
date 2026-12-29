@@ -1,4 +1,5 @@
 #include "../tools/actions.hpp"
+#include "../native/cart.hpp"
 #include <cstdio>
 
 static bool check(const office::Image &atlas,const char *name,int rows,int count) {
@@ -57,12 +58,28 @@ static bool outlined(const office::Image &atlas,int cell) {
 }
 
 int main() {
-    static_assert(int(office::Tool::Baton)==6 && int(office::Tool::Count)==9);
+    static_assert(int(office::Tool::Baton)==6 && int(office::Tool::Count)==13);
     static_assert(int(office::Icon::Camera)==36 && int(office::Icon::Count)==40);
-    if (office::propNames().size()!=22) return 1;
+    const auto props=office::propNames();
+    const auto cart=std::find(props.begin(),props.end(),office::cart::name);
+    if (cart==props.end()) return 1;
+    constexpr int tools=int(office::Tool::Count)-1;
+    const int cells=tools+int(props.size());
     const auto actions=office::actionAtlas({});
     const int count=int(office::Icon::Count);
-    if (!check(office::previewAtlas({}),"model",5,30) || !check(actions,"action",7,count)) return 1;
+    const auto models=office::previewAtlas({});
+    if (!check(models,"model",(cells+5)/6,cells) || !check(actions,"action",7,count)) return 1;
+    // The red service bell must remain visible above the handle in the catalogue.
+    int red=0;
+    const int cell=tools+int(cart-props.begin());
+    for (int y=0;y<64;++y) for (int x=0;x<256;++x) {
+        const auto *pixel=&models.rgba[4*((cell/6*256+y)*models.width+cell%6*256+x)];
+        if (pixel[3]>200 && pixel[0]>140 && pixel[1]<100 && pixel[2]<100) ++red;
+    }
+    if (red<12) {
+        std::fprintf(stderr,"Cart bell is hidden: %d red pixels\n",red);
+        return 1;
+    }
     for (int i=0;i<count;++i) if (!outlined(actions,i)) return 1;
     return 0;
 }

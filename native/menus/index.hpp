@@ -12,11 +12,7 @@ namespace office::menus {
 struct Index {
     std::unordered_map<string, string> entries;
     vector<Item> folders;
-    std::map<std::pair<string, int>, std::array<string, 6>> floors;
-
-    static string department(const Person &person) {
-        return person.projectID.empty() ? person.project + '\n' + person.directory : person.projectID;
-    }
+    std::map<std::pair<string, int>, std::array<string, suitesPerFloor>> floors;
 
     explicit Index(const Snapshot &snapshot) {
         std::set<string> directories;
@@ -29,7 +25,7 @@ struct Index {
             if (absoluteDirectory(person.directory) && directories.insert(person.directory).second)
                 folders.push_back({person.directory, person.project.empty() ? person.directory : person.project});
             if (person.slot >= 0 && person.parent.empty() && (person.root.empty() || person.root == person.id))
-                floors[{department(person), person.slot / 6}][person.slot % 6] = person.id;
+                floors[{string(person.department()), person.floorIndex()}][person.slot % suitesPerFloor] = person.id;
         }
         for (const auto &project : snapshot.projects) {
             if (absoluteDirectory(project.id) && directories.insert(project.id).second) folders.push_back(project);
@@ -39,8 +35,8 @@ struct Index {
 };
 
 enum class List { None, Folders, Agents, Models };
-enum class Document { None, History, Diff, Request, FormField, FormIntro, FieldDetails, Choice };
-enum class Role { Body, Gap, You, Employee, Tool, Note };
+enum class Document { None, History, Diff, Request, FormField, FormIntro, FieldDetails, Choice, Destination };
+enum class Role { Body, Gap, You, Employee, Tool, Note, Subagent, Heading };
 
 struct Query {
     std::shared_ptr<const Snapshot> state;
@@ -51,6 +47,7 @@ struct Query {
     uint64_t formVersion = 0;
     size_t field = 0, choice = 0;
     bool board = false;
+    std::array<string,2> compared{};
 
     bool operator==(const Query &) const = default;
 };
@@ -66,6 +63,12 @@ struct Projection {
     std::shared_ptr<const Index> index;
     vector<string> document;
     vector<Role> roles;
+    struct Reply {
+        struct Row { Role role; string value; };
+        vector<Row> rows;
+        std::shared_ptr<const Answer> answer;
+    };
+    std::array<Reply,2> replies;
     string requestTitle, requestDetail;
     uint64_t documentSerial = 0;
     bool documentFound = false, catalogReady = false, copyableURL = false;
@@ -128,6 +131,7 @@ inline void conversation(Projection &reply, string_view source, int columns) {
         std::pair{string_view("Assistant: "), Role::Employee},
         std::pair{string_view("Tool: "), Role::Tool},
         std::pair{string_view("Note: "), Role::Note},
+        std::pair{string_view("Subagent: "), Role::Subagent},
     };
     const auto roleAt = [&](size_t at) {
         const auto text = source.substr(at);
@@ -213,12 +217,50 @@ class Worker {
                     if (matches(asciiFold(item.label + '\n' + item.id), words)) reply->items.push_back(item);
                 }
             }
+            std::array<size_t,2> instructions{};
+            for (size_t side=0;side<job.compared.size();++side) {
+                if (job.compared[side].empty()) continue;
+                const auto *person=snapshot.find(job.compared[side]);
+                if (!person || !person->answer || person->fork.source!=job.id || person->archived) continue;
+                auto &column=reply->replies[side];
+                column.answer=person->answer;
+                const auto append=[&](Role role,const string &source) {
+                    if (source.empty()) return;
+                    column.rows.push_back({role,{}});
+                    const string text=safeDocument(source);
+                    for (auto line:lines(text,std::max(4,job.columns)))
+                        column.rows.push_back({Role::Body,text.substr(line.begin,line.end-line.begin)});
+                };
+                append(Role::You,person->answer->prompt);
+                instructions[side]=column.rows.size();
+                append(Role::Employee,person->answer->text);
+            }
+            // Align two short instructions without hiding the other reply behind a long prompt.
+            const size_t shorter=instructions[1]<instructions[0] ? 1 : 0;
+            const size_t a=instructions[shorter], b=instructions[1-shorter];
+            auto &rows=reply->replies[shorter].rows;
+            if (a && a<b && b<=4 && a<rows.size())
+                rows.insert(rows.begin()+a,b-a,{Role::Gap,{}});
             if (const auto *person = snapshot.find(job.id); person && job.document != Document::None) {
                 const string *source = nullptr;
                 string fieldReview;
                 if (job.document == Document::History) {
                     reply->documentFound = true;
                     conversation(*reply, person->transcript, job.columns);
+                }
+                if (job.document == Document::Destination) {
+                    const auto section = [&](const char *label, const string &value) {
+                        reply->document.emplace_back(label);
+                        reply->roles.push_back(Role::Heading);
+                        const string shown = visibleText(value);
+                        for (const auto line : lines(shown, job.columns)) {
+                            reply->document.push_back(shown.substr(line.begin, line.end - line.begin));
+                            reply->roles.push_back(Role::Body);
+                        }
+                    };
+                    reply->documentFound = true;
+                    section("Session", person->title.empty() ? person->name : person->title);
+                    section("Working folder", person->directory.empty() ? "Unavailable" : person->directory);
                 }
                 if (job.document == Document::Diff) source = &person->diff;
                 if (job.document == Document::Request) {

@@ -434,10 +434,15 @@ void objectLabels() {
     assert(choices(Use::Door,true,false,true).prompts[0].label=="Close stall");
     assert(choices(Use::Lights,true,false).prompts[0].label=="Turn room lights off");
     assert(choices(Use::Lights,true,false,true).prompts[0].label=="Turn room lights on");
-    assert(choices(Use::Shortcut,true,false).prompts[0].label=="Open door   /   Desk");
-    assert(choices(Use::Shortcut,true,false,true).prompts[0].label=="Close door   /   Desk");
+    const auto door=choices(Use::Shortcut,true,false);
+    assert(door.identity.name=="Express door" && door.identity.detail=="Desk");
+    assert(door.prompts[0].label=="Open door");
+    assert(choices(Use::Shortcut,true,false,true).prompts[0].label=="Close door");
     assert(!choices(Use::Shortcut,false,false).count);
-    assert(choices(Use::Screen,false,false).prompts[0].action==P::Inspect);
+    const auto screen=choices(Use::Screen,false,false);
+    assert(screen.identity.name=="Alice" && screen.identity.detail=="Desk" && screen.identity.duty=="Standby");
+    assert(screen.prompts[0].action==P::Inspect && screen.prompts[0].label=="Inspect");
+    assert(choices(Use::Forks,true,false).prompts[0].label=="Compare forks");
     assert(choices(Use::Tray,true,false).prompts[0].action==P::Use);
 }
 
@@ -454,6 +459,10 @@ void prompts(Vector2 screen) {
         const auto layout=test.layout();
         const auto index=test.target.count-1;
         const auto r=layout.prompts[index];
+        assert(!CheckCollisionRecs(r,layout.identity));
+        assert(!CheckCollisionRecs(layout.identity,layout.movement));
+        for (auto button:layout.buttons)
+            assert(!button.radius || !CheckCollisionCircleRec(button.centre,button.radius,layout.identity));
         assert(r.x>0 && r.y>screen.y*.5f && r.x+r.width<screen.x && r.y+r.height<screen.y);
         assert(r.height>=40*s && !CheckCollisionRecs(r,layout.movement));
         for (auto button:layout.buttons)
@@ -514,6 +523,8 @@ void promptBinding(Vector2 screen) {
     change([](auto &t){ t.switched=true; });
     change([](auto &t){ t.prompts[0].action=P::Pickup; });
     change([](auto &t){ t.prompts[0].label="Changed"; });
+    change([](auto &t){ t.identity.detail="project/src/file"; });
+    change([](auto &t){ t.identity.duty="Working"; });
     test.sample({{1,at}});
     assert(test.sample({{1,at}},false).cancelled);
     assert(test.sample({}).prompt==P::None);

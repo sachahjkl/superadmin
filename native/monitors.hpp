@@ -1,5 +1,7 @@
 #pragma once
 #include "text.hpp"
+#include "research.hpp"
+#include "forks.hpp"
 
 namespace office {
 
@@ -10,6 +12,8 @@ struct ScreenFrame {
     const Type &type;
     const Snapshot &snapshot;
     const Panel &panel;
+    const research::Bench &bench;
+    const ForkView &forks;
     Texture2D image{}, logo{};
 };
 void paintScreen(const ScreenFrame &frame);

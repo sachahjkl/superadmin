@@ -1,5 +1,7 @@
 #include "grumbo.hpp"
 #include "building.hpp"
+#include "cart.hpp"
+#include "lift.hpp"
 #include "audio.hpp"
 #include "effects.hpp"
 #include "life.hpp"
@@ -46,7 +48,7 @@ void plan(Grumbo &g,Employee &body,const Physics &physics,V eye) {
         body.detour.emplace();
     }
 
-    const V end=route[g.stop].place();
+    const V end=g.cartIndex>=0 ? g.cartStand : route[g.stop].place();
     const auto via=body.detour->next(physics,g.index,g.feet,end,eye,1.38f,.285f);
     if (via) {
         g.goal=*via;
@@ -93,9 +95,103 @@ void chuckle(Grumbo &g,V head,Audio &audio) {
     g.laugh=2.1f;
 }
 
+constexpr V parking{lift::sill(lift::Deck::Staff).x,0,lift::sill(lift::Deck::Staff).z-1.30f};
+constexpr V turnIn{parking.x,0,10.15f};
+
+V standAt(Pose pose) {
+    V point=pose.point(cart::handle+V{0,0,.43f});
+    point.y=0;
+    return point;
+}
+
+bool available(const Floor &floor,int object) {
+    return object>=0 && object<int(floor.level.objects.size()) && floor.pushing!=object &&
+           floor.level.objects[object].use==Use::Cart && floor.physics.present(object);
+}
+
+Pose trackCart(Grumbo &g,Floor &floor,float dt) {
+    g.cartTime+=dt;
+    if (!g.pushingCart) g.stalled=g.blocked>0 ? g.stalled+dt : 0;
+    if (!available(floor,g.cartIndex) || g.cartTime>40.f || g.stalled>4.f) {
+        g.cancelCart();
+        return {};
+    }
+    const Pose pose=floor.physics.object(g.cartIndex);
+    const V stand=standAt(pose);
+    const float drift=Vector3Distance(stand,g.cartStand);
+    if (!cart::upright(pose) || std::abs(pose.pos.y+cart::floor)>.12f || (!g.pushingCart && drift>.25f))
+        g.cancelCart();
+    else if (!g.pushingCart && drift>.025f) {
+        g.goal=g.cartStand=stand;
+        g.resetPath=true;
+        g.probe=g.blocked=0;
+    }
+    return pose;
+}
+
+void steer(Grumbo &g,Physics &physics,Pose pose,V eye,float dt) {
+    const V centre{pose.pos.x,0,pose.pos.z};
+    V delta=g.cartGoal-centre;
+    float range=Vector3Length(delta);
+    if (range<.15f && g.cartGoal.z!=parking.z) {
+        g.cartGoal=parking;
+        delta=parking-centre;
+        range=Vector3Length(delta);
+        g.bestRange=range;
+        g.stalled=0;
+    }
+    if (range<.09f) {
+        physics.driveCart(g.cartIndex,{},PI,dt);
+        g.cancelCart();
+        return;
+    }
+    if (range<g.bestRange-.07f) {
+        g.bestRange=range;
+        g.stalled=0;
+    }
+    g.stalled+=dt;
+    const float angle=std::atan2(-delta.x,-delta.z);
+    const float error=std::abs(std::remainder(angle-cart::yaw(pose),2*PI));
+    const V direction=delta*(1/range);
+    // Keep rolling slowly in a turn to overcome static friction at the wheels.
+    const bool clear=clearOfPlayer(centre,centre+direction*1.05f,eye);
+    const float speed=clear ? std::min(error<.32f ? 1.12f : .32f,range*2.f) : 0;
+    physics.driveCart(g.cartIndex,direction*speed,angle,dt);
+}
+
 } // namespace
 
+const char *Grumbo::callCart(Floor &floor,int object) {
+    if (cartIndex>=0 && cartIndex==object) {
+        cancelCart();
+        return "Grumbo: Cancelled! I'll refund the ding.";
+    }
+    if (index<0 || !available(floor,object) || floor.physics.fallen(index) || floor.staff[index].recovery)
+        return "Grumbo: Both hands are booked!";
+    const Pose pose=floor.physics.object(object);
+    if (!cart::upright(pose) || std::abs(pose.pos.y+cart::floor)>.12f)
+        return "Grumbo: Wheels down, please!";
+    if (Vector3Distance(feet,pose.pos)>25.f)
+        return "Grumbo: That's outside my delivery zone!";
+    cartIndex=object;
+    pushingCart=working=false;
+    cartTime=stalled=probe=blocked=work=0;
+    goal=cartStand=standAt(pose);
+    floor.staff[index].detour.reset();
+    return "Grumbo: One express delivery! I take tips in biscuits.";
+}
+
+void Grumbo::cancelCart() {
+    if (cartIndex<0) return;
+    cartIndex=-1;
+    pushingCart=false;
+    goal=route[stop].place();
+    probe=blocked=0;
+    resetPath=true;
+}
+
 const char *Grumbo::task() const {
+    if (cartIndex>=0) return pushingCart ? "Pushing the cart to the lift" : "Answering the cart bell";
     switch (job) {
         case Errand::Mop: return working ? "Polishing the floor" : "On mop patrol";
         case Errand::Collect: return stop<=8 ? "Collecting copies" : "Picking up coffee";
@@ -151,6 +247,7 @@ void Grumbo::update(Floor &floor,V eye,float time,float dt,int held,Effects &eff
     auto &physics=floor.physics;
     for (auto *timer:{&hurry,&retort,&laugh,&body.flinch}) *timer=std::max(0.f,*timer-dt);
     if (physics.fallen(index)) {
+        cancelCart();
         body.recovery.reset();
         body.detour.reset();
         if (!body.wasFallen) {
@@ -164,7 +261,7 @@ void Grumbo::update(Floor &floor,V eye,float time,float dt,int held,Effects &eff
         }
         body.bones=physics.pose(index);
         body.down=std::max(0.f,body.down-dt);
-        if (held==index || body.down>0) return;
+        if (held==index || body.down>0 || physics.onCart(index)) return;
         const auto anchor=startRecovery(floor,index,eye,-1);
         if (!anchor) { body.down=.18f; return; }
         feet=anchor->pos;
@@ -189,7 +286,32 @@ void Grumbo::update(Floor &floor,V eye,float time,float dt,int held,Effects &eff
     const bool nearby=Vector3LengthSqr(toEye)<4.0f*4.0f;
     float heading=yaw;
     float travel=0;
-    if (retort>0) heading=eyeYaw;
+    const Pose trolley=cartIndex>=0 ? trackCart(*this,floor,dt) : Pose{};
+    if (resetPath) {
+        body.detour.reset();
+        resetPath=false;
+    }
+    if (cartIndex>=0 && (pushingCart || Vector3Distance(feet,cartStand)<.025f)) {
+        heading=cart::yaw(trolley);
+        const V stand=standAt(trolley);
+        const float gap=Vector3Distance(feet,stand);
+        if (!pushingCart && std::abs(std::remainder(heading-yaw,2*PI))<.08f) {
+            pushingCart=true;
+            stalled=0;
+            body.detour.reset();
+            cartGoal=std::abs(trolley.pos.x-parking.x)<.45f && trolley.pos.z>turnIn.z ? parking : turnIn;
+            bestRange=Vector3Distance(cartGoal,trolley.pos);
+        }
+        if (pushingCart) {
+            if (gap>.10f || !clearOfPlayer(feet,stand,eye) ||
+                !physics.passage(index,feet,stand,1.38f,.285f,cartIndex)) cancelCart();
+            else {
+                travel=std::min(gap,dt*2.35f);
+                feet=feet+Vector3Normalize(stand-feet)*travel;
+                steer(*this,physics,trolley,eye,dt);
+            }
+        }
+    } else if (retort>0) heading=eyeYaw;
     else if (working) {
         heading=route[stop].yaw;
         if (job==Errand::Mop && (swish-=dt)<=0) {
@@ -206,7 +328,7 @@ void Grumbo::update(Floor &floor,V eye,float time,float dt,int held,Effects &eff
         if (Vector3DistanceSqr(goal,feet)<.015f*.015f) {
             feet=goal;
             if (body.detour) {
-                goal=route[stop].place();
+                goal=cartIndex>=0 ? cartStand : route[stop].place();
                 probe=0;
             } else if (route[stop].seconds>0) startWork(*this,audio,effects);
             else advance(*this,audio);
@@ -220,22 +342,23 @@ void Grumbo::update(Floor &floor,V eye,float time,float dt,int held,Effects &eff
             if (blocked==0 && std::abs(std::remainder(heading-yaw,2*PI))<1.12f) {
                 travel=std::min(length,dt*(hurry>0 ? 2.45f : job==Errand::Coffee ? 1.15f : 1.47f));
                 feet=feet+axis*travel;
-                stride+=travel;
-                distance+=travel;
-                if (stride>=.44f) {
-                    stride-=.44f;
-                    if (nearby) audio.at(Sound::Step,feet,.18f);
-                }
             }
         }
     }
 
+    stride+=travel;
+    distance+=travel;
+    if (stride>=.44f) {
+        stride-=.44f;
+        if (nearby) audio.at(Sound::Step,feet,.18f);
+    }
     yaw=std::remainder(yaw+std::clamp(std::remainder(heading-yaw,2*PI),-dt*5.7f,dt*5.7f),2*PI);
     const float glance=nearby ? std::clamp(std::remainder(eyeYaw-yaw,2*PI),-.84f,.84f) : 0;
     look=toward(look,glance,dt*3.1f);
     walk=toward(walk,travel>0 ? 1.f : 0.f,dt*7.f);
     work=toward(work,working && !retort ? 1.f : 0.f,dt*4.f);
-    body.bones=animateGrumbo({feet,ry(yaw)},time,distance,walk,job,work,look,body.flinch);
+    body.bones=animateGrumbo({feet,ry(yaw)},time,distance,walk,job,work,look,body.flinch,
+                             pushingCart ? &trolley : nullptr);
     physics.staff(index,body.bones,body.sizes);
 }
 

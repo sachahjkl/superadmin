@@ -45,11 +45,16 @@ run_native_tests :: proc(build: Build, files: []string) -> bool {
 		exe := fmt.temp("{}/test-{}", build.dir, index)
 		// Drop uncalled game code so test executables do not need the Formula entry point.
 		inputs := []string {"-UNDEBUG", "-no-pie", "-Wl,--gc-sections", file}
-		if strings.has_suffix(file, "/previews.cpp") {
+		// Rasterizing the atlases and checking all staff poses take longer under sanitizers.
+		previews := strings.has_suffix(file, "/previews.cpp")
+		geometry := previews || strings.has_suffix(file, "/staff.cpp")
+		if previews {
 			inputs = []string {"-UNDEBUG", "-no-pie", "-Wl,--gc-sections", file, "tools/previews.cpp"}
 		}
 		if !link(build, flags, inputs, exe) do return false
-		if !run_command({"timeout", "--kill-after=5s", "60s", exe}, env) do return false
+		if strings.has_suffix(file, "/experiment_view.cpp") {
+			if !headless(exe, build.dir, nil) do return false
+		} else if !run_command({"timeout", "--kill-after=5s", geometry ? "240s" : "60s", exe}, env) do return false
 	}
 	return true
 }
@@ -142,6 +147,6 @@ run_check :: proc(args: []string) -> cli.Exit {
 	out := fmt.temp("{}/capture", build.dir)
 	if !capture_training(game, out, build.dir) do return .Failed
 	images := sources(out, ".png", false) or { return .Failed }
-	if len(images) < 124 do return toolbox.done("The training tour did not capture all rooms, menus and tools")
+	if len(images) < 168 do return toolbox.done("The training tour did not capture all rooms, menus and tools")
 	return toolbox.ended(publish_game(game))
 }

@@ -57,7 +57,7 @@ void Game::input(float dt) {
     }
     if (pressed(KEY_F6)) {
         const auto eye=player.eye().pos;
-        executive(!inExecutiveOffice(eye) && !lift::inside(eye-lift::sill(true)));
+        executive(!inExecutiveOffice(eye) && !lift::inside(eye-lift::sill(lift::Deck::Executive)));
         return;
     }
     if (inExecutiveOffice(player.eye().pos) && (pressed(KEY_PAGE_UP) || pressed(KEY_PAGE_DOWN))) {
@@ -73,6 +73,7 @@ void Game::input(float dt) {
     if (pressed(KEY_H)) prefs.hints=!prefs.hints;
     if (pressed(KEY_V) || fingers.pressed(A::Noclip)) {
         cancelLift();
+        letGo();
         unseat();
         if (player.flying()) {
             player.warp(player.arrival(floor->physics,player.eye(),floor->level.spawn));
@@ -87,7 +88,7 @@ void Game::input(float dt) {
         return;
     }
     if (pressed(KEY_DELETE) && !loadedNote.empty()) { loadedNote.clear(); notify("Prepared note cleared."); }
-    for (int i=0;i<9;++i) {
+    for (int i=0;i<numberedTools;++i) {
         if (!pressed(KEY_ONE+i)) continue;
         if (alt()) {
             if (state->pins[i].empty()) notify("Open Dispatch and use Shift + "+std::to_string(i+1)+" to pin an office.");
@@ -110,7 +111,7 @@ void Game::input(float dt) {
             floor->physics.turnLoad(compose(ry(turn.x*.008f),pitch));
         }
     }
-    const bool reading=((down(KEY_C) || fingers.held(A::Watch)) && !lifting) || wrist>0;
+    const bool reading=floor->pushing<0 && (((down(KEY_C) || fingers.held(A::Watch)) && !lifting) || wrist>0);
     const bool aimHeld=mouse.right || fingers.held(A::Secondary);
     const bool aiming=!reading && hasSights(tool) && !blockClick && aimHeld;
     player.turn(delta,.00248f*prefs.sensitivity*(aiming ? .61f : 1.f),prefs.invert);
@@ -134,6 +135,9 @@ void Game::input(float dt) {
          (tool==Tool::Coffee && (fingers.pressed(A::Primary) || fingers.pressed(A::Secondary)))) &&
         fingers.actionTarget!=touchTarget()) return;
     if (!lifting && pressed(KEY_E)) { use(); return; }
+    if (floor->pushing>=0) return;
+    if (!lifting && !seated && pressed(KEY_B) && hit.kind==HitKind::Object && hit.distance<=3.45f &&
+        floor->level.objects[hit.index].use==Use::Cart) { ringBell(hit.index); return; }
     if (tool==Tool::Baton && pressed(KEY_X)) { recall(); return; }
     if (pressed(KEY_T) || fingers.pressed(A::Inspect)) {
         inspectCurrent();
@@ -148,7 +152,9 @@ void Game::input(float dt) {
     if (lifting) reach=std::clamp(reach+wheel*.57f,1.05f,17.f);
     else if (std::abs(wheel)>.1f) equip(Tool((int(tool)+(wheel>0 ? -1 : 1)+int(Tool::Count))%int(Tool::Count)));
     const bool alternate=mouse.alternate || fingers.pressed(A::Secondary);
-    const bool fire=mouse.pressed || fingers.pressed(A::Primary);
+    const bool repeat=tool==Tool::Extinguisher || tool==Tool::Stapler;
+    const bool fire=mouse.pressed || fingers.pressed(A::Primary) ||
+                    (repeat && (mouse.left || fingers.held(A::Primary)));
     const bool drop=mouse.released || fingers.released(A::Primary);
     if (!blockClick && alternate && !hasSights(tool)) secondary();
     else if (!blockClick && fire) {
@@ -160,7 +166,7 @@ void Game::input(float dt) {
     }
     if (floor->physics.holding() && drop) release(false);
     if (!blockClick && mouse.middle) inspectCurrent();
-    if (!sandboxWeapon(tool)) inspectNearby();
+    if (!sandboxWeapon(tool) && !officeToy(tool)) inspectNearby();
 }
 
 void Game::tickObjects(float dt) {
@@ -256,8 +262,17 @@ void Game::tickObjects(float dt) {
 
 void Game::step(Motion motion,float dt) {
     auto &physics=floor->physics;
-    if (seated && (motion.forward!=0 || motion.right!=0 || motion.jump || !physics.present(seatIndex))) unseat();
-    if (!seated) {
+    const bool rolling=drivingChair();
+    if (seated && ((!rolling && (motion.forward!=0 || motion.right!=0)) || motion.jump || !physics.present(seatIndex)))
+        unseat();
+    if (motion.jump) letGo();
+    drive(motion,dt);
+    const V before=drivingChair() ? physics.object(seatIndex).pos : V{};
+    const auto &bench=floor->bench;
+    if (bench.gravity!=1 || bench.pull!=0)
+        physics.field(research::field,research::extent,bench.gravity,research::magnet,bench.pull);
+    if (!seated && floor->pushing<0) {
+        if (research::inside(player.eye().pos)) motion.gravity=bench.gravity;
         Step foot=player.step(physics,motion,dt);
         if (foot.foot>0) {
             V eye=player.eye().pos;
@@ -292,6 +307,8 @@ void Game::step(Motion motion,float dt) {
     }
     floor->grumbo.update(*floor,eye.pos,float(time),dt,slotHeld,effects,audio);
     physics.step(dt);
+    followVehicle(before,dt);
+    if (bench.portals || bench.printing()) stepExperiments(dt);
     for (const auto &c:physics.contacts()) {
         if (c.speed>4.5f && c.previousSpeed<=4.5f) {
             if (c.object>=0 && c.employee<0 && physics.present(c.object) && Vector3DistanceSqr(eye.pos,c.point)<14*14)
@@ -322,6 +339,7 @@ void Game::step(Motion motion,float dt) {
             audio.at(sound,c.point,std::min(.78f,c.speed*.103f));
         }
     }
+    stepToys(dt);
     cup.step(*floor,effects,audio,dt);
     effects.follow(*floor);
     if (auto casing=effects.update(dt,&physics)) audio.at(Sound::Casing,*casing,.66f);
@@ -352,7 +370,7 @@ void Game::simulate(float dt) {
         cup.drink();
         coffee=12;
         audio.sound(Sound::Gulp,.91f);
-        notify("Coffee break  /  Sprint boost");
+        notify("Coffee makes you sprint faster.");
     }
     reduce(cooldown,dt);
     reduce(alarm,dt);
@@ -400,7 +418,7 @@ void Game::simulate(float dt) {
 
 void Game::prepareFrame(float dt) {
     const bool checking=captured && menu.page()==Page::Closed && (down(KEY_C) || fingers.held(A::Watch)) &&
-                        !floor->physics.holding() && repairTarget<0;
+                        !floor->physics.holding() && floor->pushing<0 && repairTarget<0;
     wrist=std::clamp(wrist+dt*(checking ? 3.65f : -4.7f),0.f,1.f);
     zoom=smooth(zoom,aligning ? 1.f : 0.f,18,dt);
     swing=smooth(swing,std::min(player.speed()*.18f,1.f),10,dt);
@@ -441,9 +459,27 @@ void Game::prepareFrame(float dt) {
             offset=pose.pos+offset*still;
             rotation=compose(pose.rot,QuaternionSlerp(identity,rotation,still));
         }
+    } else if (officeToy(tool)) {
+        const float t=std::clamp(attack/toyInterval(tool),0.f,1.f);
+        const float motion=std::sin(PI*t);
+        if (tool==Tool::Plane) {
+            offset+=V{-.088f,.061f,-.21f}*std::sin(std::min(1.f,(1-t)*4)*PI);
+            offset.y-=motion*.32f;
+            rotation=compose(rotation,rz(motion*.48f));
+        } else if (tool==Tool::Extinguisher) {
+            offset+=V{.002f*std::sin(float(time)*53),.003f*motion,t*.01f};
+        } else {
+            const float kick=tool==Tool::Band ? .115f : .066f;
+            offset.z+=kick*.32f*motion;
+            rotation=compose(rotation,rx(motion*kick));
+        }
     } else if (tool!=Tool::Hands) offset.z+=attack*.13f;
     frame.eye=player.eye(prefs.bob);
     frame.car=car;
+    frame.bench=floor->bench;
+    frame.forks=menu.forks(*state);
+    frame.cart.reset();
+    if (floor->pushing>=0) frame.cart=floor->physics.object(floor->pushing);
     if (car.phase==lift::Phase::Moving)
         frame.eye.pos.y-=.022f*(car.end>car.start ? 1 : -1)*std::sin(2*PI*car.fraction());
     frame.fov=prefs.fov-zoom*std::min(19.f,prefs.fov*.28f)+(coffee>0 && player.speed()>6.7f ? 5 : 0);
@@ -461,6 +497,8 @@ void Game::prepareFrame(float dt) {
         if (auto *p=current()) frame.subject=p->id;
     } else if (tool==Tool::Door) frame.subject=doorTarget;
     frame.tool=tool;
+    frame.missiles=toys.flying();
+    frame.thrown=tool==Tool::Plane && attack>.19f;
     frame.weapon={offset,rotation};
     frame.showWeapon=menu.page()==Page::Closed;
     const float aspect=float(GetScreenWidth())/std::max(1,GetScreenHeight());
@@ -481,13 +519,13 @@ void Game::prepareFrame(float dt) {
     frame.repair=repairTarget>=0 ? repairTime : -1;
     const bool hadAvatar=frame.avatar.has_value();
     frame.avatar.reset();
-    if (thirdPerson && !seated && repairTarget<0 && wrist==0 && !aligning && frame.showWeapon) {
+    if (thirdPerson && (!seated || drivingChair()) && repairTarget<0 && wrist==0 && !aligning && frame.showWeapon) {
         if (auto outside=chase.view(floor->physics,frame.eye,hit,dt)) {
             const float sip=tool==Tool::Coffee && attack>0 ? std::sin(PI*attack/sipDuration) : 0;
             const float use=tool==Tool::Baton ? std::sin(PI*std::min(1.f,attack/.33f)) :
                             tool==Tool::Pistol ? attack/.235f : kick;
             frame.avatar=avatar::animate({player.eye(),gait,swing,float(player.crouched()),float(time),seated,
-                                          tool,frame.strike,sip,use,strikePhoto==Photo::Slap,frame.travel});
+                                          tool,frame.strike,sip,use,strikePhoto==Photo::Slap,frame.travel,frame.cart});
             frame.eye=*outside;
             frame.showWeapon=false;
         }

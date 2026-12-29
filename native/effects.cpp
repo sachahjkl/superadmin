@@ -50,7 +50,7 @@ Color multiply(Color color, Color tint) {
 }
 
 enum class ShapeFX { Chip, Shard, Spark, Cloud, Drop, Sheet, Brass, Ribbon, Mote, Ring, Flash, Label };
-enum class Tile { Solid, Glow, Cloud, Hole, Paper, Flash, Spill, Splash, Runoff, Approved, Refused, Count };
+enum class Tile { Solid, Glow, Cloud, Hole, Paper, Flash, Spill, Splash, Runoff, Foam, Staple, Approved, Refused, Count };
 constexpr int tileSize = 64, stampWidth = 3*tileSize;
 constexpr int tileWidth(Tile tile) {
     return tile >= Tile::Approved ? stampWidth : tileSize;
@@ -274,6 +274,21 @@ Texture2D makeAtlas() {
                         color=chip<.23f ? rgb(0x231e19) : v>.15f ? rgb(0xb9a892) : rgb(0x5d5044);
                         alpha=unit((.32f-chip)*13)+bevel*mix(.56f,.92f,grit)
                             +unit((.85f-chip)*2.5f)*(split*.72f+grit*.14f);
+                        break;
+                    }
+                    case Tile::Foam: {
+                        const float curl=std::sin(15*u+3*v)*std::cos(16*v-5*u);
+                        const float bubbles=std::sin(24*v+3*u)*std::sin(29*u+6*v);
+                        const float depth=.66f+.14f*curl+.12f*bubbles+.09f*grit-radius;
+                        color=depth<.055f || bubbles<-.85f ? rgb(0xb4d5da) : rgb(0xf1fbff);
+                        alpha=unit(depth*22)*(.74f+.22f*grit);
+                        break;
+                    }
+                    case Tile::Staple: {
+                        const float tip=std::abs(std::abs(u)-.79f);
+                        color=v<.02f && tip>.05f ? rgb(0xcfd9e2) : rgb(0x293841);
+                        alpha=unit((.84f-std::abs(u))*48)*unit((.38f-std::abs(v))*30);
+                        if (std::hypot(tip*3,v)<.52f) alpha=1;
                         break;
                     }
                     case Tile::Approved: case Tile::Refused:
@@ -601,6 +616,15 @@ void Effects::stain(const Hit &hit, const Floor &floor, float size) {
     const float angle = wall ? mix(-.09f,.09f,pattern) : impl->random()*tau;
     if (hit.kind==HitKind::Person) size=std::min(size,.08f);
     if (mark.attach(hit,floor,{},angle,size,aspect)) impl->stains.push(mark);
+}
+
+void Effects::toyMark(const Hit &hit,const Floor &floor,Tool tool) {
+    const bool foam=tool==Tool::Extinguisher;
+    if (!foam && tool!=Tool::Stapler) return;
+    Decal mark{hit.kind,hit.index,hit.bone,{},{},foam ? Tile::Foam : Tile::Staple,0,foam ? 9.f : 26.f};
+    const float radius=foam ? (hit.kind==HitKind::Person ? .102f : .226f) : .029f;
+    const float angle=impl->random()*(foam ? tau : .75f);
+    if (mark.attach(hit,floor,{},angle,radius,foam ? .88f : .20f)) impl->marks.push(mark);
 }
 
 void Effects::impact(const Hit &hit,const Floor &floor,float scale) {

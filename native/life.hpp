@@ -5,6 +5,8 @@
 
 namespace office {
 
+bool brace(Floor &floor,int index,Bone bone,V impulse);
+
 // A fallen body stays dynamic until it has room to get up.
 std::optional<Pose> startRecovery(Floor &floor,int index,V eye,int seatIndex);
 void advanceRecovery(Floor &floor,int index,const Skeleton &upright,float dt,Audio &audio);

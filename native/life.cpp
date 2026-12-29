@@ -6,6 +6,7 @@ namespace {
 constexpr float fallSeconds = 5;
 constexpr float greetRange = 4.1f;
 constexpr float sleepRange = 18;
+constexpr size_t desksPerGroup = 8;
 
 float approach(float value, float goal, float step) {
     return value+std::clamp(goal-value,-step,step);
@@ -419,6 +420,7 @@ void updateGroup(Floor &floor,DeskGroup &group,const Snapshot &state,Pose eye,do
         }
         if (floor.physics.fallen(index)) {
             group.sleep = 0;
+            employee.balance.reset();
             employee.recovery.reset();
             employee.detour.reset();
             if (!employee.wasFallen && employee.down <= 0) employee.down = fallSeconds;
@@ -452,6 +454,26 @@ void updateGroup(Floor &floor,DeskGroup &group,const Snapshot &state,Pose eye,do
             if (!employee.recovery) {
                 employee.stand=1;
                 employee.probe=0;
+                beginGesture(employee);
+            }
+            continue;
+        }
+
+        if (employee.balance) {
+            group.sleep = 0;
+            auto &balance = *employee.balance;
+            const Pose anchor = station.seat.at(employee.offset,ry(employee.turn));
+            balance.advance(floor.physics,index,eye.pos,anchor,employee.stand,employee.sizes,employee.bones,dt);
+            floor.physics.staff(index,employee.bones,employee.sizes);
+            if (balance.release == 0) {
+                // Spread the remaining momentum across the trunk instead of snapping the neck.
+                floor.physics.topple(index,Chest,balance.impulse*.26f);
+                floor.physics.topple(index,Hips,balance.impulse*.12f);
+                employee.down = fallSeconds;
+                employee.balance.reset();
+            } else if (balance.settled()) {
+                employee.balance.reset();
+                employee.probe = 0;
                 beginGesture(employee);
             }
             continue;
@@ -510,12 +532,31 @@ void updateGroup(Floor &floor,DeskGroup &group,const Snapshot &state,Pose eye,do
 
 } // namespace
 
+bool brace(Floor &floor,int index,Bone bone,V impulse) {
+    if (index < 0 || size_t(index) >= floor.level.stations.size() || size_t(index) >= floor.staff.size() ||
+        index == floor.grumbo.index || bone < Hips || bone >= BoneCount || floor.physics.fallen(index)) return false;
+    auto &employee = floor.staff[index];
+    if (!employee.initialized || employee.wasFallen || employee.recovery) return false;
+    if (!employee.balance) {
+        employee.balance = std::make_unique<Balance>();
+        employee.balance->start = employee.bones;
+        // Hide papers until the hands have returned to the current duty.
+        employee.gesture = 0;
+    }
+    employee.balance->hit(bone,impulse);
+    employee.resting = false;
+    const size_t group = index/desksPerGroup;
+    if (group < floor.deskGroups.size()) floor.deskGroups[group].sleep = 0;
+    return true;
+}
+
 bool recoverEmployee(Floor &floor,int index,V eye,int seatIndex) {
     if (index < 0 || size_t(index) >= floor.level.stations.size() || size_t(index) >= floor.staff.size() ||
-        !floor.physics.fallen(index)) return false;
+        !floor.physics.fallen(index) || floor.physics.onCart(index)) return false;
     auto &employee = floor.staff[index];
     const auto anchor=startRecovery(floor,index,eye,seatIndex);
     if (!anchor) return false;
+    employee.balance.reset();
     const Pose seat=floor.level.stations[index].seat;
     employee.goal=employee.offset=horizontal(seat.local(anchor->pos));
     employee.turn=yawTo(rotate(compose(QuaternionInvert(seat.rot),anchor->rot),front));
@@ -542,7 +583,7 @@ void Floor::indexDesks() {
         if (desk.chair >= 0 && size_t(desk.chair) < level.objects.size())
             level.objects[desk.chair].person = desk.id;
         const V seat = desk.seat.pos;
-        if (i%8 == 0) deskGroups.push_back({i,i,seat,seat});
+        if (i%desksPerGroup == 0) deskGroups.push_back({i,i,seat,seat});
         auto &group = deskGroups.back();
         group.end = i+1;
         group.low = Vector3Min(group.low,seat);

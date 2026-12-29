@@ -175,7 +175,7 @@ int sa_web_start(int training,int audio,int width,int height,int preferTouch) {
         if (training) options.session="ses_training01";
         SetTraceLogLevel(LOG_WARNING);
         SetConfigFlags(FLAG_WINDOW_ALWAYS_RUN);
-        InitWindow(width,height,"SUPERADMIN  /  Froment Software");
+        InitWindow(width,height,"SUPERADMIN · Froment Software");
         if (!IsWindowReady()) throw std::runtime_error("Cannot initialize WebGL 2.");
         SetExitKey(KEY_NULL);
         runtime=std::make_unique<Runtime>(options);

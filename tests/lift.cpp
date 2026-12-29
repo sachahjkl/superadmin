@@ -10,14 +10,14 @@ int main() {
     car.open();
     car.step(1,true);
     assert(car.phase==Phase::Open && car.offset()>.68f);
-    car.close(0,2,true);
+    car.close(0,2,lift::Deck::Executive);
     car.step(.35f,false);
     const float gap=car.offset();
     car.open();
     car.step(.14f,true);
     assert(car.phase==Phase::Opening && car.offset()>gap);
     car.step(1,true);
-    car.close(0,2,true);
+    car.close(0,2,lift::Deck::Executive);
     car.step(1,false);
     assert(car.phase==Phase::Loading && !car.offset());
     car.step(3,false);
@@ -28,7 +28,7 @@ int main() {
     assert(car.speed()==1 && car.travel()==4);
     car.step(car.duration*.5f,true);
     assert(!car.speed() && car.travel()==8);
-    car.close(2,0,false);
+    car.close(2,0,lift::Deck::Staff);
     car.step(1,true);
     car.step(car.duration,true);
     assert(car.travel()==-8);
@@ -37,12 +37,13 @@ int main() {
     assert(lift::index(stops,{"B",2})==1);
     assert(lift::index(stops,{"B",1})==-1);
     assert(lift::threshold({0,1.62f,.34f}) && !lift::threshold({0,1.62f,.5f}));
-    for (bool office:{false,true}) {
+    for (auto deck:{lift::Deck::Staff,lift::Deck::Executive,lift::Deck::Research}) {
         Level level;
-        const V at=lift::sill(office);
+        const V at=lift::sill(deck);
+        assert(lift::deckAt(at)==deck);
         level.wall({at},{0,-.08f,-1},{3,.16f,2},WHITE);
-        if (!office) level.wall({at},{0,-.08f,1.5f},{3,.16f,3},WHITE);
-        lift::cabin(level,office);
+        if (deck==lift::Deck::Staff) level.wall({at},{0,-.08f,1.5f},{3,.16f,3},WHITE);
+        lift::cabin(level,deck);
         Physics physics;
         physics.reset(level);
         const V eye=at+V{0,1.62f,.9f};
@@ -67,7 +68,7 @@ int main() {
             for (V point:{V{0,-.045f,-.055f},V{.28f,.137f,.004f},V{-.28f,.137f,.004f}})
                 pick(control.bounds.pose.point(point),lift::Office);
         }
-        assert(buttons==5);
+        assert(buttons==6);
         Player player;
         player.warp({at+V{0,1.62f,-1},ry(PI)});
         auto walk=[&](float direction) {
@@ -75,7 +76,7 @@ int main() {
             return player.eye().pos-at;
         };
         assert(walk(1).z<-.3f);
-        for (int i:level.liftDoors[office]) {
+        for (int i:level.liftDoors[int(deck)]) {
             auto door=physics.object(i);
             physics.moveObject(i,door.at({door.pos.x<at.x ? -.69f : .69f,0,0}));
         }

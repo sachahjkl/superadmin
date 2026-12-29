@@ -1,4 +1,5 @@
 #include "grumbo_model.hpp"
+#include "cart.hpp"
 
 namespace office {
 namespace {
@@ -796,7 +797,7 @@ V grip(const Pose &forearmPose) {
 } // namespace
 
 Skeleton animateGrumbo(Pose feet, float time, float distance, float walk, Errand job,
-                       float work, float look, float flinch) {
+                       float work, float look, float flinch, const Pose *cartPose) {
     const float phase = distance*(2*PI/.88f);
     const float sway = .020f*walk*std::cos(phase);
     const float bob = .004f*std::sin(time*2.7f)+.011f*walk*std::cos(2*phase);
@@ -812,16 +813,17 @@ Skeleton animateGrumbo(Pose feet, float time, float distance, float walk, Errand
     const V waist = bones[Hips].point({0,.077f,0});
     bones[Chest] = {waist+rotate(spine,{0,.167f,0}),spine};
     const Pose neck = bones[Chest].at({0,.203f,-.026f});
-    const float peek = job == Errand::Deliver ? -.048f : 0;
+    const float peek = !cartPose && job == Errand::Deliver ? -.048f : 0;
     bones[Head] = neck.at({peek,.118f,-.042f},
                           compose(ry(yaw+.06f*std::sin(time*1.6f)-.15f*sweep),
                                   compose(rx(.15f+.09f*flinch-.08f*work),rz(-peek+.03f*std::sin(time*2)))));
-    const Pose burden = load(job,time,work,bob,sway,flinch);
+    const Pose burden = cartPose ? Pose{} : load(job,time,work,bob,sway,flinch);
     for (bool right : {false,true}) {
         const float s = right ? 1.f : -1.f;
         const V shoulder = bones[Chest].point({s*.194f,.102f,0});
-        const V goal = burden.point(job == Errand::Mop ? V{0,right ? lowerGrip : upperGrip,0}
-                                                        : V{s*handle,0,0});
+        const V goal = cartPose ? feet.local(cartPose->point(cart::handle+V{s*.22f,0,0}))
+                                : burden.point(job == Errand::Mop ? V{0,right ? lowerGrip : upperGrip,0}
+                                                                  : V{s*handle,0,0});
         const V elbow = joint(shoulder,goal,{s*.65f,-1,.4f},arm,forearm+palm);
         bones[right ? RArm : LArm] = limb(shoulder,elbow,arm);
         bones[right ? RForearm : LForearm] = limb(elbow,goal,forearm);

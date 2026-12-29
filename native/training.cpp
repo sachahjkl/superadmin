@@ -145,6 +145,29 @@ struct Session {
     bool archived() const { return info.at("time").contains("archived"); }
 };
 
+string forkReport(const string &prompt) {
+    string words = prompt;
+    for (char &c : words) {
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    }
+    if (words.find("cart") != string::npos) {
+        if (words.find("stopping distance") != string::npos)
+            return "Allow 1.5 m from the moment Grumbo sees the obstacle.\n\n"
+                   "At 1.5 m/s, a half-second reaction takes 0.75 m. With a steady deceleration of "
+                   "1.5 m/s², braking takes another 0.75 m: speed squared divided by twice the deceleration.\n\n"
+                   "That estimate assumes a dry, level floor. Measure the longest stop with a full load "
+                   "before marking a safe clearance.";
+        if (words.find("brake") != string::npos)
+            return "Fit a spring-applied brake to each rear wheel. Grumbo squeezes a bar on the handle "
+                   "to release both brakes. If he lets go, the springs stop the cart.\n\n"
+                   "Use a cable equalizer so the cart tracks straight. Shield the cables from loose boxes.\n\n"
+                   "Test empty and loaded stops on a closed lane. Check for wheel lock, then verify "
+                   "that the parked cart holds on the steepest ramp.";
+    }
+    return "I reviewed this work order in the training office: " + prompt +
+           "\n\nThe simulated checks passed. I left the shared files unchanged.";
+}
+
 struct WorkOrder {
     const char *id;
     size_t department;
@@ -226,12 +249,13 @@ struct Training::Impl {
     };
     vector<Session> sessions;
     double now = 0;
+    int64_t earliest = shiftStart;
     uint64_t nextEvent = 0, nextMessage = 0, nextSession = 100;
     unsigned pacing;
     bool started = false;
 
     explicit Impl(int seed);
-    int64_t time() const { return shiftStart + static_cast<int64_t>(now * 1000); }
+    int64_t time() const { return std::max(earliest, shiftStart + static_cast<int64_t>(now * 1000)); }
     string messageId() { return "msg_training" + std::to_string(++nextMessage); }
     Session *find(const string &id);
     Session &add(string id, const Department &department, const string &title, const StaffRole &role,
@@ -297,7 +321,7 @@ Json Training::Impl::assistantMessage(const Session &session, const string &text
                   {"time", {{"created", created}}},
                   {"content", Json::array({{{"type", "text"}, {"text", text}}})}};
     if (completed) {
-        entry["time"]["completed"] = created + 450;
+        entry["time"]["completed"] = created;
         entry["finish"] = "stop";
     }
     return entry;
@@ -509,8 +533,12 @@ Json Training::Impl::submit(vector<Packet> &out, Session &session, const string 
 void Training::Impl::deliver(vector<Packet> &out, Session &session, Json::iterator item) {
     const string id = item->at("id");
     const string type = item->at("type");
-    session.completion = "The dry-run checks passed for " + session.info.at("title").get<string>() +
-                         ". I filed the result with this work order.";
+    if (session.info.contains("fork") && type == "user") {
+        session.completion = forkReport(item->at("payload").at("text").get_ref<const string &>());
+    } else {
+        session.completion = "The dry-run checks passed for " + session.info.at("title").get<string>() +
+                             ". I filed the result with this work order.";
+    }
     Json entry = {{"id", id}, {"type", type}, {"time", {{"created", time()}}},
                   {"text", item->at("payload").at("text")}};
     session.messages.push_back(entry);
@@ -639,7 +667,8 @@ void Training::Impl::advance(vector<Packet> &out, Session &session) {
         }
         return;
     }
-    if (session.phase == Phase::Working) {
+    // The fork room compares two proposals. Neither proposal needs a simulated build log.
+    if (session.phase == Phase::Working && !session.info.contains("fork")) {
         session.phase = Phase::Testing;
         session.deadline = now + 4.0;
         startTest(session, "make test", time());
@@ -680,7 +709,12 @@ bool absolute(const string &directory) {
 } // namespace
 
 void Training::Impl::create(vector<Packet> &out, const Packet &command, Session *source) {
-    const StaffRole *role = command.option.empty() ? &roles[0] : findRole(command.option);
+    const bool fork = command.type == "fork";
+    if (fork && source->messages.empty()) {
+        out.push_back(failure(command, 400, "This session has no messages to fork. Choose a session with conversation history."));
+        return;
+    }
+    const StaffRole *role = fork || command.option.empty() ? &roles[0] : findRole(command.option);
     if (!role) {
         out.push_back(failure(command, 400, "Unknown training agent."));
         return;
@@ -702,12 +736,13 @@ void Training::Impl::create(vector<Packet> &out, const Packet &command, Session 
         department = std::prev(departments.end());
     }
 
-    const bool fork = command.type == "fork";
     const string sourceId = source ? source->id() : string{};
     string title = command.arg;
     Json history, diffs, sourceInfo;
     if (fork) {
         history = source->messages;
+        // A workday can stay on the same tick between a reply and a fork.
+        earliest = std::max(earliest, history.back().at("time").at("created").get<int64_t>() + 1);
         diffs = source->diffs;
         sourceInfo = source->info;
         title = sourceInfo.value("title", string("Training session")) + " (fork)";
@@ -722,10 +757,9 @@ void Training::Impl::create(vector<Packet> &out, const Packet &command, Session 
         session.diffs = std::move(diffs);
         session.info["agent"] = sourceInfo.at("agent");
         session.info["model"] = sourceInfo.at("model");
-        if (!session.messages.empty()) {
-            boundary = {{"type", "through"}, {"messageID", session.messages.back().at("id")}};
-            session.info["fork"] = {{"sessionID", sourceId}, {"boundary", boundary}};
-        }
+        boundary = {{"type", "through"}, {"messageID", session.messages.back().at("id")}};
+        for (auto &message : session.messages) message["id"] = messageId();
+        session.info["fork"] = {{"sessionID", sourceId}, {"boundary", boundary}};
     }
 
     if (newDepartment) out.push_back(packet("projects", projects()));
@@ -734,9 +768,7 @@ void Training::Impl::create(vector<Packet> &out, const Packet &command, Session 
                      {"slug", session.id()}, {"version", "2.0.0"}};
     if (session.info.contains("parentID")) creation["parentID"] = sourceId;
     event(out, session, "session.created", creation, 1);
-    if (!boundary.is_null()) {
-        event(out, session, "session.forked", {{"parentID", sourceId}, {"boundary", boundary}}, 2);
-    }
+    if (fork) event(out, session, "session.forked", {{"parentID", sourceId}, {"boundary", boundary}}, 2);
     if (!command.extra.empty() && !fork) submit(out, session, command.extra, "steer");
     out.insert(out.begin(), result(command, envelope(session.info)));
     refresh(out, session);

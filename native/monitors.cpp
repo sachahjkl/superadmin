@@ -188,6 +188,7 @@ void bottomBar(const Canvas &c, string_view left, string_view right) {
 
 void paragraph(const Canvas &c, string_view value, float x, float y, float space,
                float size, float step, int lines, Color color = white) {
+    value = value.substr(0,boundary(value,std::min<size_t>(value.size(),4096)));
     for (int i = 0; i < lines && !value.empty(); ++i) {
         while (!value.empty() && (value.front() == ' ' || value.front() == '\n')) value.remove_prefix(1);
         if (value.empty()) break;
@@ -210,7 +211,7 @@ void paragraph(const Canvas &c, string_view value, float x, float y, float space
 }
 
 string_view role(string_view line) {
-    for (string_view name : {"Assistant", "Tool", "You", "Note"}) {
+    for (string_view name : {"Assistant", "Tool", "You", "Note", "Subagent"}) {
         if (line.starts_with(name) && line.substr(name.size()).starts_with(": ")) return name;
     }
     return {};
@@ -362,24 +363,33 @@ string money(double cost) {
 }
 
 string_view sessionTitle(const Person &p) {
-    return firstOf(p.title,firstOf(p.name,p.id));
+    return firstOf(p.title,firstOf(p.name,"Untitled session"));
 }
 
-string address(const Person &p) {
-    if (p.slot < 0 || p.address == "Off duty") return p.address;
-    string code = suiteAddress(p.slot);
-    if (p.desk > 0) code += " / D" + std::to_string(p.desk);
-    return code;
+void field(const Canvas &c, float x, float y, float w, string_view label, string_view value,
+           float size = 16, Color color = white) {
+    c.fill(x,y,w,size + 25,row);
+    c.label(label,x + 8,y + 4,w - 16);
+    c.text(c.type.bold,value,x + 8,y + 19,w - 16,size,color);
+}
+
+void location(const Canvas &c, const Person &p, float x, float y, float w, float size = 16) {
+    const bool assigned = p.slot >= 0 && p.address != "Off duty";
+    const bool desk = assigned && p.desk > 0;
+    const float span = desk ? w * .6f : w;
+    const string suite = assigned ? suiteAddress(p.slot) : string(firstOf(p.address,"No suite").substr(0,384));
+    field(c,x,y,span,"SUITE",suite,size,cyan);
+    if (desk) field(c,x + span + 3,y,w - span - 3,"DESK",std::to_string(p.desk),size);
 }
 
 void desk(const ScreenFrame &f) {
     Canvas c(f,560,1040,432);
-    topBar(c,f.snapshot,"OPERATIONS / WORKSTATION");
+    topBar(c,f.snapshot,"WORKSTATION");
     const auto *person = f.snapshot.find(f.panel.person);
     if (!person) {
         window(c,{14,65,c.w - 28,320},"Workstation",Icon::Terminal,cyan);
         c.text(c.type.bold,"Session unavailable",32,139,c.w - 64,31,white);
-        c.text(c.type.regular,firstOf(f.snapshot.connection,f.panel.person),32,181,c.w - 64,18,muted);
+        c.text(c.type.regular,f.snapshot.connection,32,181,c.w - 64,18,muted);
         bottomBar(c,"SESSION TERMINAL","OPEN DIRECTORY");
         return;
     }
@@ -388,50 +398,49 @@ void desk(const ScreenFrame &f) {
     const bool requestShowsDuty = request &&
         p.duty == (request->permission ? Duty::Permission : Duty::Question);
     const Color state = ink(p.duty);
-    c.gradient(0,48,c.w,87,rgb(0x1c3133),base);
-    c.frame(15,63,45,46,rgb(0x294346));
-    icon(c,Icon::Person,22,73,mint,1.9f);
-    c.text(c.type.bold,sessionTitle(p),72,58,c.w - 248,28,white);
-    string identity(firstOf(p.name,p.id));
-    if (!p.agent.empty()) identity += "  /  " + p.agent;
-    if (!p.model.empty()) identity += "  /  " + p.model;
-    c.text(c.type.regular,identity,73,93,c.w - 247,16,muted);
+    c.text(c.type.bold,sessionTitle(p),15,56,c.w - (requestShowsDuty ? 30 : 184),27,white);
     if (!requestShowsDuty) {
-        c.frame(c.w - 157,62,142,32,well);
-        c.dot(c.w - 143,78,3,state);
-        c.text(c.type.bold,status(p.duty),c.w - 132,68,112,17,state);
+        c.frame(c.w - 157,54,142,32,well);
+        c.dot(c.w - 143,70,3,state);
+        c.text(c.type.bold,status(p.duty),c.w - 132,60,112,17,state);
     }
-    c.text(c.type.mono,address(p),c.w - 162,requestShowsDuty ? 80 : 102,146,12,cyan,1);
+    const float identity = c.w - 194;
+    const float name = p.name.empty() || p.name == sessionTitle(p) ? 0 : identity * .38f;
+    const float agent = (identity - name) * .38f;
+    if (name) field(c,14,92,name - 3,"EMPLOYEE",p.name);
+    field(c,14 + name,92,agent - 3,"ROLE",firstOf(p.agent,"Default"));
+    field(c,14 + name + agent,92,identity - name - agent - 3,"MODEL",firstOf(p.model,"Default"));
+    location(c,p,c.w - 180,92,166);
 
-    float top = 120;
+    float top = 143;
     if (request) {
-        c.fill(14,117,c.w - 28,53,rgb(0x2b2c28));
-        icon(c,Icon::Flag,25,127,amber);
-        c.label(request->permission ? "PERMISSION REQUIRED" : "QUESTION WAITING",50,123,159,amber);
-        c.text(c.type.bold,firstOf(request->title,request->detail),220,120,c.w - 335,17,white);
+        c.fill(14,140,c.w - 28,53,rgb(0x2b2c28));
+        icon(c,Icon::Flag,25,150,amber);
+        c.label(request->permission ? "PERMISSION REQUIRED" : "QUESTION WAITING",50,146,159,amber);
+        c.text(c.type.bold,firstOf(request->title,request->detail),220,143,c.w - 335,17,white);
         const string pending = std::to_string(p.requests.size()) + " PENDING";
-        c.text(c.type.mono,pending,c.w - 111,124,83,12,amber,1);
+        c.text(c.type.mono,pending,c.w - 111,147,83,12,amber,1);
         const auto detail = request->title.empty() || request->detail == request->title
             ? string_view(p.activity) : string_view(request->detail);
-        c.text(c.type.regular,detail,50,146,c.w - 79,15,white);
-        top = 180;
+        c.text(c.type.regular,detail,50,169,c.w - 79,15,white);
+        top = 201;
     } else if (!p.activity.empty()) {
-        c.frame(14,117,c.w - 28,27,well);
-        c.text(c.type.mono,"CURRENT TOOL",24,124,104,11,mint);
-        c.text(c.type.mono,p.activity,136,122,c.w - 160,14,white);
-        top = 153;
+        c.frame(14,140,c.w - 28,27,well);
+        c.text(c.type.mono,"CURRENT TOOL",24,147,104,11,mint);
+        c.text(c.type.mono,p.activity,136,145,c.w - 160,14,white);
+        top = 176;
     }
-    activity(c,{14,top,c.w-28,388-top},p);
-
-    const string metrics = money(p.cost) + "  /  " + std::to_string(p.tokens) + " TOKENS";
-    bottomBar(c,firstOf(p.project,firstOf(p.directory,f.snapshot.connection)),metrics);
+    activity(c,{14,top,c.w-28,380-top},p);
+    field(c,14,386,c.w - 306,"DEPARTMENT",firstOf(p.project,firstOf(p.directory,f.snapshot.connection)));
+    field(c,c.w - 289,386,138,"TOKENS",std::to_string(p.tokens));
+    field(c,c.w - 148,386,134,"COST",money(p.cost),16,mint);
 }
 
 void work(const ScreenFrame &f) {
     const auto *person=f.snapshot.find(f.panel.person);
     if (!person) return desk(f);
     Canvas c(f,560,1040,432);
-    topBar(c,f.snapshot,"OPERATIONS / WORKSPACE");
+    topBar(c,f.snapshot,"WORKSPACE");
     const Rectangle pane{14,61,c.w-28,328};
     if (f.image.id && f.image.width>0 && f.image.height>0) imageView(c,pane,f.image);
     else if (!person->diff.empty() || person->transcript.empty()) fileView(c,pane,*person);
@@ -441,7 +450,8 @@ void work(const ScreenFrame &f) {
         const auto log=recentLog(*person);
         if (log.count) paragraph(c,log.entries[0].value,30,239,c.w-60,18,22,6,white);
     }
-    bottomBar(c,sessionTitle(*person),address(*person));
+    c.text(c.type.bold,sessionTitle(*person),14,401,c.w - 208,19,white);
+    location(c,*person,c.w - 180,391,166);
 }
 
 constexpr Color navy = rgb(0x0b1524);
@@ -477,8 +487,8 @@ void commandWall(const ScreenFrame &f) {
     c.fill(0,0,c.w,80,navy);
     c.fill(24,16,200,48,tint);
     c.text(c.type.bold,state,32,24,184,32,navy,0);
-    c.text(c.type.mono,address(p),244,24,244,32,paper);
-    if (project != title) c.text(c.type.bold,project,500,24,244,32,silver,1);
+    location(c,p,236,14,200,26);
+    if (project != title) field(c,448,14,296,"DEPARTMENT",project,26,silver);
     seam(c,80);
 
     c.text(c.type.bold,title,24,100,720,60,paper);
@@ -503,15 +513,14 @@ void commandWall(const ScreenFrame &f) {
 
     c.fill(0,352,c.w,80,navy);
     seam(c,352);
-    string identity;
-    if (p.name != title) identity = p.name;
-    if (!p.agent.empty() && p.agent != title && p.agent != p.name)
-        identity += (identity.empty() ? "" : "  /  ") + p.agent;
-    const string cost = p.cost > 0 ? money(p.cost) : string{};
-    const float reserve = cost.empty() ? 0 : 192;
-    c.text(c.type.bold,identity,24,376,636 - reserve,32,silver);
-    c.text(c.type.mono,cost,488,376,172,28,mint,1);
-    c.text(c.type.mono,std::to_string(f.panel.slot + 1),684,376,60,28,silver,1);
+    const bool named = !p.name.empty() && p.name != title;
+    const bool agent = !p.agent.empty() && p.agent != title && p.agent != p.name;
+    const float space = p.cost > 0 ? 438 : 620;
+    const float name = named && agent ? space * .56f : named ? space : 0;
+    if (named) field(c,24,365,name - 5,"EMPLOYEE",p.name,28,silver);
+    if (agent) field(c,24 + name,365,space - name - 5,"ROLE",p.agent,28,silver);
+    if (p.cost > 0) field(c,462,365,177,"COST",money(p.cost),28,mint);
+    field(c,644,365,100,"SCREEN",std::to_string(f.panel.slot + 1),28,silver);
 }
 
 struct Queue {
@@ -542,12 +551,7 @@ void directoryQueue(const Canvas &c, float x, float w, const Snapshot &s, const 
         if (!p->requests.empty()) info = firstOf(p->requests.front().title,info);
         else if (department.empty() && p->duty != Duty::Failed) info = firstOf(p->project,info);
         if (info != title && info != q.title) c.text(c.type.regular,info,x + 4,y + 30,w - 8,20,silver);
-        const auto code = address(*p);
-        if (!code.empty()) {
-            const float span = std::min(w - 8,c.extent(c.type.mono,code,24) + 20);
-            c.fill(x + 4,y + 52,span,32,q.tint);
-            c.text(c.type.mono,code,x + 8,y + 56,span - 8,24,navy,0);
-        }
+        location(c,*p,x + 4,y + 52,w - 8,16);
         ++shown;
     }
     if (!shown) {
@@ -680,7 +684,7 @@ void clock(const ScreenFrame &f) {
     c.label("LOCAL TIME",x + 13,y + 12,w - 26,mint);
     const float digits = std::clamp((w - 26) / 5.2f,25.0f,54.0f);
     c.text(c.type.mono,digital,x + 13,y + 34,w - 26,digits,white,0);
-    bottomBar(c,"FACILITIES / TIME SERVICE","HH:MM:SS");
+    bottomBar(c,"FACILITIES","24 HOUR CLOCK");
 }
 
 void vending(const ScreenFrame &f) {
@@ -728,17 +732,137 @@ void news(const ScreenFrame &f) {
     c.label(category,61,78,c.w - 99,color);
     const string_view heading = p ? sessionTitle(*p) : queue.empty() ? "No entries" : "Directory preview unavailable";
     c.text(c.type.bold,heading,37,103,c.w - 74,37,white);
-    string footer;
     if (p) {
-        footer = address(*p);
-        if (!p->project.empty()) footer += (footer.empty() ? "" : "  /  ") + p->project;
         c.text(c.type.regular,p->requests.empty() ? status(p->duty) :
-               firstOf(p->requests.front().title,status(p->duty)),38,154,c.w - 76,21,muted);
+               firstOf(p->requests.front().title,status(p->duty)),38,149,c.w - 76,21,muted);
+        location(c,*p,37,181,190,20);
+        field(c,231,181,c.w - 268,"DEPARTMENT",firstOf(p->project,p->directory),20,color);
     } else {
         c.text(c.type.regular,s.connection,38,154,c.w - 76,21,muted);
     }
-    c.label(footer,38,188,c.w - 76,color);
-    bottomBar(c,firstOf(s.connection,"OFFICE DISPATCH"),"FLOOR DIRECTORY / ATRIUM");
+    bottomBar(c,"FLOOR DIRECTORY","ATRIUM");
+}
+
+void forkFolder(const Canvas &c, const ScreenFrame &f, int side, bool canCopy) {
+    const auto &view = f.forks;
+    const auto *p = f.snapshot.online ? view.member(f.snapshot,side) : nullptr;
+    const float x = 14 + side * 472.f;
+    const Color color = side ? mint : cyan;
+    c.frame(x,107,460,336,well);
+    c.fill(x + 1,108,458,46,chrome);
+    c.fill(x + 9,113,24,6,color);
+    c.fill(x + 9,118,43,30,color);
+    c.text(c.type.bold,side ? "B" : "A",x + 9,119,43,26,base,0);
+    if (!p) {
+        const bool selected = !view.ids[side].empty();
+        const bool offline = !f.snapshot.online;
+        c.text(c.type.bold,offline ? "Offline" : selected ? "Fork unavailable" : "Empty folder",
+               x + 64,118,380,23,white);
+        const string_view heading = offline ? "Reconnect to OpenCode" : selected ? "Choose another fork" :
+            canCopy ? (side ? "Create fork B" : "Create fork A") :
+            side ? "Independent replies" : "Shared history";
+        const string_view detail = offline ? "Open the comparison again after reconnecting." :
+            selected ? "This fork is no longer available for this source." :
+            canCopy ? "Choose an existing fork or copy the source. Write an instruction to start work." :
+            side ? "Give each fork its own instruction. Compare the replies here." :
+                   "Choose a source. Each fork starts with a copy of its conversation.";
+        c.text(c.type.bold,heading,x + 22,206,416,26,color);
+        paragraph(c,detail,x + 22,252,416,22,28,5);
+        return;
+    }
+    c.text(c.type.bold,sessionTitle(*p),x + 64,118,382,23,white);
+    location(c,*p,x + 8,161,205,19);
+    field(c,x + 217,161,235,"STATUS",replyState(*p),19,p->needsYou() ? amber : ink(p->duty));
+
+    const auto *answer = p->answer.get();
+    const bool pending = p->running || p->queuedInstruction;
+    const bool stopped = p->duty == Duty::Failed || p->duty == Duty::Interrupted;
+    const bool prompt = answer && !answer->prompt.empty();
+    const bool reply = answer && !answer->text.empty();
+    c.fill(x + 8,212,444,91,row);
+    c.text(c.type.mono,"INSTRUCTION",x + 18,220,424,16,color);
+    const string_view instruction = prompt ? string_view(answer->prompt) :
+        !answer ? "Open the screen to read this fork." :
+        pending || stopped || reply || p->needsYou() ? "No instruction available." :
+        side ? "Write an instruction for B." : "Write an instruction for A.";
+    paragraph(c,instruction,x + 18,244,424,21,25,2,prompt ? white : muted);
+    c.text(c.type.mono,reply && (stopped || p->running) ? "PARTIAL REPLY" : "REPLY",
+           x + 18,313,424,16,color);
+    const string_view result = reply ? string_view(answer->text) :
+        stopped ? "Work stopped before a reply arrived." : p->needsYou() ? "Waiting for your input." :
+        pending ? "Waiting for a reply." : !answer ? "No text loaded." :
+        prompt ? "No reply received." : "Work has not started.";
+    paragraph(c,result,x + 18,338,424,21,24,4,reply ? white : muted);
+}
+
+void forkRoom(const ScreenFrame &f) {
+    Canvas c(f,960,960,480);
+    const auto &s = f.snapshot;
+    const auto &view = f.forks;
+    const auto *source = s.online ? s.find(view.source) : nullptr;
+    const bool available = source && !source->archived;
+    topBar(c,s,"FORK ROOM");
+    c.fill(14,55,932,45,row);
+    c.text(c.type.mono,"SOURCE",26,68,85,18,cyan);
+    c.text(c.type.bold,available ? sessionTitle(*source) :
+           view.source.empty() ? "Choose a session to compare two approaches" : "Source unavailable",
+           119,64,available ? 596 : 814,25,white);
+    if (available) location(c,*source,726,55,220,20);
+    for (int side : {0,1}) forkFolder(c,f,side,available);
+    c.fill(0,450,c.w,30,chrome);
+    c.text(c.type.bold,"Use screen",16,455,150,18,white);
+    if (available) {
+        const auto *a=view.member(s,0), *b=view.member(s,1);
+        const bool different=(a && a->directory!=source->directory) || (b && b->directory!=source->directory);
+        if (different) {
+            c.text(c.type.mono,"Check each fork's folder before you send work.",174,456,768,16,amber);
+        } else {
+            c.text(c.type.mono,a && b ? "SHARED FOLDER" : "SOURCE FOLDER",174,457,159,15,muted);
+            c.text(c.type.mono,firstOf(source->directory,"Unavailable"),344,456,600,16,cyan);
+        }
+    }
+}
+
+void laboratory(const ScreenFrame &f) {
+    Canvas c(f,640,640,320);
+    const auto &b=f.bench;
+    const bool printer=f.panel.slot==1;
+    signTop(c,printer ? "3D PRINTER" : "TEST HALL",printer ? "P-01" : "T-01",cyan);
+    if (printer) {
+        c.text(c.type.bold,b.name,22,63,596,39,white);
+        const auto dimension = [&](float x, string_view label, float metres) {
+            char value[48];
+            std::snprintf(value,sizeof(value),"%.0f cm",metres*100);
+            field(c,x,117,140,label,value,25);
+        };
+        dimension(22,"WIDTH",b.size.x);
+        dimension(166,"HEIGHT",b.size.y);
+        dimension(310,"DEPTH",b.size.z);
+        char mass[48];
+        std::snprintf(mass,sizeof(mass),"%.2f kg",b.mass);
+        field(c,454,117,164,"MASS",mass,25);
+        const float progress = std::clamp(b.progress,0.f,1.f);
+        c.text(c.type.bold,b.printing() ? "Printing" : "Ready",23,192,450,28,b.printing() ? amber : mint);
+        if (b.printing()) c.text(c.type.mono,std::to_string(int(progress*100))+"%",480,193,137,26,white,1);
+        c.fill(23,235,594,16,edge);
+        c.fill(23,235,594*progress,16,amber);
+        c.fill(0,276,640,44,chrome);
+        c.text(c.type.mono,b.printing() ? "PRESS PRINT TO CANCEL" : "CLEAR THE BED BEFORE PRINTING",22,288,596,20,white);
+    } else {
+        const auto instrument=[&](int i,string_view title,string_view setting,string_view detail,Color color) {
+            const float x=12+208.f*i;
+            c.frame(x,67,200,232,row);
+            c.fill(x+1,68,198,48,chrome);
+            c.text(c.type.bold,title,x+8,81,184,22,silver,0);
+            c.text(c.type.bold,setting,x+5,158,190,34,color,0);
+            c.text(c.type.mono,detail,x+5,243,190,18,white,0);
+        };
+        instrument(0,"Gravity",b.gravity==1 ? "1 g" : b.gravity==.16f ? "0.16 g" : b.gravity==0 ? "0 g" : "1.8 g",
+                   b.gravity==1 ? "EARTH" : b.gravity==.16f ? "MOON" : b.gravity==0 ? "FREE FLOAT" : "HEAVY",cyan);
+        instrument(1,"Magnet",b.pull>0 ? "Attract" : b.pull<0 ? "Repel" : "Off",
+                   b.pull>0 ? "24 m/s²" : b.pull<0 ? "15 m/s²" : "STANDBY",amber);
+        instrument(2,"Portals",b.portals ? "Linked" : "Off",b.portals ? "WEST AND EAST" : "STANDBY",mint);
+    }
 }
 
 } // namespace
@@ -757,6 +881,8 @@ void paintScreen(const ScreenFrame &frame) {
         case Display::Vending: vending(frame); break;
         case Display::Exit: exitSign(frame); break;
         case Display::News: news(frame); break;
+        case Display::Forks: forkRoom(frame); break;
+        case Display::Research: laboratory(frame); break;
     }
 }
 

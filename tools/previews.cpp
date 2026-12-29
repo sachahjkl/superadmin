@@ -6,18 +6,20 @@ namespace office {
 namespace {
 
 constexpr int tile=256, samples=2, side=tile*samples;
-constexpr int columns=6, rows=5;
+constexpr int columns=6;
 constexpr float empty=-10000;
 
 // Degrees about the object, then elevation, then rotation in the image plane.
 constexpr PreviewView views[]{
     {111,15,-18}, {119,24,-28}, {-51,38,6}, {-18,24,-10}, {47,20}, {31,25,-12},
     {112,18,-28}, {119,21,-22},
+    {119,29,-23}, {53,27,-26}, {48,37,-12}, {110,20,-9},
     {5,22}, {143,20}, {-34,27}, {23,17}, {-18,21,-10}, {-44,43},
     {-32,20}, {30,14}, {-21,12}, {44,24}, {24,28}, {-28,14},
     {34,18}, {-25,38}, {48,30}, {-61,18}, {24,28}, {-26,17},
-    {-18,60}, {28,18}, {-45,21}, {-28,16}
+    {-18,60}, {28,18}, {-45,21}, {-28,16}, {143,16}
 };
+constexpr int rows=(int(std::size(views))+columns-1)/columns;
 
 struct Pixel {
     float depth=empty;

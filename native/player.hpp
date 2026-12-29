@@ -7,6 +7,7 @@ struct Motion {
     float forward = 0, right = 0;
     bool run = false, crouch = false, jump = false, walk = false;
     bool caffeinated = false;
+    float gravity = 1;
 };
 struct Step {
     float foot = 0, land = 0;
@@ -28,6 +29,9 @@ public:
     bool grounded() const;
     float stride() const;
     float speed() const;
+    float heading() const { return yaw; }
+    void steer(float radians) { yaw=std::remainder(yaw+radians,2*PI); }
+    bool follow(const Physics &physics, V target, float dt);
 private:
     V feet{}, velocity{};
     float yaw = 0, pitch = 0, roll = 0;

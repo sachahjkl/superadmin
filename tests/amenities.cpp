@@ -130,7 +130,10 @@ void fixtures(const Level &level) {
         assert(keys.insert(object.key).second);
         assert(!object.parts.pieces.empty());
         const V centre = object.bounds.pose.pos;
-        assert(centre.x > -12 && centre.x < 12 && centre.z > 12 && centre.z < 22);
+        if (object.use==Use::Cart) {
+            assert(object.key=="amenities.cart" && object.mass>0 && centre.z>9 && centre.z<12);
+            assert(centre.x>-3 && centre.x<-1);
+        } else assert(centre.x > -12 && centre.x < 12 && centre.z > 12 && centre.z < 22);
         uses.insert(object.use);
         switch (object.use) {
             case Use::Door: {
@@ -173,6 +176,7 @@ void fixtures(const Level &level) {
             default: break;
         }
     }
+    assert(uses.contains(Use::Cart));
     assert(tools.size() == size_t(Tool::Count));
     assert(stalls == 3 && toilets == stalls && sinks == 3);
     for (const Use required : {Use::Lift, Use::Lights, Use::Coffee, Use::Vending, Use::Radio, Use::Copier, Use::Dryer}) {

@@ -1,12 +1,79 @@
 #include "building.hpp"
 #include "audio.hpp"
 #include "effects.hpp"
+#include "cart.hpp"
+#include "lift.hpp"
 #include <cassert>
 #include <cstdio>
 
 using namespace office;
 
 namespace {
+void cartRun(V start,float yaw,int hz=60) {
+    Snapshot state;
+    state.training=true;
+    state.serverKey="test";
+    Floor floor;
+    floor.level=buildLevel(state,{});
+    const Pose at{start-up*cart::floor,ry(yaw)};
+    auto &objects=floor.level.objects;
+    const auto parkedCart=std::ranges::find(objects,Use::Cart,&Entity::use);
+    const int object=parkedCart==objects.end() ? floor.level.add(makeProp(cart::name,"test/cart",at))
+                                               : int(parkedCart-objects.begin());
+    objects[object].bounds.pose=at;
+    auto &physics=floor.physics;
+    physics.reset(floor.level);
+    auto &g=floor.grumbo;
+    g.start(floor,makeGrumbo().sizes);
+    Audio audio(false);
+    Effects effects;
+    const float dt=1.f/hz;
+    V player{6,1.6f,6};
+    float time=0;
+    auto tick=[&] {
+        const V before=g.feet;
+        time+=dt;
+        g.update(floor,player,time,dt,-1,effects,audio);
+        assert(Vector3Distance(g.feet,before)<=2.36f*dt);
+        physics.step(dt);
+    };
+    g.callCart(floor,object);
+    assert(g.cartIndex==object && !g.pushingCart);
+    g.callCart(floor,object);
+    assert(g.cartIndex==-1);
+    g.callCart(floor,object);
+    bool pushed=false;
+    for (int i=0;i<hz*42 && g.cartIndex>=0;++i) {
+        tick();
+        pushed|=g.pushingCart;
+    }
+    const auto parked=physics.object(object);
+    const V delta=parked.pos-lift::sill(lift::Deck::Staff);
+    std::printf("Cart %.1f %.1f -> %.2f %.2f in %.1f s\n",start.x,start.z,parked.pos.x,parked.pos.z,time);
+    assert(pushed && !g.pushingCart && g.cartIndex==-1);
+    assert(std::abs(delta.x)<.2f && delta.z<-1.08f && delta.z>-1.55f);
+    for (int i=0;i<hz*15 && !g.working;++i) tick();
+    assert(g.working && g.stop==0);
+    g.callCart(floor,object);
+    player=g.cartStand+up*1.6f;
+    for (int i=0;i<hz*12 && g.cartIndex>=0;++i) tick();
+    assert(g.cartIndex==-1 && !g.pushingCart);
+    player={6,1.6f,6};
+    floor.pushing=object;
+    g.callCart(floor,object);
+    assert(g.cartIndex==-1);
+    floor.pushing=-1;
+    g.callCart(floor,object);
+    floor.pushing=object;
+    tick();
+    assert(g.cartIndex==-1 && !g.pushingCart);
+    floor.pushing=-1;
+    g.callCart(floor,object);
+    physics.removeObject(object);
+    tick();
+    assert(g.cartIndex==-1 && !g.pushingCart);
+}
+
 void rejoinErrand() {
     Floor floor;
     auto &physics=floor.physics;
@@ -66,6 +133,12 @@ void rejoinErrand() {
 }
 
 int main() {
+    cartRun({-2,0,10},0);
+    cartRun({-2,0,9.3f},PI,30);
+    cartRun({0,0,10},0,120);
+    cartRun({0,0,5},PI);
+    cartRun({-8,0,10},-PI*.5f);
+    cartRun({3,0,10},PI*.5f);
     rejoinErrand();
     Snapshot state;
     state.training=true;

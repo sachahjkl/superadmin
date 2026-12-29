@@ -58,6 +58,10 @@ F6 and express doors use the quick travel effect. Physical lift rides never star
 
 Simulate travel in the cabin frame. The shaft moves past the window as the car accelerates and brakes.
 Each physics world has the same cabin. Exchange worlds only at rest behind closed doors. Preserve the passenger's
-position relative to the cabin and the direction of view. Leave furniture in its own world. Reverse closing doors
-on obstruction. Reject an occupied destination cabin. If a load fails or the connection changes, invalidate the
-ride ticket and reopen at the source. Never save a door halfway through a ride.
+position relative to the cabin and the direction of view. Only a contained [cart and its load](cart.md) can travel.
+Reverse closing doors on obstruction. Reject an occupied destination cabin. If a load fails or the connection changes,
+invalidate the ride ticket and reopen at the source. Never save a door halfway through a ride.
+
+A new suite does not end a visit. Keep the lab controls and the visiting employees when the worker replaces the layout.
+Wait for a driver to release the cart or chair before an automatic replacement. Never replace a more recent furniture change
+with a floor the worker prepared before the change.

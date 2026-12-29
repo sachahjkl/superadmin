@@ -46,7 +46,8 @@ void dispositionForm(Parts &parts) {
     };
     print(-.004f,.103f,.177f,.008f,"OFFICE OF INTERNAL SERVICES");
     print(-.004f,.082f,.185f,.015f,"SESSION REVIEW");
-    print(-.004f,.064f,.165f,.006f,"FORM 024-B  /  WORKING COPY",true);
+    print(-.051f,.064f,.075f,.006f,"FORM 024-B",true);
+    print(.042f,.064f,.075f,.006f,"WORKING COPY",true);
     scratch(parts,{-.004f,.053f,z},.181f,.00062f,0,rule);
     print(-.004f,.037f,.177f,.0109f,"$NAME");
     print(-.004f,.021f,.179f,.0095f,"$SESSION");
@@ -185,7 +186,7 @@ Parts stamp(bool approved) {
     }
     parts.box({.004f,-.056f,-.014f},{.066f,.016f,.0038f},shell,Finish::Plastic,.0012f);
     parts.mark({{.004f,-.054f,-.016f},back},{.051f,.0052f},"SELF-INKING",label,true);
-    parts.mark({{.004f,-.060f,-.016f},back},{.042f,.0029f},"HR  12 / 24",rgb(0xc3d0db),true);
+    parts.mark({{.004f,-.060f,-.016f},back},{.042f,.0029f},"HUMAN RESOURCES",rgb(0xc3d0db),true);
     parts.box({.004f,-.055f,.0235f},{.067f,.011f,.003f},shell,Finish::Plastic,.0008f);
     parts.mark({{.004f,-.055f,.0252f}},{.055f,.0044f},"PRESS TO REFILL",label,true);
     for (float x:{-.024f,.032f})
@@ -205,6 +206,178 @@ Parts stamp(bool approved) {
     parts.box({.004f,-.108f,.005f},{.075f,.007f,.044f},shell,Finish::Plastic,.0015f);
     parts.box({.004f,-.112f,.005f},{.073f,.002f,.043f},rubber,Finish::Rubber,.00085f);
     return parts;
+}
+
+Parts stapler() {
+    Parts p;
+    constexpr Color base=rgb(0x242732),red=rgb(0xd53626),grip=rgb(0x88251f);
+    p.box({0,-.021f,-.039f},{.058f,.009f,.231f},base,Finish::Rubber,.004f);
+    p.box({0,-.014f,-.039f},{.061f,.012f,.233f},red,Finish::Enamel,.005f);
+    p.box({0,-.007f,-.124f},{.044f,.004f,.047f},nickel,Finish::Brushed,.002f);
+    for (float side:{-1.f,1.f}) {
+        p.box({side*.008f,-.0048f,-.133f},{.013f,.0006f,.004f},steel,Finish::Gunmetal,.0002f);
+        p.box({side*.019f,.004f,.043f},{.007f,.037f,.045f},steel,Finish::Brushed,.003f);
+        screw(p,{side*.023f,.011f,.048f},ry(side*PI/2),.009f,.47f);
+    }
+    const Pose magazine{{0,.011f,.048f},rx(.067f)};
+    p.box(magazine.point({0,0,-.097f}),{.033f,.016f,.202f},nickel,Finish::Brushed,.002f,magazine.rot);
+    for (float side:{-1.f,1.f}) {
+        p.box(magazine.point({side*.0166f,0,-.127f}),{.0006f,.006f,.079f},
+              base,Finish::Gunmetal,0,magazine.rot);
+        for (int i=0;i<19;++i)
+            p.box(magazine.point({side*.017f,0,-.163f+i*.003f}),{.0004f,.005f,.0024f},
+                  nickel,Finish::Metal,0,magazine.rot);
+    }
+    p.box(stapleSlot+V{0,.007f,.006f},{.032f,.018f,.012f},steel,Finish::Brushed,.001f);
+    p.box(stapleSlot+V{0,0,.002f},{.024f,.003f,.004f},base,Finish::Gunmetal);
+    coil(p,{{0,.001f,-.008f}},.007f,.016f,4,.0011f,oxide);
+    // A broad thumb pad tapers down to the rear hinge.
+    p.loft({{0,.027f,0},rx(PI/2)},{
+        {-.155f,.020f,.010f,0,-.016f},{-.149f,.027f,.017f,0,-.016f},
+        {-.125f,.028f,.019f,0,-.016f},{-.048f,.025f,.017f,0,-.009f},
+        {.033f,.023f,.015f,0,.001f},{.061f,.024f,.017f,0,.003f},
+        {.074f,.017f,.010f,0,.006f}},red,Finish::Enamel,28,.46f);
+    for (int i=0;i<7;++i)
+        p.box({0,.0596f-i*.00058f,-.105f+i*.005f},{.031f,.003f,.0026f},grip,Finish::Rubber,.001f);
+    p.box({0,.051f,-.031f},{.027f,.003f,.043f},base,Finish::Enamel,.001f,rx(.14f));
+    p.mark({{0,.053f,-.031f},rx(.14f-PI/2)},{.025f,.009f},"24/6",WHITE,true);
+    return p;
+}
+
+Parts bandLauncher() {
+    Parts p;
+    constexpr Color maple=rgb(0xe4b76d),oak=rgb(0xab6438),ink=rgb(0x493428);
+    constexpr Color tape=rgb(0x157b83),elastic=rgb(0xff9821);
+    const Pose grip{bandGrip,rx(-.17f)};
+    p.box(grip.pos,{.038f,.127f,.049f},oak,Finish::Wood,.007f,grip.rot);
+    for (int i=-3;i<=3;++i)
+        p.box(grip.point({0,i*.012f,0}),{.041f,.011f,.052f},tape,Finish::Tape,.004f,grip.rot);
+    p.box({0,0,-.046f},{.043f,.025f,.212f},maple,Finish::Wood,.004f);
+    // A ruler doubles as the spine. A binder clip holds the stretched loop.
+    for (int i=0;i<=18;++i) {
+        const float width=i%5==0?.014f:.007f;
+        p.box({.017f-width*.5f,.0127f,.043f-i*.010f},{width,.0005f,.001f},ink,Finish::Ink);
+    }
+    const V latch{0,.033f,.048f};
+    p.box(latch,{.046f,.041f,.021f},rgb(0x2d3740),Finish::Metal,.003f);
+    for (float side:{-1.f,1.f}) {
+        const V foot{side*.009f,0,-.143f}, tip=forkCentre+V{side*.075f,0,0};
+        const Q angle=rz(-side*.654f);
+        p.box((foot+tip)*.5f,{.025f,.142f,.026f},maple,Finish::Wood,.003f,angle);
+        p.cylinder(foot,.009f,.038f,steel,Finish::Metal,rx(PI/2));
+        screw(p,foot+V{0,0,.020f},identity,.007f,side*.4f);
+        p.box(tip,{.030f,.024f,.031f},tape,Finish::Tape,.004f,angle);
+        for (float layer:{-.004f,.004f}) {
+            const V offset{0,layer,0};
+            p.rod(tip+offset,latch+offset+V{side*.016f,.010f,.012f},.0031f,elastic,Finish::Rubber,10);
+            p.cylinder(tip+offset,.018f,.005f,elastic,Finish::Rubber,angle,16);
+        }
+        p.rod(latch+V{side*.018f,.014f,.012f},latch+V{side*.011f,-.034f,.028f},
+              .0017f,nickel,Finish::Chrome);
+    }
+    p.rod(latch+V{-.011f,-.034f,.028f},latch+V{.011f,-.034f,.028f},.0017f,nickel,Finish::Chrome);
+    return p;
+}
+
+Parts paperPlane() {
+    Parts p;
+    constexpr Color white=rgb(0xfff8de),fold=rgb(0xded7bf),blue=rgb(0x196399),red=rgb(0xe04c35);
+    Surface sheet;
+    sheet.finish=Finish::Paper;
+    // Give each crease its own normal. The underside is visible when the player banks the plane.
+    const auto panel=[&](V a,V b,V c,Color color) {
+        V normal=Vector3Normalize(Vector3CrossProduct(b-a,c-a));
+        if (normal.y<0) { std::swap(b,c); normal=normal*(-1.f); }
+        for (float side:{1.f,-1.f}) {
+            for (V v:{a,b,c}) {
+                sheet.indices.push_back((unsigned short)sheet.vertices.size());
+                sheet.vertices.push_back({v+normal*(side*.00018f),normal*side,color});
+            }
+            std::swap(b,c);
+        }
+    };
+    const V keel{0,-.037f,.111f};
+    for (float side:{-1.f,1.f}) {
+        const V root{side*.006f,.006f,.111f}, seam{side*.041f,.019f,.111f};
+        const V edge{side*.115f,.035f,.111f},winglet{side*.126f,.055f,.111f};
+        panel(planeNose,keel,root,fold);
+        panel(planeNose,root,seam,white);
+        panel(planeNose,seam,edge,side<0 ? rgb(0xf3ebd3) : white);
+        panel(planeNose,edge,winglet,blue);
+        for (V end:{root,seam,edge})
+            p.rod(planeNose,end,.00065f,fold,Finish::Paper,6);
+        p.rod(root,edge,.00065f,white,Finish::Paper,6);
+        // Diagonal air-mail bars run along the trailing edge of each outer panel.
+        for (int i=0;i<7;++i) {
+            const V base=Vector3Lerp(seam,edge,.08f+i*.13f);
+            const V from=base+V{0,.0007f,0};
+            const V to=Vector3Lerp(base+V{side*.006f,.0013f,0},planeNose,.055f)+V{0,.0007f,0};
+            p.rod(from,to,.0012f,i%2 ? red : blue,Finish::Ink,6);
+        }
+    }
+    p.rod(planeNose,keel,.0008f,white,Finish::Paper,6);
+    p.surfaces.push_back(std::move(sheet));
+    return p;
+}
+
+Parts extinguisher() {
+    Parts p;
+    constexpr Color red=rgb(0xc92921),black=rgb(0x25292e),yellow=rgb(0xffbd25),paper=rgb(0xfff4db);
+    const Pose tank{{0,0,-.042f}};
+    p.loft(tank,{{-.298f,.053f,.053f},{-.286f,.068f,.068f},{-.272f,.071f,.071f},
+                 {-.058f,.071f,.071f},{-.041f,.068f,.068f},{-.025f,.054f,.054f},
+                 {-.015f,.028f,.028f}},red,Finish::Enamel,32,1);
+    p.cylinder(tank.point({0,-.292f,0}),.073f,.024f,black,Finish::Rubber,identity,32);
+    p.cylinder(tank.point({0,-.011f,0}),.029f,.024f,nickel,Finish::Brushed,identity,20);
+    p.box(tank.point({0,.019f,0}),{.048f,.046f,.069f},steel,Finish::Metal,.007f);
+    p.box(extinguisherGrip,{.034f,.117f,.036f},black,Finish::Rubber,.008f);
+    p.box({0,.012f,.038f},{.039f,.020f,.101f},steel,Finish::Brushed,.005f);
+    p.box({0,.048f,.025f},{.041f,.014f,.142f},red,Finish::Enamel,.005f,rx(-.15f));
+    p.box({0,-.093f,.043f},{.038f,.016f,.069f},steel,Finish::Brushed,.004f);
+    for (int i=0;i<6;++i)
+        p.box(extinguisherGrip+V{0,i*.012f-.03f,0},{.037f,.005f,.039f},oxide,Finish::Rubber,.002f);
+    const Pose gauge{{-.054f,.021f,-.037f},ry(-.88f)};
+    p.rod(gauge.pos,{0,.021f,-.037f},.009f,nickel,Finish::Brushed);
+    p.cylinder(gauge.pos,.027f,.032f,nickel,Finish::Chrome,compose(gauge.rot,rx(PI/2)),24);
+    p.cylinder(gauge.point({0,0,.016f}),.023f,.002f,paper,Finish::Plastic,compose(gauge.rot,rx(PI/2)),24);
+    for (int i=-5;i<=5;++i) {
+        const Pose tick=gauge.at({},rz(i*.33f));
+        p.box(tick.point({0,.017f,.0172f}),{.003f,.006f,.0006f},
+              std::abs(i)<3 ? rgb(0x168854) : red,Finish::Ink,0,tick.rot);
+    }
+    p.rod(gauge.point({0,0,.018f}),gauge.point({.005f,.016f,.018f}),.0012f,black,Finish::Metal);
+    for (int i=-10;i<=10;++i) {
+        const Pose strip=tank.at({},ry(-1.25f+i*.076f));
+        p.box(strip.point({0,-.162f,.071f}),{.0055f,.143f,.001f},paper,Finish::Paper,0,strip.rot);
+        p.box(strip.point({0,-.111f,.0717f}),{.0055f,.029f,.0006f},red,Finish::Ink,0,strip.rot);
+        for (int j=0;j<7;++j) if (std::abs(i)<9-j%3)
+            p.box(strip.point({0,-.141f-j*.012f,.0717f}),{.0055f,.003f,.0006f},black,Finish::Ink,0,strip.rot);
+    }
+    p.cylinder({0,.022f,-.132f},.018f,.134f,nickel,Finish::Brushed,rx(PI/2),20);
+    p.cylinder({0,.022f,-.181f},.026f,.113f,black,Finish::Rubber,rx(PI/2),20);
+    for (int i=0;i<8;++i)
+        p.cylinder({0,.022f,-.139f-i*.012f},.028f,.006f,steel,Finish::Rubber,rx(PI/2),20);
+    p.cylinder({0,.022f,-.239f},.031f,.013f,yellow,Finish::Enamel,rx(PI/2),24);
+    p.loft({hornMouth,rx(PI/2)},{{0,.063f,.063f},{.01f,.063f,.063f},{.098f,.033f,.033f},
+           {.112f,.030f,.030f}},black,Finish::Gunmetal,32,1);
+    p.lofts.back().open=Loft::Bottom;
+    // The flared mouth needs an inner wall when viewed from the front.
+    Surface bore;
+    bore.finish=Finish::Gunmetal;
+    for (int i=0;i<=32;++i) {
+        const V radial=rotate(rz(turn*i/32),up);
+        const V inward=Vector3Normalize(front*.33f-radial);
+        const V rim=hornMouth+radial*.057f;
+        bore.vertices.push_back({hornMouth+radial*.063f,front,nickel});
+        bore.vertices.push_back({rim,front,nickel});
+        bore.vertices.push_back({rim,inward,black});
+        bore.vertices.push_back({hornMouth+radial*.020f-front*.110f,inward,rgb(0x0d1114)});
+        if (i==32) break;
+        for (int j:{0,2}) for (int index:{0,1,4,4,1,5})
+            bore.indices.push_back((unsigned short)(i*4+j+index));
+    }
+    p.surfaces.push_back(std::move(bore));
+    return p;
 }
 
 } // namespace office::equipment

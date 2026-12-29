@@ -6,6 +6,8 @@
 #include "materials.hpp"
 #include "optics.hpp"
 #include "monitors.hpp"
+#include "toy_view.hpp"
+#include "experiment_view.hpp"
 #include "staff_props.hpp"
 #include "rise.hpp"
 #include <rlgl.h>
@@ -192,7 +194,7 @@ struct StaticModel {
 struct Monitor {
     Target target;
     double painted=-10;
-    uint64_t revision=0;
+    uint64_t revision=0, selection=0, experiment=0;
     int64_t epoch=0;
     int safeDays=-1, assignment=-1;
     bool valid=false, online=false;
@@ -200,7 +202,7 @@ struct Monitor {
     void update(const Frame &frame,const Type &fonts,Texture logo,const Panel &panel,
                 const Snapshot &state,bool detailed) {
         const int scale=detailed ? 1 : 4;
-        const int w=panel.content==Display::Directory ? 1024 : 768;
+        const int w=panel.content==Display::Forks ? 1280 : panel.content==Display::Directory ? 1024 : 768;
         const int h=std::clamp(int(w*panel.size.y/std::max(.01f,panel.size.x)),128,904);
         target.make(w/scale,h/scale);
         const auto *person=state.find(panel.person);
@@ -216,11 +218,13 @@ struct Monitor {
         }
         target.begin();
         const double seconds=panel.content==Display::Clock ? frame.local.seconds : frame.time;
-        paintScreen({w/scale,h/scale,frame.safeDays,seconds,fonts,state,panel,work.image,logo});
+        paintScreen({w/scale,h/scale,frame.safeDays,seconds,fonts,state,panel,frame.bench,frame.forks,work.image,logo});
         EndTextureMode();
         GenTextureMipmaps(&target.rt.texture);
         SetTextureFilter(target.rt.texture,TEXTURE_FILTER_TRILINEAR);
         revision=state.revision;
+        selection=frame.forks.revision;
+        experiment=frame.bench.revision;
         epoch=state.epoch;
         online=state.online;
         safeDays=frame.safeDays;
@@ -555,7 +559,9 @@ struct Renderer::Impl {
             auto &m=monitors[i];
             const auto &panel=screens[slots.panels[i]];
             if (m.epoch!=state.epoch || m.online!=state.online ||
-                (panel.content==Display::Command && m.assignment!=frame.wall[panel.slot].assignment)) m.valid=false;
+                (panel.content==Display::Command && m.assignment!=frame.wall[panel.slot].assignment) ||
+                (panel.content==Display::Forks && m.selection!=frame.forks.revision) ||
+                (panel.content==Display::Research && m.experiment!=frame.bench.revision)) m.valid=false;
             if (budget && (!m.valid || frame.instant)) {
                 refresh(i);
                 --budget;
@@ -567,7 +573,9 @@ struct Renderer::Impl {
                 const int i=slots.order[n];
                 const auto &m=monitors[i];
                 const auto content=screens[slots.panels[i]].content;
-                const bool clock=content==Display::Clock || content==Display::News;
+                const bool clock=content==Display::Clock || content==Display::News ||
+                                 (content==Display::Research && frame.bench.printing() && screens[slots.panels[i]].slot==1);
+                if (content==Display::Research && !clock) continue;
                 if (content==Display::Incident ? m.safeDays==frame.safeDays : !clock && m.revision==state.revision) continue;
                 if (frame.time-m.painted>.27 && (oldest<0 || m.painted<monitors[oldest].painted)) oldest=i;
             }
@@ -676,6 +684,7 @@ struct Renderer::Impl {
                   !caretaker && employee.damage.active() ? &employee : nullptr);
             if (fallen || employee.recovery) continue;
             if (caretaker) {
+                if (floor.grumbo.pushingCart) continue;
                 const auto job=floor.grumbo.job;
                 const auto pose=burdenPose(bones,job);
                 queue(burdens[size_t(job)],pose,pose.pos,1.24f,31,1,0);
@@ -700,9 +709,10 @@ struct Renderer::Impl {
                 const auto &pose=actor.poses[part];
                 queue(body[part],pose,pose.pos,.66f,12,1,0);
             };
-            for (int i=0;i<=avatar::LeftHand;++i) drawPart(i);
+            for (int i=0;i<avatar::LeftHand;++i) drawPart(i);
+            drawPart(actor.left);
             drawPart(actor.right);
-            if (frame.tool!=Tool::Hands)
+            if (frame.tool!=Tool::Hands && !frame.thrown)
                 queue(heldModel(frame),actor.tool,actor.poses[actor.right].pos,.86f,12,1,0);
             if (sandboxWeapon(frame.tool))
                 queue(slides[int(frame.tool)-int(Tool::Shotgun)],frame.slidePose(actor.tool),
@@ -749,7 +759,8 @@ struct Renderer::Impl {
         const V focus=view.eye.pos+view.forward*3.f;
         const float spacing=19.f/interior;
         const V centre{std::round(focus.x/spacing)*spacing,0,std::round(focus.z/spacing)*spacing};
-        const float cutoff=!inExecutiveOffice(view.eye.pos) ? 3.045f :
+        const float cutoff=view.eye.pos.z>57 ? (view.eye.pos.x<-11 ? 4.5f : view.eye.pos.x>11 ? 5.f : 6.25f) :
+                           !inExecutiveOffice(view.eye.pos) ? 3.045f :
                            view.eye.pos.x>=10 ? 3.12f : view.eye.pos.x<=-10 ? 4.25f : 6.32f;
         localView=shadowPass(local,{centre+V{2.1f,18.f,-1.47f},centre,{0,0,-1},19,CAMERA_ORTHOGRAPHIC},cutoff);
     }
@@ -1012,6 +1023,12 @@ struct Renderer::Impl {
         float light=(floor.lights ? .95f : .69f)*settings.brightness;
         Color tint{channel(light+frame.muzzle),channel(light*.995f+frame.muzzle*.42f),
                    channel(light*.991f+frame.muzzle*.18f),255};
+        if (frame.cart) {
+            const auto grip=cartHands(screen,frame.eye,frame.fov,*frame.cart);
+            hands.draw(grip.left,tint);
+            hands.draw(grip.right,tint);
+            return;
+        }
         if (frame.repair>=0) {
             const auto shock=defibrillate(screen,frame.repair);
             hands.draw(shock.hands.left,tint);
@@ -1037,7 +1054,7 @@ struct Renderer::Impl {
             const auto arms=placeHands(screen,frame.tool,pose,frame.strike,frame.strikePhoto,frame.travel);
             hands.draw(arms.left,tint);
             hands.draw(arms.right,tint);
-            if (frame.tool!=Tool::Hands) {
+            if (frame.tool!=Tool::Hands && !frame.thrown) {
                 BeginMode3D(view.camera);
                 carried(frame,heldModel(frame),pose,frame.subject.empty() ? nullptr : state.find(frame.subject));
                 if (sandboxWeapon(frame.tool))
@@ -1061,29 +1078,40 @@ struct Renderer::Impl {
     }
 
     void liftDisplay(const lift::Car &car,const Level &level,const Snapshot &state,const View &view) {
-        const bool office=view.eye.pos.z>26;
-        const Pose base{lift::sill(office)};
+        const auto deck=lift::deckAt(view.eye.pos);
+        const Pose base{lift::sill(deck)};
         if (Vector3DistanceSqr(base.pos,view.eye.pos)>36) return;
         const Pose panel=base.at({-.62f,1.85f,2.173f},ry(PI));
         const Pose header=base.at({0,2.373f,.205f});
-        const bool active=office==car.executive && car.phase!=lift::Phase::Closed;
+        const bool active=deck==car.deck && car.phase!=lift::Phase::Closed;
         const bool moving=active && car.phase==lift::Phase::Moving;
         const auto &stops=state.landings;
         const int chosen=lift::index(stops,active ? car.selected : LiftStop{level.projectID,level.floor});
-        string_view selection=chosen<0 ? "Main office" : string_view(stops[chosen].label);
-        if (active && car.busy() && car.toOffice) selection="CEO";
-        string current=office ? "CEO" : "F "+std::to_string(level.floor+1);
+        const auto floorCode=[](int floor) {
+            return string(floor<9 ? "F0" : "F")+std::to_string(floor+1);
+        };
+        const bool departing=active && car.busy();
+        const auto target=departing ? car.target : lift::Deck::Staff;
+        const string number=target==lift::Deck::Research ? "-1" : target==lift::Deck::Executive ? "CEO" :
+            chosen<0 ? floorCode(level.floor) : floorCode(stops[chosen].stop.number);
+        const string_view destination=target==lift::Deck::Research ? "Research" :
+            target==lift::Deck::Executive ? "Executive office" :
+            chosen<0 ? string_view("Main office") : string_view(stops[chosen].department);
+        string current=deck==lift::Deck::Executive ? "CEO" :
+            deck==lift::Deck::Research ? "R&D" : floorCode(level.floor);
         if (active && car.phase==lift::Phase::Loading) current="PREPARING";
         if (moving) {
             const int i=car.start+int(std::round((car.end-car.start)*car.progress()));
-            current=car.end>car.start ? "UP   " : "DOWN   ";
-            current+=i<0 ? "Lobby" : i>=int(stops.size()) ? "CEO" : stops[i].label;
+            current=car.end>car.start ? "↑ " : "↓ ";
+            current+=i<0 ? "R&D" : i>=int(stops.size()) ? "CEO" : floorCode(stops[i].stop.number);
         }
         constexpr Color lit=rgb(0xffcd6a);
         if (view.reads(header,{1.2f,.15f},5)) lettering(fonts.bold,header,{1.18f,.109f},current,lit);
         if (view.reads(panel,{.82f,.42f},5)) {
-            lettering(fonts.bold,panel.at({0,.087f,0}),{.74f,.105f},current,lit);
-            lettering(fonts.bold,panel.at({0,-.093f,0}),{.75f,.088f},selection,rgb(0x87fbea));
+            lettering(fonts.bold,panel.at({-.235f,.111f,0}),{.27f,.054f},"NOW",lit);
+            lettering(fonts.bold,panel.at({.132f,.111f,0}),{.44f,.083f},current,lit);
+            lettering(fonts.bold,panel.at({-.235f,-.076f,0}),{.26f,.112f},number,rgb(0x87fbea));
+            lettering(fonts.bold,panel.at({.137f,-.076f,0}),{.465f,.083f},destination,WHITE);
         }
         const Pose window=base.at({.46f,1.35f,2.221f},ry(PI));
         if (!view.reads(window,{1,1.56f},5)) return;
@@ -1350,6 +1378,10 @@ struct Renderer::Impl {
             for (const auto &hole:employee->damage.openings())
                 effects.discharge(frame.eye,hole,employee->bones[hole.bone]);
         }
+        const auto &bench=frame.bench;
+        research::drawExperiments(frame.eye,float(frame.time),bench.gravity,bench.pull,bench.portals,
+                                  bench.progress,bench.size,settings.effects);
+        drawMissiles(frame.missiles,frame.eye,float(frame.time),settings.effects);
         effects.draw(frame.eye,float(frame.time),settings.effects);
         if (settings.effects && frame.tool!=Tool::Cannon && frame.muzzle>.01f && (frame.avatar || frame.showWeapon)) {
             const V tip=toolTip(frame.tool);

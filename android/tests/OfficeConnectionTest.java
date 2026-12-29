@@ -292,7 +292,7 @@ public final class OfficeConnectionTest {
                         "a loaded location can be absent from the session pages");
                 check(fixture.peak.get() > 1 && fixture.peak.get() <= 6, "bounded simultaneous reads");
                 check(mailbox.received.stream().anyMatch(p -> p.type().equals("progress")
-                        && p.data().endsWith("66 / 66")), "read progress reported");
+                        && p.data().endsWith("66 of 66")), "read progress reported");
                 check(mailbox.received.stream().filter(p -> p.type().equals("sessions")).count() == 15,
                         "all 3646 sessions were paged");
                 check(mailbox.authenticated.get() == 1 && mailbox.refused.get() == 0, "remember an accepted sign-in once");

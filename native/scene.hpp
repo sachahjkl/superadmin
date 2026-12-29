@@ -157,18 +157,28 @@ struct Parts {
     }
 };
 
-enum class Tool { Hands, Pistol, Grab, Door, Clipboard, Coffee, Baton, Shotgun, Cannon, Count };
+enum class Tool {
+    Hands, Pistol, Grab, Door, Clipboard, Coffee, Baton, Shotgun, Cannon,
+    Stapler, Band, Plane, Extinguisher, Count
+};
+inline constexpr int numberedTools = int(Tool::Stapler);
+constexpr bool officeToy(Tool tool) { return tool >= Tool::Stapler && tool < Tool::Count; }
 constexpr bool sandboxWeapon(Tool tool) { return tool==Tool::Shotgun || tool==Tool::Cannon; }
 constexpr bool hasSights(Tool tool) { return tool==Tool::Pistol || sandboxWeapon(tool); }
 inline const char *toolName(Tool tool) {
-    constexpr const char *names[] = {"Hands","Service pistol","Winch","Label maker","Clipboard","Coffee","Rubber stamp","Pump shotgun","Impulse cannon"};
+    constexpr const char *names[] = {
+        "Hands","Service pistol","Winch","Label maker","Clipboard","Coffee","Rubber stamp","Pump shotgun","Impulse cannon",
+        "Stapler","Rubber bands","Paper plane","Extinguisher"
+    };
+    static_assert(std::size(names)==int(Tool::Count));
     return names[std::clamp(int(tool),0,int(Tool::Count)-1)];
 }
 
 enum class Use {
     None, Screen, Directory, Lift, HR, Equipment, Lamp, Lights, Coffee, Vending, Radio, Copier,
     Tray, Toilet, Sink, Dryer, Switch, Bell, Bin, Fan, Seat, Glass, Shortcut, Door, Fountain,
-    Clock, ClockRelease, Intercom, Plant, FireAlarm, Paper, Log, Board, Executive, Throne, Command, Page
+    Clock, ClockRelease, Intercom, Plant, FireAlarm, Paper, Log, Board, Executive, Throne, Command, Page,
+    Cart, Forks, Research
 };
 struct Entity {
     string key;
@@ -180,6 +190,7 @@ struct Entity {
     float mass = 0;
     bool solid = true;
     Finish material = Finish::Matte;
+    string model;
 
     Finish contactFinish() const {
         if (material != Finish::Matte) return material;
@@ -205,7 +216,7 @@ struct Label {
     int align = 0; // -1 left, 0 centre, 1 right, inside size.x
     string person;
 };
-enum class Display { Desk, Directory, Clock, Department, Incident, Vending, Exit, News, Work, Command };
+enum class Display { Desk, Directory, Clock, Department, Incident, Vending, Exit, News, Work, Command, Forks, Research };
 struct Panel {
     Pose pose;
     Vector2 size;
@@ -228,6 +239,7 @@ struct Station {
     Pose seat; // seat centre on the floor, employee faces -Z
     int chair = -1;
     Pose arrival; // player eye position, looking along local -Z
+    bool guest = false;
 };
 struct Suite {
     string id, address;
@@ -256,6 +268,10 @@ inline Q clockHand(int seconds,int period) { return rz(-2.f*PI*(seconds%period)/
 Parts pendulum();
 Pose slideClock(Pose home,float fraction);
 bool clockBlocked(Pose home,V eye);
+inline bool rollingChair(const Entity &item) {
+    return item.solid && item.mass>0 && item.use==Use::Seat &&
+           (item.label=="Office chair" || item.label=="Task chair");
+}
 struct Level {
     string key, project, projectID;
     int floor = 0;
@@ -272,8 +288,11 @@ struct Level {
     vector<Station> stations;
     vector<Suite> suites;
     vector<Destination> landmarks;
-    std::array<std::array<int,2>,2> liftDoors{{{-1,-1},{-1,-1}}};
+    std::array<std::array<int,2>,3> liftDoors{{{-1,-1},{-1,-1},{-1,-1}}};
     Pose spawn;
+    bool hosts(const Person &root) const {
+        return root.floorIndex() == floor && root.department() == projectID;
+    }
     void wall(Pose frame, V pos, V size, Color c, Finish f = Finish::Plaster, float bevel = 0) {
         fixed.box(frame.point(pos),size,c,f,bevel,frame.rot);
         solids.push_back({frame.at(pos),size});
@@ -293,7 +312,11 @@ void addThrone(Level &level);
 void addAmenities(Level &level, const Snapshot &snapshot);
 void addCourtyard(Level &level, const Snapshot &snapshot);
 Entity makeProp(string_view name, string key, Pose centre);
+Entity makeFurniture(string_view model, string key, Pose centre);
 vector<string> propNames();
+inline constexpr string_view springDuck = "Spring duck";
+inline constexpr string_view cableDrum = "Froment cable drum";
+vector<string> printNames();
 Parts makeTool(Tool tool, bool held);
 V toolTip(Tool tool);
 

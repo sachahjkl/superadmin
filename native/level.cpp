@@ -1,10 +1,13 @@
 #include "scene.hpp"
 #include "sign.hpp"
+#include "cabin.hpp"
+#include "comparison_room.hpp"
+#include "research.hpp"
+#include "race.hpp"
 
 namespace office {
 namespace {
 
-constexpr int suitesPerFloor = 6;
 constexpr int desksPerBank = 8;
 constexpr float ceilingHeight = 3.45f;
 constexpr float eyeHeight = 1.62f;
@@ -26,11 +29,6 @@ const Person *roomFor(const Snapshot &snapshot, const string &id) {
     const Person *p = snapshot.find(id);
     if (p && !primary(*p)) p = snapshot.find(p->root);
     return p && assigned(*p) ? p : nullptr;
-}
-
-string_view projectKey(const Person &p) {
-    if (!p.projectID.empty()) return p.projectID;
-    return p.directory.empty() ? "/" : string_view(p.directory);
 }
 
 string displayName(string_view name) {
@@ -75,8 +73,9 @@ void shutter(Level &level, Pose frame, int slot) {
         panel({side*.15f,1.1f,.089f},{.035f,.72f,.043f},dark,Finish::Enamel);
     }
     panel({0,2.56f,0.05f},{4.02f,0.43f,0.062f},dark,Finish::Enamel);
-    sign(level,frame.at({0,2.56f,0.084f}),{3.8f,0.155f},
-         string(1,char('A' + slot)) + "   /   RESERVED SUITE");
+    panel({-1.66f,2.56f,.088f},{.32f,.32f,.014f},paper,Finish::Enamel);
+    sign(level,frame.at({-1.66f,2.56f,.099f}),{.25f,.22f},string(1,char('A' + slot)),dark);
+    sign(level,frame.at({.21f,2.56f,.084f}),{3.12f,.18f},"RESERVED SUITE");
 }
 
 void paving(Level &level) {
@@ -536,11 +535,11 @@ Level buildLevel(const Snapshot &snapshot, const string &focus) {
 
     Level level;
     if (selected) {
-        level.projectID = projectKey(*selected);
+        level.projectID = selected->department();
         const auto project = std::ranges::find(snapshot.projects,level.projectID,&Item::id);
         level.project = displayName(selected->project.empty() && project != snapshot.projects.end()
                                     ? project->label : selected->project);
-        level.floor = selected->slot / suitesPerFloor;
+        level.floor = selected->floorIndex();
     } else if (!snapshot.projects.empty()) {
         level.projectID = snapshot.projects.front().id;
         level.project = displayName(snapshot.projects.front().label);
@@ -559,7 +558,7 @@ Level buildLevel(const Snapshot &snapshot, const string &focus) {
 
     std::array<const Person *,suitesPerFloor> rooms{};
     for (const Person &p : snapshot.people) {
-        if (!assigned(p) || projectKey(p) != level.projectID || p.slot / suitesPerFloor != level.floor) continue;
+        if (!assigned(p) || !level.hosts(p)) continue;
         auto &room = rooms[p.slot % suitesPerFloor];
         if (!room || p.id < room->id) room = &p;
     }
@@ -593,6 +592,11 @@ Level buildLevel(const Snapshot &snapshot, const string &focus) {
     for (const Suite &suite : level.suites) addOffice(level,snapshot,suite);
     addAmenities(level,snapshot);
     addExecutive(level);
+    research::build(level);
+    lift::cabin(level,lift::Deck::Research);
+    level.landmarks.push_back({"Research lab",{research::arrival}});
+    comparisonRoom(level);
+    race::build(level);
     return level;
 }
 

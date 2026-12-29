@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "cart.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -175,7 +176,24 @@ bool checkProp(const string &name) {
 int main() {
     const vector<string> names = propNames();
     const std::set<string> unique(names.begin(),names.end());
-    require(names.size() == 22 && unique.size() == names.size(),"Catalog","need 22 unique names");
+    require(names.size() == 23 && unique.size() == names.size() && names.back() == cart::name,
+            "Catalog","expected 23 unique props ending with Grumbo's cart");
+
+    const auto prints = printNames();
+    require(prints.size() == names.size()+2 && prints[0] == "Spring duck" &&
+            prints[1] == "Froment cable drum" && std::equal(names.begin(),names.end(),prints.begin()+2),
+            "Printer","expected prototypes followed by the stock catalogue");
+    for (auto name : {springDuck,cableDrum}) {
+        const Entity prototype = makeProp(name,"print",{});
+        require(!unique.contains(string(name)) && prototype.model == name && prototype.use == Use::None &&
+                prototype.bounds.size.x < .74f && prototype.bounds.size.z < .74f,
+                name,"expected a printer-only object that fits the bed");
+    }
+    const auto duck = makeProp(springDuck,"duck",{});
+    const auto drum = makeProp(cableDrum,"drum",{});
+    require(duck.contactFinish() == Finish::Rubber && duck.bounds.size.y > .5f,springDuck,"expected oversized rubber duck");
+    require(drum.contactFinish() == Finish::Metal && drum.mass > 12 && drum.bounds.size.y == drum.bounds.size.z,
+            cableDrum,"expected heavy metal wheel");
 
     struct Expected { string_view name; Use use; Finish material; };
     const Expected required[] = {
@@ -189,13 +207,42 @@ int main() {
         {"Desk radio",Use::Radio,Finish::Metal}, {"CRT monitor",Use::None,Finish::Plastic},
         {"Desk telephone",Use::None,Finish::Plastic}, {"Stapler",Use::None,Finish::Metal},
         {"Floppy disk",Use::None,Finish::Plastic}, {"Roller briefcase",Use::None,Finish::Leather},
-        {"Rubber duck",Use::None,Finish::Rubber}, {"Fire extinguisher",Use::None,Finish::Metal}
+        {"Rubber duck",Use::None,Finish::Rubber}, {"Fire extinguisher",Use::None,Finish::Metal},
+        {cart::name,Use::Cart,Finish::Metal}
     };
     for (const auto &expected : required) {
         require(unique.contains(string(expected.name)),expected.name,"missing catalog entry");
         const Entity entity = makeProp(expected.name,"required",{});
         require(entity.use == expected.use,expected.name,"incorrect use");
         require(entity.contactFinish() == expected.material,expected.name,"incorrect contact material");
+    }
+
+    const Entity trolley = makeProp(cart::name,"cart",{});
+    require(same(trolley.bounds.size,cart::size) && trolley.mass == cart::mass,
+            cart::name,"incorrect cart dimensions or mass");
+    bool mat = false, handle = false, bell = false;
+    for (const Piece &piece : trolley.parts.pieces) {
+        Extents box;
+        box.include(piece);
+        if (box.lower.x < .38f && box.upper.x > -.38f && box.lower.z < cart::handle.z-.061f) {
+            require(box.upper.y <= cart::deck+.0001f,cart::name,"obstruction above the loading deck");
+            if (piece.finish == Finish::Rubber && piece.size.z > 1.1f &&
+                std::abs(box.upper.y-cart::deck) < .0001f) mat = true;
+        }
+        if (same(piece.pose.pos,cart::handle) && piece.size.y > .65f) handle = true;
+    }
+    for (const Loft &part : trolley.parts.lofts)
+        if (same(part.pose.pos,cart::bell) && part.finish == Finish::Enamel) bell = true;
+    require(mat && handle && bell,cart::name,"missing mat, handle or bell at its contact point");
+    for (float x : {-cart::wheel.x,cart::wheel.x}) for (float z : {-cart::wheel.z,cart::wheel.z}) {
+        bool grounded = false;
+        for (const Loft &part : trolley.parts.lofts) {
+            if (part.finish != Finish::Rubber || !same(part.pose.pos,{x,cart::wheel.y,z})) continue;
+            Extents tyre;
+            tyre.include(part,part,cart::name);
+            grounded = std::abs(tyre.lower.y-cart::floor) < .0001f;
+        }
+        require(grounded,cart::name,"missing wheel at floor height");
     }
 
     const Entity soda = makeProp("Soda can","soda",{});
@@ -212,9 +259,9 @@ int main() {
     require(empty.key == "unknown" && same(empty.bounds.pose.pos,{1,2,3}) &&
             !empty.solid && empty.mass == 0 && empty.parts.pieces.empty(),"Catalog","unknown prop has geometry");
     bool fits = true;
-    for (const auto &name : names) {
+    for (const auto &name : prints) {
         if (!checkProp(name)) fits = false;
     }
     if (!fits) return EXIT_FAILURE;
-    std::cout << names.size() << " props passed\n";
+    std::cout << prints.size() << " printable props passed\n";
 }
